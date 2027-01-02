@@ -115,13 +115,20 @@ proof fn join_takes_one(s: Hunted, of: Join, left: Seq<Record>, sub: Flow, out: 
 }
 
 /// `dataset` gives every row of its table.
-proof fn dataset_is_whole(s: Hunted, name: Text, columns: Seq<String>, after: Flow, row: Row)
+proof fn dataset_is_whole(
+    s: Hunted,
+    name: Text,
+    at: ByteSpan,
+    columns: Seq<String>,
+    after: Flow,
+    row: Row,
+)
     requires
         name.len() > 0,
         (s.env.references)(name).len() == 2,
         after.rows == seq![row],
     ensures
-        !dataset(s, name, columns, after),
+        !dataset(s, name, at, columns, after),
 {
 }
 

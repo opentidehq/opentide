@@ -381,26 +381,6 @@ pub(super) fn parts_of<'p>(part: &'p Part, out: &mut Vec<&'p Part>) {
     }
 }
 
-/// A part and the parts in it: each before what is in it, in the query's order.
-///
-/// The names of arguments and the variables of fields' paths are no parts of
-/// their own, and a column right under `in` is left out: `in` reads the column,
-/// not a row of its table. A loop, as a chain of `and` may be of any length.
-// unproved(library): an iterator over a closure, which Verus does not read
-pub(super) fn walk(part: &Part) -> impl Iterator<Item = &Part> {
-    let mut todo = vec![part];
-    std::iter::from_fn(move || {
-        let one = todo.pop()?;
-        let from = todo.len();
-        under(one, &mut todo);
-        // The first of them is taken next.
-        if let Some(new) = todo.get_mut(from..) {
-            new.reverse();
-        }
-        Some(one)
-    })
-}
-
 /// Whether the first argument of a function is a whole list.
 #[verus_spec(r =>
     ensures

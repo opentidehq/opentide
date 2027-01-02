@@ -14,7 +14,8 @@
 //! [`scope::has_proof`]): `--verify-module esql` is an error where `esql/mod.rs` holds none, though
 //! `esql::dates` does. A part therefore names each of its modules that holds a
 //! proof, one by one (`--verify-only-module`), found from the sources the way the scope gate
-//! finds them, and the crate's whole proof is the union of its parts by construction: a module that
+//! finds them (a module written inside another's file, `mod checks { .. }`, is one of its own:
+//! naming the file's module proves it not), and the crate's whole proof is the union of its parts by construction: a module that
 //! holds a proof has one owner, or the last part has it.
 //!
 //! A part's work and time are those of its modules, and its budget (`tests/bench/verus.toml`) is
@@ -24,6 +25,7 @@
 use crate::Pin;
 use crate::scope::{self, Source};
 use anyhow::{Context, Result, bail};
+use quote::ToTokens as _;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -36,10 +38,10 @@ pub struct Selection {
     pub root: bool,
 }
 
-/// What a run with `--part` proves.
+/// What a run with `--part` or `--file` proves.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Chosen {
-    /// The part's name in the budgets and the report: `opentide-lower:1`.
+    /// The part's name in the budgets and the report: `opentide-lower:1`, or `opentide-lower:files`.
     pub unit: String,
     /// Verus's own arguments that select the part.
     pub args: Vec<String>,
@@ -56,19 +58,31 @@ pub fn count(pin: &Pin, krate: &str) -> usize {
 }
 
 /// The top-level modules `lib_rs` declares, in its order: `mod x;` and `mod x { .. }` that are not
-/// for tests only.
+/// for tests only, in a `verus!` block or not.
 pub fn declared(lib_rs: &str) -> Result<Vec<String>> {
+    use verus_syn::Item;
     let file = verus_syn::parse_file(lib_rs).map_err(|error| anyhow::anyhow!("{error}"))?;
-    Ok(file
-        .items
-        .iter()
-        .filter_map(|item| match item {
-            verus_syn::Item::Mod(module) if !crate::functions::test_only(&module.attrs) => {
-                Some(module.ident.to_string())
+    let mut names = Vec::new();
+    for item in &file.items {
+        let block = match item {
+            Item::Macro(item) if item.mac.path.is_ident("verus") => block_of(item)?.items,
+            _ => Vec::new(),
+        };
+        for item in std::iter::once(item).chain(&block) {
+            if let Item::Mod(module) = item
+                && !crate::functions::test_only(&module.attrs)
+            {
+                names.push(module.ident.to_string());
             }
-            _ => None,
-        })
-        .collect())
+        }
+    }
+    Ok(names)
+}
+
+/// What a `verus!` block holds.
+fn block_of(item: &verus_syn::ItemMacro) -> Result<verus_syn::File> {
+    verus_syn::parse2(item.mac.tokens.clone())
+        .map_err(|error| anyhow::anyhow!("a `verus!` block: {error}"))
 }
 
 /// The modules of a crate that hold a proof.
@@ -81,8 +95,9 @@ pub struct Proved {
 }
 
 /// The modules of the crate whose `src/` folder is `src` (from the root, `/`-separated) that hold
-/// a proof, read from its `sources`: `src/a/b.rs` and `src/a/b/mod.rs` are `a::b`.
-pub fn proved(src: &str, sources: &[Source]) -> Proved {
+/// a proof, read from its `sources`: `src/a/b.rs` and `src/a/b/mod.rs` are `a::b`, and a
+/// `mod c { .. }` written in either is `a::b::c`. An error names a source that does not parse.
+pub fn proved(src: &str, sources: &[Source]) -> Result<Proved> {
     let mut proved = Proved::default();
     for source in sources {
         let Some(relative) = source
@@ -98,27 +113,85 @@ pub fn proved(src: &str, sources: &[Source]) -> Proved {
         let Some(stem) = relative.strip_suffix(".rs") else {
             continue;
         };
+        let mut path: Vec<&str> = stem.split('/').collect();
         if stem == "lib" {
             proved.root = true;
-            continue;
-        }
-        let mut path: Vec<&str> = stem.split('/').collect();
-        if path.last() == Some(&"mod") {
+            path.pop();
+        } else if path.last() == Some(&"mod") {
             path.pop();
         }
-        if let Some(&top) = path.first() {
+        let file = path.join("::");
+        let mut modules = inline(&source.text, &file)
+            .with_context(|| format!("read the modules of {}", source.path))?;
+        if !file.is_empty() {
+            modules.push(file);
+        }
+        for module in modules {
             proved
                 .modules
-                .entry(top.to_owned())
+                .entry(top_of(&module).to_owned())
                 .or_default()
-                .push(path.join("::"));
+                .push(module);
         }
     }
     for modules in proved.modules.values_mut() {
         modules.sort();
         modules.dedup();
     }
-    proved
+    Ok(proved)
+}
+
+/// The modules written inside the source `text` of the module `above` (`mod c { .. }`, at any
+/// depth, in a `verus!` block or around one) that hold a proof and are not for tests only. Verus
+/// proves none of them with the module they are written in: each has to be named.
+fn inline(text: &str, above: &str) -> Result<Vec<String>> {
+    let mut found = Vec::new();
+    // Nearly every file has none, and a crate has a thousand: only one that may is parsed.
+    if text.lines().any(|line| {
+        line.split_once("mod ")
+            .is_some_and(|(_, rest)| rest.contains('{'))
+    }) {
+        let file = verus_syn::parse_file(text).map_err(|error| anyhow::anyhow!("{error}"))?;
+        inline_of(&file.items, above, false, &mut found)?;
+    }
+    Ok(found)
+}
+
+/// The same of `items`, which are in the module `above`, and in a `verus!` block or not (`verus`).
+/// Says whether `items` hold a proof of `above` itself.
+fn inline_of(
+    items: &[verus_syn::Item],
+    above: &str,
+    verus: bool,
+    found: &mut Vec<String>,
+) -> Result<bool> {
+    use verus_syn::Item;
+    let mut holds = false;
+    for item in items {
+        match item {
+            Item::Mod(module) if crate::functions::test_only(&module.attrs) => {}
+            Item::Mod(module) => {
+                let Some((_, items)) = &module.content else {
+                    continue;
+                };
+                let name = match above {
+                    "" => module.ident.to_string(),
+                    _ => format!("{above}::{}", module.ident),
+                };
+                if inline_of(items, &name, verus, found)? {
+                    found.push(name);
+                }
+            }
+            Item::Macro(item) if item.mac.path.is_ident("verus") => {
+                inline_of(&block_of(item)?.items, above, true, found)?;
+                holds = true;
+            }
+            Item::Use(_) => {}
+            _ if verus => holds = true,
+            other => holds |= scope::has_proof(&other.to_token_stream().to_string()),
+        }
+    }
+    Ok(holds)
 }
 
 /// The top-level module of a module's path: `esql` of `esql::stats_whole::wide`.
@@ -250,8 +323,8 @@ fn read_crate(root: &Path, krate: &str) -> Result<(Vec<String>, Proved)> {
     let text = std::fs::read_to_string(&lib).with_context(|| format!("read {}", lib.display()))?;
     let declared =
         declared(&text).with_context(|| format!("read the modules of {}", lib.display()))?;
-    let sources = scope::sources_of(root, &src)?;
-    Ok((declared, proved(&src, &sources)))
+    let sources = scope::every_source_of(root, &src)?;
+    Ok((declared, proved(&src, &sources)?))
 }
 
 /// What is wrong with the pin's `[parts]`: each crate it names is a verified one, and its parts
@@ -290,6 +363,41 @@ pub fn choose(pin: &Pin, root: &Path, crates: &[&str], number: usize) -> Result<
     Ok(Chosen {
         unit: unit(krate, number),
         args: verus_args(selection),
+    })
+}
+
+/// The modules written in `files` (from the workspace's root) of the one crate `crates`.
+///
+/// It is enough to judge a change inside the body of a function there: what calls the function
+/// knows its contract alone, and the contract is proved where the function is. A change of a
+/// contract or of a specification needs the modules that use it too.
+pub fn of_files(root: &Path, crates: &[&str], files: &[String]) -> Result<Chosen> {
+    let &[krate] = crates else {
+        bail!("--file proves files of one crate: give one -p");
+    };
+    let src = format!("crates/{krate}/src");
+    let sources = scope::every_source_of(root, &src)?;
+    let mut selection = Selection {
+        modules: Vec::new(),
+        root: false,
+    };
+    for file in files {
+        let source = sources.iter().find(|source| source.path == *file);
+        let Some(source) = source else {
+            bail!("{file} is no source of {krate} ({src}/)");
+        };
+        let here = proved(&src, std::slice::from_ref(source))?;
+        if here == Proved::default() {
+            bail!("{file} holds no proof");
+        }
+        selection.root |= here.root;
+        selection
+            .modules
+            .extend(here.modules.into_values().flatten());
+    }
+    Ok(Chosen {
+        unit: format!("{krate}:files"),
+        args: verus_args(&selection),
     })
 }
 
@@ -340,12 +448,15 @@ mod tests {
                    #[cfg(verus_keep_ghost)]\npub mod c;\npub mod d { pub fn f() {} }\n\
                    use std::fmt;\nfn g() {}\n";
         assert_eq!(declared(lib).unwrap(), ["a", "b", "c", "d"]);
+        let block =
+            "verus! {\nmod sane { proof fn a() {} }\n#[cfg(test)]\nmod tests { }\n}\nmod a;\n";
+        assert_eq!(declared(block).unwrap(), ["sane", "a"]);
         assert!(declared("pub mod {").is_err());
     }
 
     #[test]
     fn a_module_is_proved_where_its_file_holds_a_proof_whatever_its_parents_hold() {
-        let found = proved(SRC, &sources());
+        let found = proved(SRC, &sources()).unwrap();
         assert!(!found.root);
         assert_eq!(
             found.modules,
@@ -357,14 +468,58 @@ mod tests {
         );
         let mut with_root = sources();
         with_root[0].text.push_str("verus! { }\n");
-        assert!(proved(SRC, &with_root).root);
+        assert!(proved(SRC, &with_root).unwrap().root);
+    }
+
+    #[test]
+    fn a_module_written_inside_a_file_is_named_too_where_it_holds_a_proof() {
+        let of = |path: &str, text: &str| {
+            let found = proved(SRC, &[source(path, text)]).unwrap();
+            (
+                found.root,
+                found.modules.into_values().flatten().collect::<Vec<_>>(),
+            )
+        };
+        // In a `verus!` block, around one, inside another, and under an attribute of Verus.
+        let inside = "verus! {\nspec fn a() -> bool { true }\nmod sane { use super::*; proof fn b() {} }\n}\n";
+        assert_eq!(
+            of("crates/k/src/a/x.rs", inside),
+            (false, names(&["a::x", "a::x::sane"]))
+        );
+        let around = "mod sane { verus! { proof fn b() {} } }\n";
+        assert_eq!(
+            of("crates/k/src/a/mod.rs", around),
+            (false, names(&["a", "a::sane"]))
+        );
+        let deep = "verus! { mod one { use super::*; pub mod two { proof fn b() {} } } }\n";
+        assert_eq!(
+            of("crates/k/src/a.rs", deep),
+            (false, names(&["a", "a::one::two"]))
+        );
+        let said = "mod one {\n#[verus_spec(r => ensures r)]\nfn b() -> bool { true }\n}\n";
+        assert_eq!(
+            of("crates/k/src/a.rs", said),
+            (false, names(&["a", "a::one"]))
+        );
+        // In the crate's root it is a top-level module.
+        assert_eq!(of("crates/k/src/lib.rs", inside), (true, names(&["sane"])));
+        // One without a proof, one for tests only, and one in another file are not named.
+        let none = "verus! { }\nmod plain { pub fn c() {} }\nmod other;\n\
+                    #[cfg(test)]\nmod tests { verus! { proof fn b() {} } }\n";
+        assert_eq!(of("crates/k/src/a.rs", none), (false, names(&["a"])));
+        let broken = [source(
+            "crates/k/src/a.rs",
+            "verus! { }\nmod broken { fn }\n",
+        )];
+        let error = format!("{:#}", proved(SRC, &broken).unwrap_err());
+        assert!(error.contains("crates/k/src/a.rs"), "{error}");
     }
 
     #[test]
     fn the_last_part_proves_the_root_and_every_module_the_others_do_not_name() {
         let listed = vec![names(&["c"]), names(&["a"])];
         let declared = names(&["a", "b", "c"]);
-        let found = proved(SRC, &sources());
+        let found = proved(SRC, &sources()).unwrap();
         assert_eq!(
             selections(&listed, &declared, &found),
             [
@@ -387,7 +542,7 @@ mod tests {
     #[test]
     fn every_module_that_holds_a_proof_is_in_exactly_one_part() {
         let declared = names(&["a", "b", "c"]);
-        let found = proved(SRC, &sources());
+        let found = proved(SRC, &sources()).unwrap();
         for listed in [
             vec![names(&["a"])],
             vec![names(&["b", "c"])],
@@ -407,7 +562,7 @@ mod tests {
     #[test]
     fn a_module_inside_one_is_a_part_and_what_is_left_of_it_stays() {
         let declared = names(&["a", "b", "c"]);
-        let found = proved(SRC, &sources());
+        let found = proved(SRC, &sources()).unwrap();
         let modules = |listed: &[Vec<String>]| -> Vec<Vec<String>> {
             selections(listed, &declared, &found)
                 .into_iter()
@@ -527,7 +682,7 @@ mod tests {
     #[test]
     fn a_part_that_proves_nothing_twice_or_nothing_at_all_is_refused() {
         let declared = names(&["a", "b", "c"]);
-        let found = proved(SRC, &sources());
+        let found = proved(SRC, &sources()).unwrap();
         let check = |listed: &[Vec<String>]| problems("k", listed, &declared, &found);
         assert!(check(&[names(&["a"])]).is_empty());
         assert!(check(&[names(&["a"]), names(&["b"])]).is_empty());

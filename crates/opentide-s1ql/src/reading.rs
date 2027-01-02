@@ -13,6 +13,8 @@ use vstd::prelude::*;
 use crate::ast;
 use crate::catalog::Catalog;
 use crate::hunt::Cx;
+#[cfg(verus_keep_ghost)]
+use crate::hunt::around_of;
 use crate::syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken};
 
 /// How many levels of a module may be around a part: a module nests 64 at most, and a
@@ -20,9 +22,13 @@ use crate::syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken};
 /// on what the lowering writes (`any_filter_is_as_drafted`).
 pub(crate) const MOST_LEVELS: u32 = 50;
 
+verus! {
+
 /// The least that a form costs, also where it writes fewer levels: a thread may have
 /// 1 MB of stack, in a debug build too (`deep_queries_survive_a_small_stack`).
 const LEAST_LEVELS: u32 = 4;
+
+} // verus!
 
 /// How many tests a comparison of several fields may become: each field with each value.
 const MOST_TESTS: usize = 10_000;
@@ -826,6 +832,7 @@ pub(crate) fn function(name: &str) -> Function {
 }
 
 /// How many levels of the module a function is around its argument.
+#[verus_spec(r => ensures r == around_of(of))]
 pub(crate) const fn around(of: Function) -> u32 {
     match of {
         Function::Min | Function::Max | Function::Number => 9,

@@ -53,11 +53,35 @@ impl Lowerer<'_> {
         }
     }
 
-    /// Stated and not proved yet: `split()`.
+    /// `split()`: of an array that is one column it is proved ([`Lowerer::split_listed`]);
+    /// the rest is [`Lowerer::split_other`]'s.
+    #[verus_spec(
+        requires
+            crate::cql::steps::pending_holds(),
+            old(flow).told(old(self).query@, old(self).plans()),
+            staged(*old(flow)),
+            call.name@ == "split"@,
+        ensures
+            final(self).query == old(self).query,
+            final(self).depth == old(self).depth,
+            has_all(final(self).plans(), old(self).plans()),
+            final(flow).told(final(self).query@, final(self).plans()),
+            staged(*final(flow)),
+            exists|s: Stage|
+                (array_means(old(self).query@, old(flow).cols.layout(), *call, old(self).depth as nat, s, final(flow).cols.layout()) || is_box(s))
+                    && final(flow).may() == #[trigger] behind(old(flow).may(), s),
+    )]
+    fn split_entry(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
+        if !self.split_listed(call, flow, at) {
+            self.split_other(call, flow, at);
+        }
+    }
+
+    /// Stated and not proved yet: `split()` where [`Lowerer::split_listed`] does not take it.
     ///
     /// The meaning's half is proved: a node whose runs are the pieces of its events is a
     /// flow behind `split()`'s meaning (`flow::arrays::pieces`, `lemma_split_behind`).
-    /// What is missing is that the lowered nodes have such runs (`expands_by` with
+    /// What is missing is that the other lowered nodes have such runs (`expands_by` with
     /// `split_run`), which for an array held as fields takes the maps before and after the
     /// `expand` too. And for some events they have other runs: where the array has
     /// objects, more elements than the module reads, or no `a[0]`, the module asks the
@@ -81,7 +105,7 @@ impl Lowerer<'_> {
                 (array_means(old(self).query@, old(flow).cols.layout(), *call, old(self).depth as nat, s, final(flow).cols.layout()) || is_box(s))
                     && final(flow).may() == #[trigger] behind(old(flow).may(), s),
     )]
-    fn split_entry(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
+    fn split_other(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
         self.split(call, flow, at);
     }
 
@@ -154,7 +178,33 @@ impl Lowerer<'_> {
         self.reduce_all(call, flow, at);
     }
 
-    /// Stated and not proved yet: `array:filter()`, `array:eval()` and `array:append()`.
+    /// `array:filter()`, `array:eval()` and `array:append()`: `array:append()` of an array
+    /// held as fields is proved ([`Lowerer::append_fields`]); the rest is
+    /// [`Lowerer::array_step_other`]'s.
+    #[verus_spec(
+        requires
+            crate::cql::steps::pending_holds(),
+            old(flow).told(old(self).query@, old(self).plans()),
+            staged(*old(flow)),
+            call.name@ == "array:filter"@ || call.name@ == "array:eval"@ || call.name@ == "array:append"@,
+        ensures
+            final(self).query == old(self).query,
+            final(self).depth == old(self).depth,
+            has_all(final(self).plans(), old(self).plans()),
+            final(flow).told(final(self).query@, final(self).plans()),
+            staged(*final(flow)),
+            exists|s: Stage|
+                (array_means(old(self).query@, old(flow).cols.layout(), *call, old(self).depth as nat, s, final(flow).cols.layout()) || is_box(s))
+                    && final(flow).may() == #[trigger] behind(old(flow).may(), s),
+    )]
+    fn array_step_entry(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
+        if !(call.name.as_str() == "array:append" && self.append_fields(call, flow, at)) {
+            self.array_step_other(call, flow, at);
+        }
+    }
+
+    /// Stated and not proved yet: `array:filter()`, `array:eval()`, and `array:append()`
+    /// where [`Lowerer::append_fields`] does not take it.
     // unproved(pending #5245): stated under `pending_holds`
     #[verus_verify(external_body)]
     #[verus_spec(
@@ -173,7 +223,7 @@ impl Lowerer<'_> {
                 (array_means(old(self).query@, old(flow).cols.layout(), *call, old(self).depth as nat, s, final(flow).cols.layout()) || is_box(s))
                     && final(flow).may() == #[trigger] behind(old(flow).may(), s),
     )]
-    fn array_step_entry(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
+    fn array_step_other(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
         self.array_step(call, flow, at);
     }
 }

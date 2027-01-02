@@ -550,6 +550,13 @@ pub(super) open spec fn names_known(parts: Seq<Part>, ctx: Ctx) -> bool {
     ctx is Grouped || forall|k: int| 0 <= k < parts.len() ==> (#[trigger] parts[k]).is is Variable
 }
 
+/// Whether no two of the parts can be listed under one column name.
+pub(super) open spec fn distinct_columns(l: Lowering, parts: Seq<Part>) -> bool {
+    forall|i: int, k: int, name: Text|
+        0 <= i < k < parts.len() ==> !(#[trigger] names_column(l, parts[i], name)
+            && #[trigger] names_column(l, parts[k], name))
+}
+
 /// Whether some columns are those of the listed parts, each under a name of its own and with
 /// its value.
 pub(super) open spec fn set_listed(

@@ -217,6 +217,16 @@ jobs:
         with:
           path: ${{ runner.temp }}/verus
           key: ${{ steps.pin.outputs.key }}
+      # Verus holds all of `opentide-lower`, whatever it proves of it: ci.yml's `verify` job has the
+      # same swap (#6232).
+      - name: More swap
+        if: matrix.kind == 'spec'
+        run: |
+          sudo fallocate -l 10G /proofs.swap
+          sudo chmod 600 /proofs.swap
+          sudo mkswap /proofs.swap
+          sudo swapon /proofs.swap
+          free -m
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ matrix.kind == 'spec' && 'spec-plan' || 'mutants-plan' }}

@@ -124,7 +124,7 @@ proof fn lemma_first_node(
 
 /// A node that keeps `n` rows of each value of some terms.
 #[verifier::spinoff_prover]
-proof fn lemma_each_node(
+pub(super) proof fn lemma_each_node(
     b: formal::Json,
     input: formal::Json,
     n: u32,

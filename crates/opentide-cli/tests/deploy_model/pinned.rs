@@ -83,7 +83,7 @@ pub struct Fixed {
 /// - take no tuning's copy (`copied_tunings`, `deploy_send/tenant.rs`);
 /// - join a tuning to the policies like a rule (`finish`, `sysdig.rs`);
 /// - list no unfinished rename (`list_unfinished`, `state/fold.rs`).
-pub const FIXED: [Fixed; 77] = [
+pub const FIXED: [Fixed; 78] = [
     Fixed {
         bug: "The daily cleanup deleted a merged rule whose production job had failed (#4643).",
         platforms: &[&ELASTIC, &SPLUNK],
@@ -939,6 +939,19 @@ pub const FIXED: [Fixed; 77] = [
                   merge 1
                   push 1: toggle field a
                   push 1: delete file a
+                  merge 1",
+    },
+    Fixed {
+        bug: "Not a bug of a deploy: a merge turned a Sigma rule into a YARA file and retired it, and \
+              the run named the Sigma rule it left, on the tenant \"production\". The model looked \
+              for the name of the backend, which two names reach (#6248).",
+        platforms: &[&HARFANGLAB],
+        layout: Layout::TwoNames,
+        history: "push 1: new a
+                  merge 1
+                  daily cleanup
+                  push 1: toggle field a
+                  push 1: retire a
                   merge 1",
     },
     Fixed {

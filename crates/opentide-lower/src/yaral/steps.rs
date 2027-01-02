@@ -5,11 +5,15 @@
 //! Only ghost code: a normal build has none of it.
 
 use opentide_semantics::json as formal;
+use opentide_semantics::kept_columns::{lemma_listed, lemma_over};
 use opentide_semantics::module as means;
-use opentide_semantics::value::Text;
+use opentide_semantics::nodes::staying;
+use opentide_semantics::value::{Record, Text, Value, holds, place, value_at};
 use opentide_semantics::{canonical::get, form};
 use vstd::prelude::*;
 
+use super::columns::reads;
+use super::shows::lemma_stays;
 use super::tail::After;
 use crate::form::{Keys, Order, Term, Value as _};
 use crate::made::nodes::{
@@ -18,6 +22,7 @@ use crate::made::nodes::{
 };
 use crate::made::{dressed, each, each_pair, says_plan, says_term};
 use crate::told::plans::lemma_node;
+use crate::told::rows::set_on;
 use crate::words::{KeepTies, ListKey, MissingKey, PastKeep};
 
 verus! {
@@ -82,8 +87,75 @@ pub(super) open spec fn is_step(
     exists|m: formal::Json| #[trigger] dressed(j, m) && is_node(m, node, members)
 }
 
-/// Whether a plan is a step over another. Of a write whose table was joined before, whose
-/// columns are put aside, and of a box nothing is said.
+/// The name that a joined column is put aside under.
+pub(super) open spec fn put_aside(name: Text) -> Text {
+    "$joined."@ + name
+}
+
+/// Whether some columns are those of `set`, and behind them each joined column again under
+/// the name that it is put aside under.
+pub(super) open spec fn beside_set(
+    wide: Seq<(String, Term)>,
+    set: Seq<(String, Term)>,
+    joined: Seq<Text>,
+) -> bool {
+    &&& wide.len() == set.len() + joined.len()
+    &&& wide.take(set.len() as int) == set
+    &&& forall|k: int|
+        0 <= k < joined.len() ==> (#[trigger] wide[set.len() + k]).0@ == put_aside(joined[k])
+            && reads(wide[set.len() + k].1, means::Term::Field(joined[k], None))
+}
+
+/// Whether some columns are each joined column, read from where it was put aside.
+pub(super) open spec fn back_set(back: Seq<(String, Term)>, joined: Seq<Text>) -> bool {
+    &&& back.len() == joined.len()
+    &&& forall|k: int|
+        0 <= k < joined.len() ==> (#[trigger] back[k]).0@ == joined[k] && reads(
+            back[k].1,
+            means::Term::Field(put_aside(joined[k]), None),
+        )
+}
+
+/// The columns that are left out behind such a write: those of `set` that no join made, and
+/// those put aside.
+pub(super) open spec fn gone_beside(set: Seq<(String, Term)>, joined: Seq<Text>) -> Seq<Text> {
+    names_of(set).filter(|name: Text| !joined.contains(name)) + joined.map_values(
+        |name: Text| put_aside(name),
+    )
+}
+
+/// Whether a plan sends the rows of another to a table that they were joined with: a `map`
+/// that puts the joined columns aside, the `write`, a `map` that reads them back, and one
+/// that leaves out what was set.
+pub(super) open spec fn is_written_beside(
+    j: formal::Json,
+    from: formal::Json,
+    table: Text,
+    set: Seq<(String, Term)>,
+    joined: Seq<Text>,
+) -> bool {
+    exists|
+        wide: Seq<(String, Term)>,
+        back: Seq<(String, Term)>,
+        sets: formal::Json,
+        sent: formal::Json,
+        held: formal::Json,
+    |
+        {
+            &&& beside_set(wide, set, joined)
+            &&& back_set(back, joined)
+            &&& #[trigger] is_step(sets, "map"@, set_members(from, wide))
+            &&& #[trigger] is_step(sent, "write"@, write_members(sets, table))
+            &&& #[trigger] is_step(held, "map"@, set_members(sent, back))
+            &&& is_step(
+                j,
+                "map"@,
+                map_members(held, Seq::empty(), "drop"@, gone_beside(set, joined)),
+            )
+        }
+}
+
+/// Whether a plan is a step over another. Of a box nothing is said.
 pub(super) open spec fn is_over(j: formal::Json, step: After, from: formal::Json) -> bool {
     match step {
         After::Keep(n, per, order) => is_step(j, "keep"@, keep_members(from, n, per, order)),
@@ -95,8 +167,10 @@ pub(super) open spec fn is_over(j: formal::Json, step: After, from: formal::Json
         ),
         After::Write(table, set, joined) => if set@.len() == 0 {
             is_step(j, "write"@, write_members(from, table@))
+        } else if joined@.len() != 0 {
+            is_written_beside(j, from, table@, set@, texts_of(joined@))
         } else {
-            joined@.len() == 0 ==> exists|sets: formal::Json, sent: formal::Json|
+            exists|sets: formal::Json, sent: formal::Json|
                 {
                     &&& #[trigger] is_step(sets, "map"@, set_members(from, set@))
                     &&& #[trigger] is_step(sent, "write"@, write_members(sets, table@))
@@ -365,6 +439,213 @@ pub(super) proof fn lemma_write_read(
     lemma_node(m, "write"@, members);
     assert(members[0].0 == "input"@ && members[1].0 == "target"@);
     lemma_write_says(m, p);
+}
+
+/// What such a write is read as.
+pub(super) proof fn lemma_beside_read(
+    j: formal::Json,
+    from: formal::Json,
+    table: Text,
+    set: Seq<(String, Term)>,
+    joined: Seq<Text>,
+    p: means::Plan,
+)
+    requires
+        is_written_beside(j, from, table, set, joined),
+        says_plan(j, p),
+    ensures
+        exists|wide: Seq<(String, Term)>, back: Seq<(String, Term)>|
+            #![trigger beside_set(wide, set, joined), back_set(back, joined)]
+            beside_set(wide, set, joined) && back_set(back, joined) && (p matches means::Plan::Map {
+                input: held,
+                set: none,
+                keep: None,
+                drop,
+            } && none.len() == 0 && drop == just(gone_beside(set, joined)) && (
+            *held matches means::Plan::Map { input: sent, set: xs, keep: None, drop: kept } && kept
+                == nothing() && sets_read(back, xs) && (*sent matches means::Plan::Write {
+                input: sets,
+                target,
+            } && target == table && (*sets matches means::Plan::Map {
+                input,
+                set: ys,
+                keep: None,
+                drop: put,
+            } && put == nothing() && sets_read(wide, ys) && says_plan(from, *input))))),
+{
+    let (wide, back, sets, sent, held) = choose|
+        wide: Seq<(String, Term)>,
+        back: Seq<(String, Term)>,
+        sets: formal::Json,
+        sent: formal::Json,
+        held: formal::Json,
+    |
+        {
+            &&& beside_set(wide, set, joined)
+            &&& back_set(back, joined)
+            &&& #[trigger] is_step(sets, "map"@, set_members(from, wide))
+            &&& #[trigger] is_step(sent, "write"@, write_members(sets, table))
+            &&& #[trigger] is_step(held, "map"@, set_members(sent, back))
+            &&& is_step(
+                j,
+                "map"@,
+                map_members(held, Seq::empty(), "drop"@, gone_beside(set, joined)),
+            )
+        };
+    lemma_map_read(j, held, Seq::empty(), false, gone_beside(set, joined), p);
+    let b = *p->Map_input;
+    lemma_set_read(held, sent, back, b);
+    let c = *b->Map_input;
+    lemma_write_read(sent, sets, table, c);
+    let d = *c->Write_input;
+    lemma_set_read(sets, from, wide, d);
+    assert(beside_set(wide, set, joined) && back_set(back, joined));
+}
+
+/// What matters of such a write: each joined column is on the row behind it what it was
+/// before, where no joined column has the name that another is put aside under.
+pub(super) proof fn lemma_joined_as_before(
+    row: Record,
+    wide: Seq<(Text, means::Term)>,
+    values: Seq<Value>,
+    back: Seq<(Text, means::Term)>,
+    gone: Seq<Text>,
+    set: Seq<(String, Term)>,
+    joined: Seq<Text>,
+    i: int,
+)
+    requires
+        0 <= i < joined.len(),
+        forall|a: int, b: int|
+            0 <= a < joined.len() && 0 <= b < joined.len() ==> #[trigger] joined[a] != put_aside(
+                #[trigger] joined[b],
+            ),
+        wide.len() == set.len() + joined.len(),
+        values.len() == wide.len(),
+        forall|k: int|
+            0 <= k < joined.len() ==> (#[trigger] wide[set.len() + k]).0 == put_aside(joined[k])
+                && values[set.len() + k] == value_at(row, joined[k]),
+        back.len() == joined.len(),
+        forall|k: int| 0 <= k < joined.len() ==> (#[trigger] back[k]).0 == joined[k],
+        gone == gone_beside(set, joined),
+    ensures
+        ({
+            let sent = set_on(row, wide, None, nothing(), values);
+            let read = Seq::new(back.len(), |k: int| value_at(sent, put_aside(joined[k])));
+            let held = set_on(sent, back, None, nothing(), read);
+            let out = staying(held, None, just(gone));
+            &&& holds(out, joined[i])
+            &&& value_at(out, joined[i]) == value_at(row, joined[i])
+        }),
+{
+    let sent = set_on(row, wide, None, nothing(), values);
+    let read = Seq::new(back.len(), |k: int| value_at(sent, put_aside(joined[k])));
+    let held = set_on(sent, back, None, nothing(), read);
+    let name = joined[i];
+    // Where it is put aside last.
+    lemma_last_of(joined, name, i);
+    let last = choose|l: int|
+        0 <= l < joined.len() && joined[l] == name && forall|m: int|
+            l < m < joined.len() ==> #[trigger] joined[m] != name;
+    let first = Seq::new(wide.len(), |k: int| (wide[k].0, values[k]));
+    let at = set.len() + last;
+    assert(wide[at].0 == put_aside(name));
+    assert forall|m: int| at < m < first.len() implies (#[trigger] first[m]).0 != put_aside(
+        name,
+    ) by {
+        let n = m - set.len();
+        assert(wide[set.len() + n].0 == put_aside(joined[n]));
+        if put_aside(joined[n]) == put_aside(name) {
+            assert(put_aside(joined[n]).skip("$joined."@.len() as int) =~= joined[n]);
+            assert(put_aside(name).skip("$joined."@.len() as int) =~= name);
+        }
+    }
+    lemma_last_value(first, at);
+    let left = staying(row, None, nothing());
+    lemma_over(left, first, put_aside(name));
+    assert(value_at(sent, put_aside(name)) == value_at(row, name));
+    // Where it is read back last.
+    let second = Seq::new(back.len(), |k: int| (back[k].0, read[k]));
+    assert(back[last].0 == name);
+    assert forall|m: int| last < m < second.len() implies (#[trigger] second[m]).0 != name by {
+        assert(back[m].0 == joined[m]);
+    }
+    lemma_last_value(second, last);
+    lemma_over(staying(sent, None, nothing()), second, name);
+    assert(holds(held, name) && value_at(held, name) == value_at(row, name));
+    // It is not left out.
+    assert(!gone.contains(name)) by {
+        if gone.contains(name) {
+            let g = gone.index_of(name);
+            let stay = names_of(set).filter(|n: Text| !joined.contains(n));
+            if g < stay.len() {
+                assert(stay.contains(name));
+                names_of(set).lemma_filter_contains_rev(|n: Text| !joined.contains(n), name);
+                assert(joined.contains(name));
+            } else {
+                let m = g - stay.len();
+                assert(gone[g] == put_aside(joined[m]));
+                assert(joined[i] != put_aside(joined[m]));
+            }
+        }
+    }
+    lemma_stays(held, None, just(gone), name);
+}
+
+/// A name of a list is there a last time.
+proof fn lemma_last_of(all: Seq<Text>, name: Text, i: int)
+    requires
+        0 <= i < all.len(),
+        all[i] == name,
+    ensures
+        exists|l: int|
+            0 <= l < all.len() && all[l] == name && forall|m: int|
+                l < m < all.len() ==> #[trigger] all[m] != name,
+    decreases all.len() - i,
+{
+    if exists|m: int| i < m < all.len() && #[trigger] all[m] == name {
+        let m = choose|m: int| i < m < all.len() && #[trigger] all[m] == name;
+        lemma_last_of(all, name, m);
+    }
+}
+
+/// The value of a name is the one it is listed with last.
+proof fn lemma_last_value(of: Record, k: int)
+    requires
+        0 <= k < of.len(),
+        forall|m: int| k < m < of.len() ==> (#[trigger] of[m]).0 != of[k].0,
+    ensures
+        holds(of, of[k].0),
+        value_at(of, of[k].0) == of[k].1,
+    decreases of.len(),
+{
+    let name = of[k].0;
+    if k < of.len() - 1 {
+        let rest = of.drop_last();
+        assert(rest[k] == of[k]);
+        assert forall|m: int| k < m < rest.len() implies (#[trigger] rest[m]).0 != rest[k].0 by {
+            assert(rest[m] == of[m]);
+        }
+        assert(of[of.len() - 1].0 != name);
+        lemma_last_value(rest, k);
+        assert(place(of, name) == place(rest, name));
+        lemma_listed(rest, name);
+        lemma_place_within(rest, name);
+        assert(of[place(rest, name)] == rest[place(rest, name)]);
+    } else {
+        assert(of.last() == of[k]);
+    }
+}
+
+/// The place of a name is in the row.
+proof fn lemma_place_within(of: Record, name: Text)
+    ensures
+        -1 <= place(of, name) < of.len(),
+    decreases of.len(),
+{
+    if of.len() > 0 {
+        lemma_place_within(of.drop_last(), name);
+    }
 }
 
 } // verus!

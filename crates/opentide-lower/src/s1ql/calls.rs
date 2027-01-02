@@ -1576,6 +1576,7 @@ pub(super) open spec fn closed_off(f: means::Function) -> bool {
         | means::Function::Trim { .. }
         | means::Function::Substring { .. }
         | means::Function::Replace { .. }
+        | means::Function::Add
         | means::Function::Subtract
         | means::Function::Multiply
         | means::Function::Divide { .. }

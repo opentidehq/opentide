@@ -69,7 +69,7 @@ proof fn lemma_positive_power(n: nat)
 }
 
 /// One whole number is above another as the numbers stand.
-proof fn lemma_above(e: Env, own: Map<Text, Text>, a: int, b: int)
+pub(in crate::cql) proof fn lemma_above(e: Env, own: Map<Text, Text>, a: int, b: int)
     ensures
         one_meets(e, own, means::Op::Gt, Case::Exact, Value::Int(a), seq![Value::Int(b)]) == (a
             > b),

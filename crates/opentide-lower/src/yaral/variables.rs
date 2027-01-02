@@ -16,15 +16,17 @@
 //! What is proved: which lines `Lowering::definitions` uses ([`used_told`]), by [`super::given`];
 //! which input it gives which variable to, and the columns and tests that it writes for the lines
 //! ([`definitions_told`], in `yaral::marked`); and that `reads_of` has the inputs whose fields a
-//! part reads.
+//! part reads. Which variables are set apart is said too ([`is_apart_name`]).
 //!
-//! Verus: pending #5246
+//! Verus: proved in #5246
 
 use std::collections::{BTreeMap, BTreeSet};
 
 #[cfg(verus_keep_ghost)]
 use opentide_yaral::reading::Path;
-use opentide_yaral::reading::{Kind, Part, Query};
+use opentide_yaral::reading::{Kind, Line, Part, Query};
+#[cfg(verus_keep_ghost)]
+use opentide_yaral::reading::{Listed, Matched, Sorted};
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::std_specs::btree::btree_set_inv;
@@ -42,9 +44,11 @@ use super::fields::Zero;
 use super::fits::grows;
 #[cfg(verus_keep_ghost)]
 use super::fits::{input_of, located, read_typing};
-use super::given::{Side, Step, both, readers_of, steps_of};
+use super::given::{Side, Step, both, listed, readers_of, steps_of};
 #[cfg(verus_keep_ghost)]
 use super::given::{lemma_used, side_right, some_reads, step_right, used_told};
+#[cfg(verus_keep_ghost)]
+use super::joins::all_lack;
 #[cfg(verus_keep_ghost)]
 use super::joins::kept_well;
 use super::kinds::Typed;
@@ -58,14 +62,21 @@ use super::marked::{
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::fields::step_of;
+use super::named::Names;
+#[cfg(verus_keep_ghost)]
+use super::needs::{has_need, is_need, needs_told};
 #[cfg(verus_keep_ghost)]
 use super::own::{names_only, zero_is};
 #[cfg(verus_keep_ghost)]
 use super::parts::preorder;
+#[cfg(verus_keep_ghost)]
+use super::parts::{lemma_pointed_push, pointed, preorders};
 use super::query::{Events, bare_variable, counted, placeholder_names, said};
 #[cfg(verus_keep_ghost)]
 use super::spelled::{below_root, without_graph};
-use super::{Ctx, Lowering, Placeholder, walk};
+#[cfg(verus_keep_ghost)]
+use super::started::said_by;
+use super::{Ctx, Lowering, Placeholder};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
 
@@ -146,8 +157,11 @@ impl Lowering<'_, '_> {
     }
 
     /// The variables that are [`Placeholder::apart`].
-    // unproved(pending #5246): it claims nothing: `find_apart` fills and walks `BTreeMap`s
-    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            btree_set_inv(&self.optional) ==> forall|name: Text| #[trigger]
+                has_text(r@, name) == is_apart_name(*self, *parts, sides@, name),
+    )]
     fn apart_of(&self, parts: &Query, sides: &[Side]) -> Vec<String> {
         self.find_apart(parts, sides)
     }
@@ -234,6 +248,12 @@ impl Lowering<'_, '_> {
             *final(self) == (Lowering { placeholders: final(self).placeholders, ..*old(self) }),
             same_marks(old(self).placeholders.entries(), final(self).placeholders.entries()),
             same_zeros(old(self).placeholders.entries(), final(self).placeholders.entries()),
+            btree_set_inv(&old(self).optional) ==> each_there_first(
+                old(self).placeholders.entries(),
+                final(self).placeholders.entries(),
+                old(self).optional@,
+                old(self).placeholders.entries().len() as int,
+            ),
     )]
     fn there_first(&mut self) {
         let many = self.placeholders.all().len();
@@ -245,6 +265,16 @@ impl Lowering<'_, '_> {
                 *self == (Lowering { placeholders: self.placeholders, ..*old(self) }),
                 same_marks(old(self).placeholders.entries(), self.placeholders.entries()),
                 same_zeros(old(self).placeholders.entries(), self.placeholders.entries()),
+                forall|k: int|
+                    n <= k < many ==> #[trigger] self.placeholders.entries()[k] == old(
+                        self,
+                    ).placeholders.entries()[k],
+                btree_set_inv(&old(self).optional) ==> each_there_first(
+                    old(self).placeholders.entries(),
+                    self.placeholders.entries(),
+                    old(self).optional@,
+                    n as int,
+                ),
             decreases many - n,
         ))]
         while n < many {
@@ -721,12 +751,16 @@ impl Lowering<'_, '_> {
     #[verus_spec(r =>
         ensures
             names@.len() == 0 ==> !r,
+            r == exists|k: int|
+                0 <= k < names@.len() && self.placeholders.at((#[trigger] names@[k])@) is Some,
     )]
     fn knows_some(&self, names: &[String]) -> bool {
         let mut n = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 n <= names@.len(),
+                forall|k: int|
+                    0 <= k < n ==> self.placeholders.at((#[trigger] names@[k])@) is None,
             decreases names@.len() - n,
         ))]
         while n < names.len() {
@@ -823,45 +857,537 @@ impl Lowering<'_, '_> {
     }
 }
 
+#[verus_verify]
 impl Lowering<'_, '_> {
     /// The variables that only events have that may be absent, where one of
     /// their definitions can have a value without any of them. Such a variable has
     /// that value there, and no event gives it. That is seen only where something
     /// else reads the variable, or two such definitions have to agree.
-    // unproved(pending #5246): it fills and walks `BTreeMap`s in place
+    #[verus_spec(r =>
+        ensures
+            btree_set_inv(&self.optional) ==> forall|name: Text| #[trigger]
+                has_text(r@, name) == is_apart_name(*self, *parts, sides@, name),
+    )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(clippy::too_many_lines, reason = "one walk, with its proof")
+    )]
     fn find_apart(&self, parts: &Query, sides: &[Side]) -> Vec<String> {
-        let mut without: BTreeMap<&str, BTreeSet<usize>> = BTreeMap::new();
-        let mut defined: BTreeMap<&str, BTreeSet<usize>> = BTreeMap::new();
-        for side in sides {
-            let name = side.name.as_str();
-            // `$q = $r` also reads `$q`, for `$r`.
-            if bare_variable(side.other).is_none() {
-                defined.entry(name).or_default().insert(side.condition);
+        let mut apart: Vec<bool> = Vec::new();
+        let mut names = Names::none();
+        let mut n = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= sides@.len(),
+                apart@.len() == n,
+                btree_set_inv(&self.optional) ==> forall|k: int|
+                    0 <= k < n ==> #[trigger] apart@[k] == defines_apart(*self, sides@[k]),
+                forall|name: Seq<char>| #[trigger]
+                    names.has(name) == exists|k: int| 0 <= k < n && (#[trigger] sides@[k]).name@ == name
+                        && apart@[k],
+            decreases sides@.len() - n,
+        ))]
+        while n < sides.len() {
+            let side = &sides[n];
+            let own = self.is_apart_side(side);
+            proof_decl! { let ghost (had, before) = (apart@, names); }
+            apart.push(own);
+            if own {
+                names.insert(side.name.clone());
             }
-            let needs = self.needs_of(side.other);
-            let apart = self.placeholders.get(name).is_some_and(|found| {
-                let own = |set: &BTreeSet<usize>| set.iter().all(|i| found.inputs.contains(i));
-                self.is_open(found) && !needs.is_empty() && !needs.iter().any(own)
-            });
-            if apart {
-                without.entry(name).or_default().insert(side.condition);
+            proof! {
+                assert forall|name: Seq<char>| #[trigger]
+                    names.has(name) == exists|k: int| 0 <= k < n + 1 && (#[trigger] sides@[k]).name@ == name
+                        && apart@[k] by {
+                    assert(apart@[n as int] == own);
+                    if before.has(name) {
+                        let k = choose|k: int| 0 <= k < n && (#[trigger] sides@[k]).name@ == name && had[k];
+                        assert(apart@[k]);
+                    }
+                    if exists|k: int| 0 <= k < n + 1 && (#[trigger] sides@[k]).name@ == name && apart@[k] {
+                        let k = choose|k: int| 0 <= k < n + 1 && (#[trigger] sides@[k]).name@ == name && apart@[k];
+                        if k < n {
+                            assert(had[k]);
+                        }
+                    }
+                }
             }
+            n += 1;
         }
-        let mut found = Vec::new();
-        for (name, without) in without {
-            let read = parts_of(parts)
-                .flat_map(walk)
-                .filter(|part| counted(part).is_some_and(|(of, _)| of == name))
-                .count();
-            let defined = defined.get(name).map_or(0, BTreeSet::len);
-            if read > defined || without.len() > 1 {
-                found.push(name.to_owned());
+        let listed = names.listed();
+        let read = parts_of(parts);
+        let mut all: Vec<&Part> = Vec::new();
+        proof! { assert(pointed(all@) =~= preorders(pointed(read@).take(0))); }
+        let mut n = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= read@.len(),
+                pointed(all@) == preorders(pointed(read@).take(n as int)),
+            decreases read@.len() - n,
+        ))]
+        while n < read.len() {
+            proof! {
+                assert(pointed(read@).take(n + 1).drop_last() =~= pointed(read@).take(n as int));
+                assert(pointed(read@)[n as int] == *read@[n as int]);
+            }
+            walk_into(read[n], &mut all);
+            n += 1;
+        }
+        proof! { assert(pointed(read@).take(n as int) =~= pointed(read@)); }
+        let mut found: Vec<String> = Vec::new();
+        let mut n = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= listed@.len(),
+                apart@.len() == sides@.len(),
+                pointed(all@) == preorders(query_parts(*parts)),
+                forall|x: Seq<char>| #[trigger]
+                    names.has(x) == exists|k: int| 0 <= k < listed@.len() && (#[trigger] listed@[k])@ == x,
+                forall|x: Seq<char>| #[trigger]
+                    names.has(x) == exists|k: int| 0 <= k < sides@.len() && (#[trigger] sides@[k]).name@ == x
+                        && apart@[k],
+                btree_set_inv(&self.optional) ==> forall|k: int|
+                    0 <= k < sides@.len() ==> #[trigger] apart@[k] == defines_apart(*self, sides@[k]),
+                btree_set_inv(&self.optional) ==> forall|name: Text| #[trigger]
+                    has_text(found@, name) == (has_text(listed@.take(n as int), name)
+                        && is_apart_name(*self, *parts, sides@, name)),
+            decreases listed@.len() - n,
+        ))]
+        while n < listed.len() {
+            let name = listed[n].as_str();
+            let (defined, without) = conditions_of(sides, apart.as_slice(), name);
+            let reads = count_reads(all.as_slice(), name);
+            proof_decl! { let ghost had = found@; }
+            if reads > defined || without > 1 {
+                found.push(listed[n].clone());
+            }
+            proof! {
+                if btree_set_inv(&self.optional) {
+                    assert(apart@.map_values(|b: bool| b) =~= apart@);
+                    lemma_apart_conditions(*self, sides@, apart@, name@, sides@.len() as int);
+                    assert(name@ == listed@[n as int]@);
+                    assert(names.has(name@));
+                    let k = choose|k: int| 0 <= k < sides@.len() && (#[trigger] sides@[k]).name@ == name@ && apart@[k];
+                    assert(apart_conditions(sides@, apart@, name@, sides@.len() as int).contains(sides@[k].condition)) by {
+                        lemma_has_condition(sides@, apart@, name@, sides@.len() as int, k);
+                    }
+                    assert(without > 0);
+                    assert(is_apart_name(*self, *parts, sides@, name@) == (reads > defined || without > 1));
+                    assert forall|x: Text| #[trigger] has_text(found@, x) == (has_text(listed@.take(n + 1), x)
+                        && is_apart_name(*self, *parts, sides@, x)) by {
+                        lemma_has_text_push(listed@.take(n as int), listed@[n as int], x);
+                        assert(listed@.take(n + 1) =~= listed@.take(n as int).push(listed@[n as int]));
+                        if reads > defined || without > 1 {
+                            lemma_has_text_push(had, found@.last(), x);
+                            assert(found@ =~= had.push(found@.last()));
+                        }
+                    }
+                }
+            }
+            n += 1;
+        }
+        proof! {
+            assert(listed@.take(n as int) =~= listed@);
+            if btree_set_inv(&self.optional) {
+                assert forall|name: Text| #[trigger]
+                    has_text(found@, name) == is_apart_name(*self, *parts, sides@, name) by {
+                    if is_apart_name(*self, *parts, sides@, name) {
+                        let k = lemma_apart_has_side(*self, sides@, name, sides@.len() as int);
+                        assert(apart@[k]);
+                        assert(names.has(name));
+                    }
+                }
             }
         }
         found
     }
+
+    /// Whether a definition can have a value without any event that has its variable.
+    #[verus_spec(r =>
+        ensures
+            btree_set_inv(&self.optional) ==> r == defines_apart(*self, *side),
+    )]
+    fn is_apart_side(&self, side: &Side) -> bool {
+        let needs = self.needs_of(side.other);
+        let Some(found) = self.placeholders.get(side.name.as_str()) else {
+            return false;
+        };
+        if !self.is_open(found) || needs.is_empty() {
+            proof! {
+                if needs@.len() == 0 {
+                    assert forall|of: Set<usize>| !#[trigger] is_need(*self, *side.other, of) by {
+                        if is_need(*self, *side.other, of) {
+                            assert(has_need(needs@, of));
+                        }
+                    }
+                } else {
+                }
+            }
+            return false;
+        }
+        proof! {
+            assert(btree_set_inv(&needs@[0]) && is_need(*self, *side.other, needs@[0]@));
+        }
+        let mut n = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= needs@.len(),
+                needs_told(*self, *side.other, needs@),
+                needs@.len() > 0,
+                self.placeholders.at(side.name@) == Some(*found),
+                btree_set_inv(&self.optional) ==> all_lack(*self, *found),
+                forall|k: int| 0 <= k < n ==> !(#[trigger] needs@[k])@.subset_of(found.inputs@.to_set()),
+            decreases needs@.len() - n,
+        ))]
+        while n < needs.len() {
+            proof! { assert(btree_set_inv(&needs@[n as int])); }
+            if all_among(&needs[n], found.inputs.as_slice()) {
+                proof! {
+                    assert(is_need(*self, *side.other, needs@[n as int]@));
+                }
+                return false;
+            }
+            n += 1;
+        }
+        proof! {
+            assert forall|of: Set<usize>| #[trigger] is_need(*self, *side.other, of) implies !of.subset_of(
+                found.inputs@.to_set(),
+            ) by {
+                assert(has_need(needs@, of));
+            }
+        }
+        true
+    }
 }
 
+/// Whether every input of a set is in a list.
+#[verus_spec(r =>
+    ensures
+        btree_set_inv(set) ==> r == set@.subset_of(list@.to_set()),
+)]
+fn all_among(set: &BTreeSet<usize>, list: &[usize]) -> bool {
+    let of = listed(set);
+    let mut n = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= of@.len(),
+            btree_set_inv(set) ==> forall|i: usize| #[trigger] set@.contains(i) <==> of@.contains(i),
+            forall|k: int| 0 <= k < n ==> list@.contains(#[trigger] of@[k]),
+        decreases of@.len() - n,
+    ))]
+    while n < of.len() {
+        let mut m = 0;
+        let input = of[n];
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                m <= list@.len(),
+                forall|k: int| 0 <= k < m ==> #[trigger] list@[k] != input,
+            decreases list@.len() - m,
+        ))]
+        while m < list.len() && list[m] != input {
+            m += 1;
+        }
+        if m == list.len() {
+            proof! {
+                if btree_set_inv(set) {
+                    assert(of@[n as int] == input);
+                    assert(of@.contains(input));
+                    assert(set@.contains(input) <==> of@.contains(input));
+                    assert(!list@.contains(input));
+                }
+            }
+            return false;
+        }
+        proof! { assert(list@[m as int] == input); }
+        n += 1;
+    }
+    proof! {
+        if btree_set_inv(set) {
+            assert forall|i: usize| #[trigger] set@.contains(i) implies list@.to_set().contains(i) by {
+                assert(of@.contains(i));
+                let k = choose|k: int| 0 <= k < of@.len() && of@[k] == i;
+                assert(list@.contains(of@[k]));
+            }
+        }
+    }
+    true
+}
+
+/// How many conditions define a variable by something else than a variable, and how many of its
+/// definitions can have a value without it.
+#[verus_spec(r =>
+    requires
+        apart@.len() == sides@.len(),
+    ensures
+        r.0 == defined_conditions(sides@, name@, sides@.len() as int).len(),
+        r.1 == apart_conditions(sides@, apart@, name@, sides@.len() as int).len(),
+)]
+fn conditions_of(sides: &[Side], apart: &[bool], name: &str) -> (usize, usize) {
+    proof! {
+        broadcast use vstd::std_specs::btree::group_btree_axioms, vstd::laws_cmp::group_laws_cmp, vstd::set::group_set_lemmas;
+        assert(vstd::laws_cmp::obeys_cmp_concrete_eq::<usize>()) by {
+            reveal(vstd::laws_cmp::obeys_cmp_ord);
+        }
+    }
+    let mut defined: BTreeSet<usize> = BTreeSet::new();
+    let mut without: BTreeSet<usize> = BTreeSet::new();
+    let mut n = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= sides@.len(),
+            apart@.len() == sides@.len(),
+            vstd::laws_cmp::obeys_cmp_concrete_eq::<usize>(),
+            btree_set_inv(&defined),
+            btree_set_inv(&without),
+            defined@ == defined_conditions(sides@, name@, n as int),
+            without@ == apart_conditions(sides@, apart@, name@, n as int),
+        decreases sides@.len() - n,
+    ))]
+    while n < sides.len() {
+        proof! {
+            broadcast use vstd::std_specs::btree::group_btree_axioms, vstd::laws_cmp::group_laws_cmp, vstd::set::group_set_lemmas;
+        }
+        let side = &sides[n];
+        if side.name.as_str() == name {
+            // `$q = $r` also reads `$q`, for `$r`.
+            if bare_variable(side.other).is_none() {
+                defined.insert(side.condition);
+            }
+            if apart[n] {
+                without.insert(side.condition);
+            }
+        }
+        n += 1;
+    }
+    (defined.len(), without.len())
+}
+
+/// A part and the parts in it, as `parts::walk` gives them, put at the end of a list.
+#[verus_spec(
+    ensures
+        pointed(final(out)@) == pointed(old(out)@) + preorder(*part),
+)]
+fn walk_into<'p>(part: &'p Part, out: &mut Vec<&'p Part>) {
+    super::parts::parts_of(part, out);
+}
+
+/// How many of some parts are `$name` or `#name`.
+#[verus_spec(r =>
+    ensures
+        r == reads_of_name(pointed(all@), name@),
+)]
+fn count_reads(all: &[&Part], name: &str) -> usize {
+    let mut count = 0;
+    let mut n = 0;
+    proof! { assert(pointed(all@).take(0) =~= Seq::<Part>::empty()); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= all@.len(),
+            count <= n,
+            count == reads_of_name(pointed(all@).take(n as int), name@),
+        decreases all@.len() - n,
+    ))]
+    while n < all.len() {
+        proof! {
+            assert(pointed(all@).take(n + 1).drop_last() =~= pointed(all@).take(n as int));
+            assert(pointed(all@)[n as int] == *all@[n as int]);
+        }
+        let named = match counted(all[n]) {
+            Some((of, _)) => of.as_str() == name,
+            None => false,
+        };
+        if named {
+            count += 1;
+        }
+        n += 1;
+    }
+    proof! { assert(pointed(all@).take(n as int) =~= pointed(all@)); }
+    count
+}
+
+verus! {
+
+/// Whether a part is `$name` or `#name`.
+pub(super) open spec fn is_read_of(part: Part, name: Text) -> bool {
+    match part.is {
+        Kind::Variable(of) => of@ == name,
+        Kind::Count(of) => of@ == name,
+        _ => false,
+    }
+}
+
+/// How many of some parts are.
+pub(super) open spec fn reads_of_name(parts: Seq<Part>, name: Text) -> nat
+    decreases parts.len(),
+{
+    if parts.len() == 0 {
+        0
+    } else {
+        reads_of_name(parts.drop_last(), name) + if is_read_of(parts.last(), name) {
+            1nat
+        } else {
+            0nat
+        }
+    }
+}
+
+/// Whether a definition can have a value without any event of its variable: every input of the
+/// variable may be absent, and what it is defined by needs events, none of them of those inputs.
+pub(super) open spec fn defines_apart(l: Lowering, side: Side) -> bool {
+    l.placeholders.at(side.name@) matches Some(found) && all_lack(l, found) && (exists|
+        of: Set<usize>,
+    | #[trigger]
+        is_need(l, *side.other, of)) && (forall|of: Set<usize>| #[trigger]
+        is_need(l, *side.other, of) ==> !of.subset_of(found.inputs@.to_set()))
+}
+
+/// The conditions among the first sides that define a name by something else than a variable.
+pub(super) open spec fn defined_conditions(sides: Seq<Side>, name: Text, n: int) -> Set<usize>
+    decreases n,
+{
+    if n <= 0 {
+        Set::empty()
+    } else {
+        let before = defined_conditions(sides, name, n - 1);
+        if sides[n - 1].name@ == name && !(sides[n - 1].other.is is Variable) {
+            before.insert(sides[n - 1].condition)
+        } else {
+            before
+        }
+    }
+}
+
+/// The conditions among the first sides of a name that are marked.
+pub(super) open spec fn apart_conditions(
+    sides: Seq<Side>,
+    apart: Seq<bool>,
+    name: Text,
+    n: int,
+) -> Set<usize>
+    decreases n,
+{
+    if n <= 0 {
+        Set::empty()
+    } else {
+        let before = apart_conditions(sides, apart, name, n - 1);
+        if sides[n - 1].name@ == name && apart[n - 1] {
+            before.insert(sides[n - 1].condition)
+        } else {
+            before
+        }
+    }
+}
+
+/// The conditions among the first sides of a name that can have a value without it.
+pub(super) open spec fn lone_conditions(l: Lowering, sides: Seq<Side>, name: Text, n: int) -> Set<
+    usize,
+>
+    decreases n,
+{
+    if n <= 0 {
+        Set::empty()
+    } else {
+        let before = lone_conditions(l, sides, name, n - 1);
+        if sides[n - 1].name@ == name && defines_apart(l, sides[n - 1]) {
+            before.insert(sides[n - 1].condition)
+        } else {
+            before
+        }
+    }
+}
+
+/// Whether a variable is apart: a condition defines it so that it can have a value without it,
+/// and it is read more often than conditions define it, or two conditions do that.
+pub(super) open spec fn is_apart_name(
+    l: Lowering,
+    query: Query,
+    sides: Seq<Side>,
+    name: Text,
+) -> bool {
+    let lone = lone_conditions(l, sides, name, sides.len() as int);
+    lone.len() > 0 && (reads_of_name(preorders(query_parts(query)), name) > defined_conditions(
+        sides,
+        name,
+        sides.len() as int,
+    ).len() || lone.len() > 1)
+}
+
+/// Whether a list of names has one.
+pub(super) open spec fn has_text(of: Seq<String>, name: Text) -> bool {
+    exists|k: int| 0 <= k < of.len() && (#[trigger] of[k])@ == name
+}
+
+proof fn lemma_has_text_push(of: Seq<String>, one: String, name: Text)
+    ensures
+        has_text(of.push(one), name) == (has_text(of, name) || one@ == name),
+{
+    let all = of.push(one);
+    assert(all[of.len() as int] == one);
+    if has_text(of, name) {
+        let k = choose|k: int| 0 <= k < of.len() && (#[trigger] of[k])@ == name;
+        assert(all[k] == of[k]);
+    }
+    if has_text(all, name) && one@ != name {
+        let k = choose|k: int| 0 <= k < all.len() && (#[trigger] all[k])@ == name;
+        assert(of[k] == all[k]);
+    }
+}
+
+/// With the marks of the sides that can have a value without the name, the two say the same.
+proof fn lemma_apart_conditions(l: Lowering, sides: Seq<Side>, apart: Seq<bool>, name: Text, n: int)
+    requires
+        0 <= n <= sides.len(),
+        apart.len() == sides.len(),
+        forall|k: int| 0 <= k < sides.len() ==> #[trigger] apart[k] == defines_apart(l, sides[k]),
+    ensures
+        apart_conditions(sides, apart, name, n) == lone_conditions(l, sides, name, n),
+        apart_conditions(sides, apart, name, n).finite(),
+    decreases n,
+{
+    broadcast use vstd::set::group_set_lemmas;
+
+    if n > 0 {
+        lemma_apart_conditions(l, sides, apart, name, n - 1);
+    }
+}
+
+proof fn lemma_has_condition(sides: Seq<Side>, apart: Seq<bool>, name: Text, n: int, k: int)
+    requires
+        0 <= k < n <= sides.len(),
+        sides[k].name@ == name,
+        apart[k],
+    ensures
+        apart_conditions(sides, apart, name, n).contains(sides[k].condition),
+    decreases n,
+{
+    broadcast use vstd::set::group_set_lemmas;
+
+    if k < n - 1 {
+        lemma_has_condition(sides, apart, name, n - 1, k);
+    }
+}
+
+/// A name with a condition has a side that gives it.
+proof fn lemma_apart_has_side(l: Lowering, sides: Seq<Side>, name: Text, n: int) -> (k: int)
+    requires
+        0 <= n <= sides.len(),
+        lone_conditions(l, sides, name, n).len() > 0,
+    ensures
+        0 <= k < n,
+        sides[k].name@ == name,
+        defines_apart(l, sides[k]),
+    decreases n,
+{
+    broadcast use vstd::set::group_set_lemmas;
+
+    if sides[n - 1].name@ == name && defines_apart(l, sides[n - 1]) {
+        n - 1
+    } else {
+        lemma_apart_has_side(l, sides, name, n - 1)
+    }
+}
+
+} // verus!
 #[verus_verify]
 impl Placeholder {
     /// A variable that no input has.
@@ -1310,24 +1836,75 @@ fn open_again(open: &mut [bool], readers: Option<&Vec<usize>>) {
     }
 }
 
+verus! {
+
+/// The inputs that `optional` does not have, and then those that it has.
+pub(super) open spec fn there_first_of(inputs: Seq<usize>, optional: Set<usize>) -> Seq<usize> {
+    inputs.filter(|i: usize| !optional.contains(i)) + inputs.filter(|i: usize| optional.contains(i))
+}
+
+/// Each of the first `n` variables keeps its name, and its inputs are in the
+/// order that `there_first_of` gives.
+pub(super) open spec fn each_there_first(
+    before: Seq<(String, Placeholder)>,
+    after: Seq<(String, Placeholder)>,
+    optional: Set<usize>,
+    n: int,
+) -> bool {
+    &&& after.len() == before.len()
+    &&& forall|k: int|
+        0 <= k < n ==> {
+            &&& (#[trigger] after[k]).0 == before[k].0
+            &&& after[k].1.inputs@ == there_first_of(before[k].1.inputs@, optional)
+        }
+}
+
+} // verus!
+
 /// The inputs that have to have an event, and then the others, each in their order.
 #[verus_spec(r =>
     ensures
         forall|i: usize| r@.contains(i) == inputs@.contains(i),
+        btree_set_inv(optional) ==> r@ == there_first_of(inputs@, optional@),
 )]
 fn there_first(inputs: &[usize], optional: &BTreeSet<usize>) -> Vec<usize> {
+    proof! {
+        broadcast use vstd::std_specs::btree::group_btree_axioms, vstd::laws_cmp::group_laws_cmp;
+        assert(vstd::laws_cmp::obeys_cmp_concrete_eq::<usize>()) by {
+            reveal(vstd::laws_cmp::obeys_cmp_ord);
+        }
+    }
     let mut there: Vec<usize> = Vec::new();
     let mut absent: Vec<usize> = Vec::new();
     let mut n = 0;
+    proof_decl! {
+        let ghost here = |i: usize| !optional@.contains(i);
+        let ghost gone = |i: usize| optional@.contains(i);
+    }
+    proof! {
+        reveal(Seq::filter);
+        assert(inputs@.take(0) =~= Seq::<usize>::empty());
+    }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             n <= inputs@.len(),
             forall|k: int| 0 <= k < n ==> there@.contains(#[trigger] inputs@[k]) || absent@.contains(inputs@[k]),
             forall|k: int| 0 <= k < there@.len() ==> inputs@.contains(#[trigger] there@[k]),
             forall|k: int| 0 <= k < absent@.len() ==> inputs@.contains(#[trigger] absent@[k]),
+            vstd::laws_cmp::obeys_cmp_concrete_eq::<usize>(),
+            here == (|i: usize| !optional@.contains(i)),
+            gone == (|i: usize| optional@.contains(i)),
+            btree_set_inv(optional) ==> there@ == inputs@.take(n as int).filter(here),
+            btree_set_inv(optional) ==> absent@ == inputs@.take(n as int).filter(gone),
         decreases inputs@.len() - n,
     ))]
     while n < inputs.len() {
+        proof! {
+            broadcast use vstd::std_specs::btree::group_btree_axioms, vstd::laws_cmp::group_laws_cmp;
+            reveal_with_fuel(Seq::filter, 2);
+            assert(inputs@.take(n + 1).drop_last() =~= inputs@.take(n as int));
+            assert(inputs@.take(n + 1).last() == inputs@[n as int]);
+        }
         let input = inputs[n];
         proof_decl! { let ghost (a, b) = (there@, absent@); }
         if optional.contains(&input) {
@@ -1355,6 +1932,7 @@ fn there_first(inputs: &[usize], optional: &BTreeSet<usize>) -> Vec<usize> {
     proof_decl! { let ghost (a, b) = (there@, absent@); }
     there.append(&mut absent);
     proof! {
+        assert(inputs@.take(n as int) =~= inputs@);
         assert(there@ =~= a + b);
         assert forall|i: usize| there@.contains(i) == inputs@.contains(i) by {
             if a.contains(i) {
@@ -1458,7 +2036,7 @@ fn is_in(all: &[usize], input: usize) -> bool {
     requires
         btree_set_inv(set),
     ensures
-        r ==> exists|i: usize| #[trigger] all@.contains(i) && set@.contains(i),
+        r == exists|i: usize| #[trigger] all@.contains(i) && set@.contains(i),
 )]
 fn some_in(all: &[usize], set: &BTreeSet<usize>) -> bool {
     proof! {
@@ -1473,6 +2051,7 @@ fn some_in(all: &[usize], set: &BTreeSet<usize>) -> bool {
             n <= all@.len(),
             btree_set_inv(set),
             vstd::laws_cmp::obeys_cmp_concrete_eq::<usize>(),
+            forall|k: int| 0 <= k < n ==> !set@.contains(#[trigger] all@[k]),
         decreases all@.len() - n,
     ))]
     while n < all.len() {
@@ -1482,6 +2061,12 @@ fn some_in(all: &[usize], set: &BTreeSet<usize>) -> bool {
             return true;
         }
         n += 1;
+    }
+    proof! {
+        assert forall|i: usize| #[trigger] all@.contains(i) implies !set@.contains(i) by {
+            let k = choose|k: int| 0 <= k < all@.len() && all@[k] == i;
+            assert(!set@.contains(all@[k]));
+        }
     }
     false
 }
@@ -1554,21 +2139,224 @@ fn every_in(of: &[usize], on: &[usize]) -> bool {
 
 /// Every expression of a query, but those of `options`, `setup` and `unselect`,
 /// which read no variable.
-// unproved(pending #5246): it gives an iterator adapter
-fn parts_of(parts: &Query) -> impl Iterator<Item = &Part> {
-    let lines = [
-        &parts.events,
-        &parts.outcome,
-        &parts.condition,
-        &parts.export,
-    ];
-    let lists = parts.dedup.iter().chain(&parts.select);
-    (lines.into_iter().flatten().filter_map(said))
-        .chain(parts.matched.iter().flat_map(|section| &section.by))
-        .chain(lists.flat_map(|section| &section.of))
-        .chain((parts.order.iter().flat_map(|section| &section.by)).map(|(part, _)| part))
+#[verus_spec(r =>
+    ensures
+        pointed(r@) == query_parts(*parts),
+)]
+fn parts_of(parts: &Query) -> Vec<&Part> {
+    proof! { broadcast use lemma_pointed_push; }
+    let mut out: Vec<&Part> = Vec::new();
+    proof! { assert(pointed(out@) =~= Seq::<Part>::empty()); }
+    said_in(parts.events.as_slice(), &mut out);
+    said_in(parts.outcome.as_slice(), &mut out);
+    said_in(parts.condition.as_slice(), &mut out);
+    said_in(parts.export.as_slice(), &mut out);
+    proof! { assert(pointed(out@) =~= lines_said(*parts)); }
+    let mut n = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= parts.matched@.len(),
+            pointed(out@) == lines_said(*parts) + matched_by(parts.matched@.take(n as int)),
+        decreases parts.matched@.len() - n,
+    ))]
+    while n < parts.matched.len() {
+        proof! { assert(parts.matched@.take(n + 1).drop_last() =~= parts.matched@.take(n as int)); }
+        listed_parts(parts.matched[n].by.as_slice(), &mut out);
+        n += 1;
+        proof! { assert(pointed(out@) =~= lines_said(*parts) + matched_by(parts.matched@.take(n as int))); }
+    }
+    proof! { assert(parts.matched@.take(n as int) =~= parts.matched@); }
+    proof_decl! { let ghost so_far = pointed(out@); }
+    let mut n = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= parts.dedup@.len(),
+            pointed(out@) == so_far + lists_of(parts.dedup@.take(n as int)),
+        decreases parts.dedup@.len() - n,
+    ))]
+    while n < parts.dedup.len() {
+        proof! { assert(parts.dedup@.take(n + 1).drop_last() =~= parts.dedup@.take(n as int)); }
+        listed_parts(parts.dedup[n].of.as_slice(), &mut out);
+        n += 1;
+        proof! { assert(pointed(out@) =~= so_far + lists_of(parts.dedup@.take(n as int))); }
+    }
+    proof! { assert(parts.dedup@.take(n as int) =~= parts.dedup@); }
+    proof_decl! { let ghost so_far = pointed(out@); }
+    let mut n = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= parts.select@.len(),
+            pointed(out@) == so_far + lists_of(parts.select@.take(n as int)),
+        decreases parts.select@.len() - n,
+    ))]
+    while n < parts.select.len() {
+        proof! { assert(parts.select@.take(n + 1).drop_last() =~= parts.select@.take(n as int)); }
+        listed_parts(parts.select[n].of.as_slice(), &mut out);
+        n += 1;
+        proof! { assert(pointed(out@) =~= so_far + lists_of(parts.select@.take(n as int))); }
+    }
+    proof! { assert(parts.select@.take(n as int) =~= parts.select@); }
+    proof_decl! { let ghost so_far = pointed(out@); }
+    let mut n = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= parts.order@.len(),
+            pointed(out@) == so_far + ordered_by(parts.order@.take(n as int)),
+        decreases parts.order@.len() - n,
+    ))]
+    while n < parts.order.len() {
+        let by = &parts.order[n].by;
+        proof_decl! { let ghost before = pointed(out@); }
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= by@.len(),
+                pointed(out@) == before + firsts(by@.take(i as int)),
+            decreases by@.len() - i,
+        ))]
+        while i < by.len() {
+            proof! { assert(by@.take(i + 1).drop_last() =~= by@.take(i as int)); }
+            proof! { broadcast use lemma_pointed_push; }
+            out.push(&by[i].0);
+            i += 1;
+            proof! { assert(pointed(out@) =~= before + firsts(by@.take(i as int))); }
+        }
+        proof! {
+            assert(by@.take(i as int) =~= by@);
+            assert(parts.order@.take(n + 1).drop_last() =~= parts.order@.take(n as int));
+        }
+        n += 1;
+        proof! { assert(pointed(out@) =~= so_far + ordered_by(parts.order@.take(n as int))); }
+    }
+    proof! {
+        assert(parts.order@.take(n as int) =~= parts.order@);
+        assert(pointed(out@) =~= query_parts(*parts));
+    }
+    out
 }
 
+/// Puts what some lines say at the end of a list.
+#[verus_spec(
+    ensures
+        pointed(final(out)@) == pointed(old(out)@) + said_of_lines(lines@),
+)]
+fn said_in<'p>(lines: &'p [Line], out: &mut Vec<&'p Part>) {
+    proof! { broadcast use lemma_pointed_push; }
+    proof_decl! { let ghost was = pointed(out@); }
+    let mut n = 0;
+    proof! { assert(pointed(out@) =~= was + said_of_lines(lines@.take(0))); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= lines@.len(),
+            pointed(out@) == was + said_of_lines(lines@.take(n as int)),
+        decreases lines@.len() - n,
+    ))]
+    while n < lines.len() {
+        proof! { assert(lines@.take(n + 1).drop_last() =~= lines@.take(n as int)); }
+        if let Some(part) = said(&lines[n]) {
+            proof! { broadcast use lemma_pointed_push; }
+            out.push(part);
+        }
+        n += 1;
+        proof! { assert(pointed(out@) =~= was + said_of_lines(lines@.take(n as int))); }
+    }
+    proof! { assert(lines@.take(n as int) =~= lines@); }
+}
+
+/// Puts the parts of a list at the end of another.
+#[verus_spec(
+    ensures
+        pointed(final(out)@) == pointed(old(out)@) + of@,
+)]
+fn listed_parts<'p>(of: &'p [Part], out: &mut Vec<&'p Part>) {
+    proof! { broadcast use lemma_pointed_push; }
+    proof_decl! { let ghost was = pointed(out@); }
+    let mut n = 0;
+    proof! { assert(pointed(out@) =~= was + of@.take(0)); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= of@.len(),
+            pointed(out@) == was + of@.take(n as int),
+        decreases of@.len() - n,
+    ))]
+    while n < of.len() {
+        proof! { broadcast use lemma_pointed_push; }
+        out.push(&of[n]);
+        n += 1;
+        proof! { assert(pointed(out@) =~= was + of@.take(n as int)); }
+    }
+    proof! { assert(of@.take(n as int) =~= of@); }
+}
+
+verus! {
+
+/// What some lines say, in their order.
+pub(super) open spec fn said_of_lines(lines: Seq<Line>) -> Seq<Part>
+    decreases lines.len(),
+{
+    if lines.len() == 0 {
+        Seq::empty()
+    } else {
+        let before = said_of_lines(lines.drop_last());
+        match said_by(lines.last()) {
+            Some(part) => before.push(part),
+            None => before,
+        }
+    }
+}
+
+/// What the lines of `events`, `outcome`, `condition` and `export` say.
+pub(super) open spec fn lines_said(query: Query) -> Seq<Part> {
+    said_of_lines(query.events@) + said_of_lines(query.outcome@) + said_of_lines(query.condition@)
+        + said_of_lines(query.export@)
+}
+
+/// What the sections of `match` group by.
+pub(super) open spec fn matched_by(sections: Seq<Matched>) -> Seq<Part>
+    decreases sections.len(),
+{
+    if sections.len() == 0 {
+        Seq::empty()
+    } else {
+        matched_by(sections.drop_last()) + sections.last().by@
+    }
+}
+
+/// What the sections of lists list.
+pub(super) open spec fn lists_of(sections: Seq<Listed>) -> Seq<Part>
+    decreases sections.len(),
+{
+    if sections.len() == 0 {
+        Seq::empty()
+    } else {
+        lists_of(sections.drop_last()) + sections.last().of@
+    }
+}
+
+/// The values of a list of `order`.
+pub(super) open spec fn firsts(by: Seq<(Part, bool)>) -> Seq<Part> {
+    by.map_values(|one: (Part, bool)| one.0)
+}
+
+/// What the sections of `order` order by.
+pub(super) open spec fn ordered_by(sections: Seq<Sorted>) -> Seq<Part>
+    decreases sections.len(),
+{
+    if sections.len() == 0 {
+        Seq::empty()
+    } else {
+        ordered_by(sections.drop_last()) + firsts(sections.last().by@)
+    }
+}
+
+/// Every expression that reads or may read a variable, as the sections list them.
+pub(super) open spec fn query_parts(query: Query) -> Seq<Part> {
+    lines_said(query) + matched_by(query.matched@) + lists_of(query.dedup@) + lists_of(
+        query.select@,
+    ) + ordered_by(query.order@)
+}
+
+} // verus!
 /// The lesser of two, or the one that there is.
 #[verus_spec(r =>
     ensures

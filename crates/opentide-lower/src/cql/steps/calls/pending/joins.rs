@@ -36,7 +36,6 @@ impl Lowerer<'_> {
         match call.name.as_str() {
             "match" => self.match_table(call, flow, at, Some(written)),
             "matchAsArray" => self.match_array(call, flow, at, Some(written)),
-            "selfJoinFilter" => self.self_join_filter(call, flow, at, Some(written)),
             _ => return false,
         }
         true
@@ -85,7 +84,6 @@ impl Lowerer<'_> {
     pub(in crate::cql) fn join_entry(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
         match call.name.as_str() {
             "selfJoin" => self.self_join(call, flow, at),
-            "selfJoinFilter" => self.self_join_filter(call, flow, at, None),
             "match" => self.match_table(call, flow, at, None),
             "matchAsArray" => self.match_array(call, flow, at, None),
             _ => self.read_file(call, flow, at),

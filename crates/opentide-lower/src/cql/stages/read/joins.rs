@@ -548,18 +548,18 @@ pub open spec fn self_join_filter_says(
             &&& fields.len() > 0
             &&& clauses.len() > 0
             &&& exists|stages: Seq<Stage>| #[trigger]
-                inners(query, before, clauses, depth, stages) && stage == keys_filtered(
-                    stages,
-                    fields,
-                    prefilter,
-                    negated,
-                )
+                chain_tried(stages, before) && inners(query, before, clauses, depth, stages)
+                    && stage == keys_filtered(stages, fields, prefilter, negated)
         },
         _ => false,
     }
 }
 
-/// The stage of `selfJoinFilter()` whose clauses are `stages`.
+/// The stage of `selfJoinFilter()` whose clauses are `stages`: exactly the events that have the
+/// key, or under `negated` exactly the others. The page lets the vendor's filter also take a
+/// wrong key for one that has it ([`may_pass`](joins::may_pass)); the module never does, and
+/// says so as a bound. That what it gives is one of the results that the page allows is the
+/// second half.
 pub open spec fn keys_filtered(
     stages: Seq<Stage>,
     fields: Seq<Text>,
@@ -568,7 +568,12 @@ pub open spec fn keys_filtered(
 ) -> Stage {
     |g: Ground, before: Events, after: Events|
         exists|holds: Seq<spec_fn(Event) -> bool>| #[trigger]
-            decided_all(g, stages, holds) && if negated {
+            decided_all(g, stages, holds) && super::super::in_any_order(
+                before.filter(
+                    |e: Event| joins::has_the_key(before, fields, holds, prefilter, e) != negated,
+                ),
+                after,
+            ) && if negated {
                 joins::self_join_filter_not(rows_asked(g), before, fields, holds, prefilter, after)
             } else {
                 joins::self_join_filter(rows_asked(g), before, fields, holds, prefilter, after)

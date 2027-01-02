@@ -3636,6 +3636,37 @@
     ]
   },
   {
+    "name": "estimate-distinct-counts-an-empty-list-once",
+    "query": "| group d = estimate_distinct(v)",
+    "covers": [
+      "aggregate::estimate_distinct"
+    ],
+    "says": "hand",
+    "source": "https://app.scalyr.com/help/power-queries#aggFx (\"null and NaN count as values\"). An empty list is one value, and no null.",
+    "events": [
+      {
+        "fields": {
+          "v": "x"
+        }
+      },
+      {
+        "fields": {
+          "v": []
+        }
+      },
+      {
+        "fields": {
+          "v": []
+        }
+      }
+    ],
+    "rows": [
+      {
+        "d": 2
+      }
+    ]
+  },
+  {
     "name": "array-agg-keeps-repeats",
     "query": "| group a = array_agg(v), b = array_agg_distinct(v), c = array_agg(v, 2)",
     "covers": [
@@ -3909,6 +3940,41 @@
       {
         "a": "a",
         "b": "b"
+      }
+    ]
+  },
+  {
+    "name": "min-by-and-max-by-keep-an-empty-list",
+    "query": "| group a = max_by(n, v), b = min_by(n, v)",
+    "covers": [
+      "aggregate::max_by",
+      "aggregate::min_by"
+    ],
+    "says": "hand",
+    "source": "https://app.scalyr.com/help/power-queries#aggFx (\"Rows where x or y are null are ignored\"). An empty list is no null.",
+    "events": [
+      {
+        "fields": {
+          "n": [],
+          "v": 5
+        }
+      },
+      {
+        "fields": {
+          "n": 3,
+          "v": 1
+        }
+      },
+      {
+        "fields": {
+          "v": 7
+        }
+      }
+    ],
+    "rows": [
+      {
+        "a": [],
+        "b": 3
       }
     ]
   },
@@ -5040,6 +5106,84 @@
           "s": "b",
           "k": 1,
           "v": 11
+        }
+      }
+    ],
+    "rows": [
+      {
+        "n": 2
+      }
+    ]
+  },
+  {
+    "name": "group-reads-its-key-timestamp",
+    "query": "| group n = count(), late = timestamp > querystart(), last = max(timestamp) == timestamp by timestamp | columns n, late, last",
+    "covers": [
+      "command::group"
+    ],
+    "says": "documented",
+    "source": "https://app.scalyr.com/help/power-queries#group",
+    "events": [
+      {
+        "time": "2026-01-01T00:01:00Z",
+        "fields": {
+          "v": 1
+        }
+      },
+      {
+        "time": "2026-01-01T00:01:00Z",
+        "fields": {
+          "v": 2
+        }
+      }
+    ],
+    "window": "4m",
+    "now": "2026-01-01T00:04:00Z",
+    "rows": [
+      {
+        "n": 2,
+        "late": true,
+        "last": true
+      }
+    ]
+  },
+  {
+    "name": "sql-join-without-on-takes-the-first",
+    "query": "| sql join a = (s = 'a' | columns x = v), b = (s = 'b' | columns y = v) | group n = count()",
+    "covers": [
+      "command::join"
+    ],
+    "says": "documented",
+    "source": "https://app.scalyr.com/help/power-queries#join (If not set, each row in the first query joins with the first row in the remaining queries)",
+    "events": [
+      {
+        "fields": {
+          "s": "a",
+          "v": 1
+        }
+      },
+      {
+        "fields": {
+          "s": "a",
+          "v": 2
+        }
+      },
+      {
+        "fields": {
+          "s": "b",
+          "v": 10
+        }
+      },
+      {
+        "fields": {
+          "s": "b",
+          "v": 20
+        }
+      },
+      {
+        "fields": {
+          "s": "b",
+          "v": 30
         }
       }
     ],
@@ -10589,6 +10733,321 @@
     "rows": [
       {
         "v": 2
+      }
+    ]
+  },
+  {
+    "name": "descending-sort-of-a-nan-nan-greatest",
+    "query": "| sort -number(v) | limit 1 | columns v",
+    "covers": [
+      "command::sort"
+    ],
+    "says": "hand",
+    "source": "No page says where the NaN of a value that is no number stands beside the numbers. One candidate of the open value.",
+    "events": [
+      {
+        "fields": {
+          "v": "3"
+        }
+      },
+      {
+        "fields": {
+          "v": "abc"
+        }
+      },
+      {
+        "fields": {
+          "v": "20"
+        }
+      }
+    ],
+    "environment": {
+      "open": {
+        "powerquery:order-of-nan": 0
+      }
+    },
+    "rows": [
+      {
+        "v": "abc"
+      }
+    ]
+  },
+  {
+    "name": "descending-sort-of-a-nan-nan-least",
+    "query": "| sort -number(v) | limit 1 | columns v",
+    "covers": [
+      "command::sort"
+    ],
+    "says": "hand",
+    "source": "No page says where the NaN of a value that is no number stands beside the numbers. The other candidate.",
+    "events": [
+      {
+        "fields": {
+          "v": "3"
+        }
+      },
+      {
+        "fields": {
+          "v": "abc"
+        }
+      },
+      {
+        "fields": {
+          "v": "20"
+        }
+      }
+    ],
+    "environment": {
+      "open": {
+        "powerquery:order-of-nan": 1
+      }
+    },
+    "rows": [
+      {
+        "v": "20"
+      }
+    ]
+  },
+  {
+    "name": "sort-of-a-nan-nan-greatest",
+    "query": "| sort number(v) | limit 1 | columns v",
+    "covers": [
+      "command::sort"
+    ],
+    "says": "hand",
+    "source": "No page says where the NaN of a value that is no number stands beside the numbers. One candidate of the open value.",
+    "events": [
+      {
+        "fields": {
+          "v": "3"
+        }
+      },
+      {
+        "fields": {
+          "v": "abc"
+        }
+      },
+      {
+        "fields": {
+          "v": "20"
+        }
+      }
+    ],
+    "environment": {
+      "open": {
+        "powerquery:order-of-nan": 0
+      }
+    },
+    "rows": [
+      {
+        "v": "3"
+      }
+    ]
+  },
+  {
+    "name": "sort-of-a-nan-nan-least",
+    "query": "| sort number(v) | limit 1 | columns v",
+    "covers": [
+      "command::sort"
+    ],
+    "says": "hand",
+    "source": "No page says where the NaN of a value that is no number stands beside the numbers. The other candidate.",
+    "events": [
+      {
+        "fields": {
+          "v": "3"
+        }
+      },
+      {
+        "fields": {
+          "v": "abc"
+        }
+      },
+      {
+        "fields": {
+          "v": "20"
+        }
+      }
+    ],
+    "environment": {
+      "open": {
+        "powerquery:order-of-nan": 1
+      }
+    },
+    "rows": [
+      {
+        "v": "abc"
+      }
+    ]
+  },
+  {
+    "name": "top-of-a-nan-nan-greatest",
+    "query": "| top 3 m = max(number(v)) by v | limit 1 | columns v",
+    "covers": [
+      "command::top"
+    ],
+    "says": "hand",
+    "source": "No page says where the NaN of a value that is no number stands beside the numbers. One candidate of the open value.",
+    "events": [
+      {
+        "fields": {
+          "v": "3"
+        }
+      },
+      {
+        "fields": {
+          "v": "abc"
+        }
+      },
+      {
+        "fields": {
+          "v": "20"
+        }
+      }
+    ],
+    "environment": {
+      "open": {
+        "powerquery:order-of-nan": 0
+      }
+    },
+    "rows": [
+      {
+        "v": "abc"
+      }
+    ]
+  },
+  {
+    "name": "top-of-a-nan-nan-least",
+    "query": "| top 3 m = max(number(v)) by v | limit 1 | columns v",
+    "covers": [
+      "command::top"
+    ],
+    "says": "hand",
+    "source": "No page says where the NaN of a value that is no number stands beside the numbers. The other candidate.",
+    "events": [
+      {
+        "fields": {
+          "v": "3"
+        }
+      },
+      {
+        "fields": {
+          "v": "abc"
+        }
+      },
+      {
+        "fields": {
+          "v": "20"
+        }
+      }
+    ],
+    "environment": {
+      "open": {
+        "powerquery:order-of-nan": 1
+      }
+    },
+    "rows": [
+      {
+        "v": "20"
+      }
+    ]
+  },
+  {
+    "name": "estimate-distinct-counts-a-list-of-one-null-as-null",
+    "query": "| group d = estimate_distinct(array_from_json(j))",
+    "covers": [
+      "aggregate::estimate_distinct"
+    ],
+    "says": "hand",
+    "source": "A list of one value is that value, and one of a null is a null, also where a function gives it.",
+    "events": [
+      {
+        "fields": {
+          "j": "[null]"
+        }
+      },
+      {
+        "fields": {
+          "j": "[\"x\"]"
+        }
+      },
+      {
+        "fields": {
+          "j": "[\"x\"]"
+        }
+      }
+    ],
+    "rows": [
+      {
+        "d": 2
+      }
+    ]
+  },
+  {
+    "name": "aggregates-of-a-list-of-one-text",
+    "query": "| group s = sum(array_from_json(j)), a = avg(array_from_json(j)), h = max(array_from_json(j)), l = min(array_from_json(j))",
+    "covers": [
+      "aggregate::sum",
+      "aggregate::avg",
+      "aggregate::max",
+      "aggregate::min"
+    ],
+    "says": "hand",
+    "source": "A list of one value is that value, and one of a null is a null, also where a function gives it.",
+    "events": [
+      {
+        "fields": {
+          "j": "[\"x\"]"
+        }
+      },
+      {
+        "fields": {
+          "j": "[3]"
+        }
+      }
+    ],
+    "rows": [
+      {
+        "s": "NaN",
+        "a": "NaN",
+        "h": "NaN",
+        "l": "NaN"
+      }
+    ]
+  },
+  {
+    "name": "min-and-max-by-a-list-of-one-number",
+    "query": "| group a = max_by(n, array_from_json(j)), b = min_by(n, array_from_json(j))",
+    "covers": [
+      "aggregate::max_by",
+      "aggregate::min_by"
+    ],
+    "says": "hand",
+    "source": "A list of one value is that value, and one of a null is a null, also where a function gives it.",
+    "events": [
+      {
+        "fields": {
+          "n": 1,
+          "j": "[2]"
+        }
+      },
+      {
+        "fields": {
+          "n": 2,
+          "j": "[10]"
+        }
+      },
+      {
+        "fields": {
+          "n": 4,
+          "j": "[1]"
+        }
+      }
+    ],
+    "rows": [
+      {
+        "a": 2,
+        "b": 4
       }
     ]
   }

@@ -3628,7 +3628,7 @@ mod sane {
         picked.unique_seq_to_set();
         of.lemma_cardinality_of_set();
         let rest = of.to_set().remove(x);
-        assert forall|y: int| picked.to_set().contains(y) implies rest.contains(y) by {
+        assert forall|y: int| #[trigger] picked.to_set().contains(y) implies rest.contains(y) by {
             let k = choose|k: int| 0 <= k < picked.len() && picked[k] == y;
             assert(of.contains(picked[k]));
         }

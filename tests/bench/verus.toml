@@ -23,10 +23,10 @@ slack = 100.0
 # About how long each crate takes on CI's runner (ubuntu-latest, 4 vCPU), in seconds, proving beside
 # the others: the median of the ten push runs of `development` of 28 December 2026 (aa2a68ba7d back
 # to 17e75dbba9, the "opentide-<crate>  <s> s" rows of each Proofs job). `opentide-lower` is proved
-# in twenty parts (`[parts]` of xtask/verus.toml) and each part is a row of its own,
-# `opentide-lower:1`, from two runs of 1 January 2027 with the jobs' swap, the longer of the two.
-# Parts 4, 6, 18 and 19 have had these modules only since then: their times here and their budgets
-# below are estimates. `opentide-kql` and `opentide-semantics` are from the same runs.
+# in twenty-two parts (`[parts]` of xtask/verus.toml) and each part is a row of its own,
+# `opentide-lower:1`, from three runs of 2 January 2027 with the jobs' swap, the longest of the three
+# (1, 11 and 21 are reckoned from their modules' seconds: modules moved between them in #6262).
+# `opentide-kql` and `opentide-semantics` are the longer of two runs of 1 January.
 # The table plans the proof job's shards (scripts/ci/changes.py) and the nightly's spec gaps
 # (scripts/ci/nightly_mutants.py), and holds nothing. Refresh it from the jobs' logs when a crate's
 # time has clearly changed: a stale table puts a crate that grew into a shard that then hits the
@@ -49,26 +49,28 @@ opentide-falco = 44.2
 opentide-highlight = 4.0
 opentide-kql = 337.0
 opentide-kuery = 64.7
-"opentide-lower:1" = 750.0
-"opentide-lower:2" = 910.0
-"opentide-lower:3" = 940.0
-"opentide-lower:4" = 900.0
-"opentide-lower:5" = 1070.0
-"opentide-lower:6" = 950.0
-"opentide-lower:7" = 800.0
-"opentide-lower:8" = 1110.0
-"opentide-lower:9" = 1140.0
-"opentide-lower:10" = 900.0
-"opentide-lower:11" = 920.0
-"opentide-lower:12" = 1020.0
-"opentide-lower:13" = 740.0
-"opentide-lower:14" = 860.0
-"opentide-lower:15" = 760.0
-"opentide-lower:16" = 740.0
+"opentide-lower:1" = 910.0
+"opentide-lower:2" = 1060.0
+"opentide-lower:3" = 1080.0
+"opentide-lower:4" = 1020.0
+"opentide-lower:5" = 1310.0
+"opentide-lower:6" = 1160.0
+"opentide-lower:7" = 1060.0
+"opentide-lower:8" = 1230.0
+"opentide-lower:9" = 1300.0
+"opentide-lower:10" = 1000.0
+"opentide-lower:11" = 1100.0
+"opentide-lower:12" = 1130.0
+"opentide-lower:13" = 1060.0
+"opentide-lower:14" = 870.0
+"opentide-lower:15" = 950.0
+"opentide-lower:16" = 1160.0
 "opentide-lower:17" = 940.0
-"opentide-lower:18" = 900.0
-"opentide-lower:19" = 850.0
-"opentide-lower:20" = 1160.0
+"opentide-lower:18" = 1210.0
+"opentide-lower:19" = 930.0
+"opentide-lower:20" = 830.0
+"opentide-lower:21" = 1120.0
+"opentide-lower:22" = 1130.0
 opentide-lsp = 6.5
 opentide-lucene = 28.2
 opentide-mir = 615.0
@@ -104,26 +106,28 @@ opentide-falco = 96.3
 opentide-highlight = 1.9
 opentide-kql = 458.3
 opentide-kuery = 188.8
-"opentide-lower:1" = 938.0
-"opentide-lower:2" = 1426.0
-"opentide-lower:3" = 1117.0
-"opentide-lower:4" = 850.0
-"opentide-lower:5" = 1455.0
-"opentide-lower:6" = 1200.0
-"opentide-lower:7" = 1491.0
-"opentide-lower:8" = 770.0
-"opentide-lower:9" = 2277.0
-"opentide-lower:10" = 1069.0
-"opentide-lower:11" = 1641.0
-"opentide-lower:12" = 832.0
-"opentide-lower:13" = 966.0
-"opentide-lower:14" = 971.0
-"opentide-lower:15" = 1095.0
-"opentide-lower:16" = 1330.0
-"opentide-lower:17" = 1419.0
-"opentide-lower:18" = 1050.0
-"opentide-lower:19" = 750.0
-"opentide-lower:20" = 1845.0
+"opentide-lower:1" = 1100.0
+"opentide-lower:2" = 1444.4
+"opentide-lower:3" = 1336.6
+"opentide-lower:4" = 950.8
+"opentide-lower:5" = 1472.3
+"opentide-lower:6" = 1075.6
+"opentide-lower:7" = 1579.2
+"opentide-lower:8" = 777.8
+"opentide-lower:9" = 3122.6
+"opentide-lower:10" = 1080.1
+"opentide-lower:11" = 2100.0
+"opentide-lower:12" = 799.6
+"opentide-lower:13" = 1444.7
+"opentide-lower:14" = 1020.5
+"opentide-lower:15" = 1096.7
+"opentide-lower:16" = 1377.9
+"opentide-lower:17" = 1420.4
+"opentide-lower:18" = 1428.5
+"opentide-lower:19" = 646.9
+"opentide-lower:20" = 574.5
+"opentide-lower:21" = 2000.0
+"opentide-lower:22" = 1380.8
 opentide-lsp = 23.1
 opentide-lucene = 82.0
 opentide-mir = 1830.6

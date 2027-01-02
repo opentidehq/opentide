@@ -136,7 +136,12 @@ proof fn lemma_get_of_one(v: Value, n: int)
 }
 
 /// `get` of a value and a number gives that element of it.
-proof fn lemma_get_at(e: Env, v: Value, n: int, inner: spec_fn(int, Value) -> Fate<Value>)
+pub(in crate::cql) proof fn lemma_get_at(
+    e: Env,
+    v: Value,
+    n: int,
+    inner: spec_fn(int, Value) -> Fate<Value>,
+)
     ensures
         call(e, means::Function::Get, seq![v, Value::Int(n)], false, inner) == Ok::<Value, Stop>(
             if v is Missing {

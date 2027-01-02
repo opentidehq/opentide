@@ -294,7 +294,18 @@ impl Sides {
                 _ => 0,
             };
             if n == stays {
-                let both = Self::taken(and, kinds[n], side.clone(), sides[goes].clone());
+                // `n == 1 OR n > 1` is `n >= 1`, and an `AND` keeps the `==`.
+                let is_same = side.order(&sides[goes], told).is_some_and(Ordering::is_eq);
+                let kind = match kinds[n] {
+                    Kind::Compared(of, Against::Above(false)) if is_same => {
+                        Kind::Compared(of, Against::Above(true))
+                    }
+                    Kind::Compared(of, Against::Below(false)) if is_same => {
+                        Kind::Compared(of, Against::Below(true))
+                    }
+                    kind => kind,
+                };
+                let both = Self::taken(and, kind, side.clone(), sides[goes].clone());
                 out.push((place, both));
             } else if n != goes {
                 out.push((place, side.clone()));
@@ -326,8 +337,12 @@ impl Sides {
                 .find(|(other, _)| is_bound && *other == of)
             {
                 Some((_, all)) => {
-                    let kind = all.kind(told);
-                    *all = Self::taken(and, kind, all.clone(), side.clone());
+                    let (stays, goes) = if all.is_behind(side, and, told) {
+                        (side, &*all)
+                    } else {
+                        (&*all, side)
+                    };
+                    *all = Self::taken(and, stays.kind(told), stays.clone(), goes.clone());
                     is_new = true;
                 }
                 None => compared.push((of, side.clone())),
@@ -335,6 +350,29 @@ impl Sides {
         }
         others.extend(compared.into_iter().map(|(_, side)| side));
         is_new.then_some(others)
+    }
+
+    /// Whether another bound on the same side is the one that the engine keeps of the two: the
+    /// closer one in an `AND`, and in an `OR` the wider.
+    fn is_behind(&self, other: &Self, and: bool, told: &dyn Told) -> bool {
+        let (Kind::Compared(_, mine), Kind::Compared(_, its)) = (self.kind(told), other.kind(told))
+        else {
+            return false;
+        };
+        let Some(order) = self.order(other, told) else {
+            return false;
+        };
+        match (mine, its) {
+            (Against::Above(mine), Against::Above(its)) => match order {
+                Ordering::Equal => mine == and && its != and,
+                _ => order.is_lt() == and,
+            },
+            (Against::Below(mine), Against::Below(its)) => match order {
+                Ordering::Equal => mine == and && its != and,
+                _ => order.is_gt() == and,
+            },
+            _ => false,
+        }
     }
 
     /// The sides with one test for each thing that an `OR` compares with several values, as
@@ -479,10 +517,11 @@ impl Sides {
         Self::all_of(!and, kept).unwrap_or(Self::Constant(and))
     }
 
-    /// The two sides that are one now, or the one that it is. No list is among them.
-    fn taken_sides(&self) -> Vec<&Self> {
+    /// The sides that are one now by this connective, or the one that it is: an `AND` that is
+    /// one side of an `OR` stays one. No list is among them.
+    fn taken_sides(&self, and: bool) -> Vec<&Self> {
         match self {
-            Self::Taken(..) => self.chain(),
+            Self::Taken(_, _, of, ..) if *of == and => self.chain(),
             _ => vec![self],
         }
     }
@@ -492,9 +531,9 @@ impl Sides {
     pub(crate) fn chain(&self) -> Vec<&Self> {
         let and = match self {
             Self::Two(and, ..) => and,
-            Self::Taken(_, _, _, left, right) => {
-                let mut out = left.taken_sides();
-                out.extend(right.taken_sides());
+            Self::Taken(_, _, and, left, right) => {
+                let mut out = left.taken_sides(*and);
+                out.extend(right.taken_sides(*and));
                 return out;
             }
             _ => return vec![self],
@@ -586,14 +625,18 @@ mod tests {
     use super::{Against, Kind, Sides, Told};
 
     /// `1` to `3` are `n == 1` to `n == 3`, `4` is `n > 1`, `5` `n IS NULL`, `6` a null,
-    /// `9` `n != 1`, `16` is only of literals; any other is a column of its own. `10 + side` is that side where `n` is null.
+    /// `9` `n != 1`, `16` is only of literals, `17` is `n > 2`, `18` `n >= 1`, `20` to `22` are
+    /// `n < 0` to `n < 2`; any other is a column of its own. `10 + side` is that side where `n`
+    /// is null.
     struct Of;
 
     impl Told for Of {
         fn kind(&self, side: usize) -> Kind {
             match side {
                 1..=3 => Kind::Compared(0, Against::Same),
-                4 => Kind::Compared(0, Against::Above(false)),
+                4 | 17 => Kind::Compared(0, Against::Above(false)),
+                18 => Kind::Compared(0, Against::Above(true)),
+                20..=22 => Kind::Compared(0, Against::Below(false)),
                 5 => Kind::IsNull(0, true),
                 6 | 11..=14 => Kind::Null,
                 9 => Kind::Compared(0, Against::Different),
@@ -602,7 +645,12 @@ mod tests {
             }
         }
         fn order(&self, side: usize, other: usize) -> Option<Ordering> {
-            let value = |side: usize| if matches!(side, 4 | 9) { 1 } else { side };
+            let value = |side: usize| match side {
+                4 | 9 | 18 | 21 => 1,
+                17 | 22 => 2,
+                20 => 0,
+                _ => side,
+            };
             Some(value(side).cmp(&value(other)))
         }
         fn of_null(&mut self, side: usize, _: usize) -> Option<usize> {
@@ -709,6 +757,70 @@ mod tests {
             ),
         ] {
             assert_eq!(said(&of.simplified(&mut Of, is_where)), expected, "{of:?}");
+        }
+    }
+
+    /// The sides of a chain with another one in it, as the translation writes them.
+    #[test]
+    fn a_side_that_is_an_and_stays_one_side_of_an_or() {
+        let of = |and, left: Sides, right| Sides::Two(and, Box::new(left), Box::new(right));
+        for (of, expected) in [
+            // `(n > 1 AND n == 2) OR c OR n == 3`.
+            (
+                of(false, of(false, chain(true, &[4, 2]), one(7)), one(3)),
+                vec!["7", "[[2 & 4] | 3]", "[2 & 4]", "3"],
+            ),
+            // `(n > 1 OR n == 2) AND c AND n > 1`.
+            (
+                of(true, of(true, chain(false, &[4, 2]), one(7)), one(4)),
+                vec!["7", "[[4 | 2] & 4]", "[4 | 2]", "4"],
+            ),
+            // `(n == 1 OR n == 2) OR c OR n == 3`: one `IN` of three.
+            (
+                of(false, of(false, chain(false, &[1, 2]), one(7)), one(3)),
+                vec!["7", "[[1 | 2] | 3]", "1", "2", "3"],
+            ),
+        ] {
+            let simplified = of.simplified(&mut Of, false);
+            let chain = simplified.chain();
+            let mut sides: Vec<String> = chain.iter().map(|side| said(side)).collect();
+            for side in chain.iter().filter(|side| matches!(side, Sides::Taken(..))) {
+                sides.extend(side.chain().into_iter().map(said));
+            }
+            assert_eq!(sides, expected, "{of:?}");
+        }
+    }
+
+    /// Of two tests that are one, what the rest of the chain is beside: the bound that both
+    /// come to, which is not always the one that is written first.
+    #[test]
+    fn two_bounds_are_the_bound_that_they_come_to() {
+        // Two sides by one connective, beside `c` and another test by the other.
+        let of = |and: bool, [one, two]: [usize; 2], with| {
+            let inner = Box::new(chain(!and, &[one, two]));
+            let beside = Box::new(Sides::Two(and, inner, Box::new(Sides::One(7))));
+            Sides::Two(and, beside, Box::new(Sides::One(with)))
+        };
+        for (of, expected) in [
+            // `n > 1 OR n == 1` is `n >= 1`, which `n == 1` meets.
+            (of(true, [4, 1], 1), "(7 & [1 & [4 | 1]])"),
+            (of(true, [21, 1], 1), "(7 & [1 & [21 | 1]])"),
+            // An `OR` has the wider bound, in either order, and `>=` is wider than `>`.
+            (of(true, [17, 4], 2), "(7 & [2 & [4 | 17]])"),
+            (of(true, [4, 17], 2), "(7 & [2 & [4 | 17]])"),
+            (of(true, [4, 18], 1), "(7 & [1 & [18 | 4]])"),
+            (of(true, [18, 4], 1), "(7 & [1 & [18 | 4]])"),
+            (of(true, [21, 22], 1), "(7 & [1 & [22 | 21]])"),
+            (of(true, [22, 21], 1), "(7 & [1 & [22 | 21]])"),
+            // None of them is met: `n > 2` and `n > 1` by `n == 1`.
+            (of(true, [17, 4], 1), "false"),
+            // An `AND` has the closer bound. `n == 1 OR n > 2` stays as it is.
+            (of(false, [4, 17], 1), "(([17 & 4] | 7) | 1)"),
+            (of(false, [17, 4], 2), "(7 | [[17 & 4] | 2])"),
+            (of(false, [18, 4], 1), "(7 | [[4 & 18] | 1])"),
+            (of(false, [22, 21], 2), "(([21 & 22] | 7) | 2)"),
+        ] {
+            assert_eq!(said(&of.simplified(&mut Of, false)), expected, "{of:?}");
         }
     }
 }

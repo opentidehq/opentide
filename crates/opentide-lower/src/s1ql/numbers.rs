@@ -294,6 +294,21 @@ proof fn lemma_named(r: Term, name: Seq<char>, args: Seq<Term>)
     }
 }
 
+/// What a call of `add` is read as.
+pub(super) proof fn lemma_add_named(args: formal::Json, f: means::Function)
+    requires
+        says_function(call_json("add"@, args), f),
+    ensures
+        f == means::Function::Add,
+{
+    names!();
+    letters!["empty" "call" "args"];
+    lemma_calls("add"@, args);
+    reveal(says_function);
+    reveal(form::function_form);
+    reveal(form::coalesce_form);
+}
+
 /// A call with an option is read as its name says.
 proof fn lemma_with_option(
     first: Term,

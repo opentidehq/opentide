@@ -16,15 +16,19 @@
 //! A filter stands on an input that is there, also where its line reads placeholders alone
 //! ([`lands`]).
 //!
+//! What such a line needs an event of is said (`Lowering::needs_with`: what `needs_of` gives and
+//! the input of each field it names, each once), and when it may be a key ([`is_keyable`]).
+//!
 //! Not proved: that the input of such a line has each of its placeholders, when a line that may
-//! lack an event is a filter (`needs_of`, `settles`, `may_key`), and what `definitions` does with
-//! the others.
-
+//! lack an event is a filter (`settles`), and what `definitions` does with the others.
 use std::collections::BTreeSet;
 
 use opentide_yaral::reading::{Kind, Part, Sign};
 use vstd::prelude::*;
 
+use super::absent::within;
+#[cfg(verus_keep_ghost)]
+use super::absent::{open_need, open_of, sets_kept};
 #[cfg(verus_keep_ghost)]
 use super::boxes::lemma_grows_on;
 use super::compare::grouped_fields;
@@ -47,9 +51,13 @@ use super::marked::{all_had, each_read, has_all_of, lemma_one_has_all, names_in}
 #[cfg(verus_keep_ghost)]
 use super::meaning::asked::Asked;
 #[cfg(verus_keep_ghost)]
+use super::meaning::fields::grouped_names;
+#[cfg(verus_keep_ghost)]
 use super::meaning::stages::events::Bound;
 #[cfg(verus_keep_ghost)]
 use super::meaning::{holds, value_in as meant};
+#[cfg(verus_keep_ghost)]
+use super::needs::{has_need, is_need, needs_told};
 use super::parts::parts_of;
 #[cfg(verus_keep_ghost)]
 use super::parts::{pointed, preorder};
@@ -1070,29 +1078,138 @@ impl Lowering<'_, '_> {
     }
 
     /// The inputs that a line has to have an event of, one of each set.
-    // unproved(pending #5246): it claims nothing
-    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            btree_set_inv(fields) ==> {
+                &&& sets_kept(r@)
+                &&& forall|of: Set<usize>| #[trigger]
+                    has_need(r@, of) <==> is_need(*self, *expr, of) || is_of_field(fields@, of)
+                &&& all_apart(r@)
+            },
+    )]
     fn needs_with(&self, expr: &Part, fields: &BTreeSet<usize>) -> Vec<BTreeSet<usize>> {
+        proof! {
+            broadcast use vstd::std_specs::btree::group_btree_axioms, vstd::laws_cmp::group_laws_cmp, vstd::set::group_set_lemmas;
+            assert(vstd::laws_cmp::obeys_cmp_concrete_eq::<usize>()) by {
+                reveal(vstd::laws_cmp::obeys_cmp_ord);
+            }
+        }
         let mut needs = self.needs_of(expr);
-        needs.extend(fields.iter().map(|input| BTreeSet::from([*input])));
-        needs.sort();
-        needs.dedup();
-        needs
+        let of = listed(fields);
+        proof_decl! { let ghost told = needs@; }
+        let mut n = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= of@.len(),
+                vstd::laws_cmp::obeys_cmp_concrete_eq::<usize>(),
+                needs_told(*self, *expr, told),
+                needs@.len() == told.len() + n,
+                forall|k: int| 0 <= k < told.len() ==> #[trigger] needs@[k] == told[k],
+                forall|k: int| told.len() <= k < needs@.len() ==> {
+                    &&& btree_set_inv(&#[trigger] needs@[k])
+                    &&& needs@[k]@ == set![of@[k - told.len()]]
+                },
+            decreases of@.len() - n,
+        ))]
+        while n < of.len() {
+            proof! {
+                broadcast use vstd::std_specs::btree::group_btree_axioms, vstd::laws_cmp::group_laws_cmp, vstd::set::group_set_lemmas;
+            }
+            let mut one: BTreeSet<usize> = BTreeSet::new();
+            one.insert(of[n]);
+            proof! { assert(one@ =~= set![of@[n as int]]); }
+            proof_decl! { let ghost had = needs@; }
+            needs.push(one);
+            proof! {
+                assert forall|k: int| told.len() <= k < needs@.len() implies {
+                    &&& btree_set_inv(&#[trigger] needs@[k])
+                    &&& needs@[k]@ == set![of@[k - told.len()]]
+                } by {
+                    if k < had.len() {
+                        assert(needs@[k] == had[k]);
+                    }
+                }
+            }
+            n += 1;
+        }
+        proof_decl! { let ghost all = needs@; }
+        proof! {
+            if btree_set_inv(fields) {
+                assert forall|s: Set<usize>| #[trigger]
+                    has_need(all, s) <==> is_need(*self, *expr, s) || is_of_field(fields@, s) by {
+                    if has_need(all, s) {
+                        let k = choose|k: int| 0 <= k < all.len() && (#[trigger] all[k])@ == s;
+                        if k < told.len() {
+                            assert(all[k] == told[k]);
+                        } else {
+                            assert(all[k]@ == set![of@[k - told.len()]]);
+                            let i = of@[k - told.len()];
+                            assert(of@.contains(i));
+                            assert(fields@.contains(i));
+                            assert(is_of_field(fields@, s));
+                        }
+                    }
+                    if is_need(*self, *expr, s) {
+                        let k = choose|k: int| 0 <= k < told.len() && (#[trigger] told[k])@ == s;
+                        assert(all[k] == told[k]);
+                    }
+                    if is_of_field(fields@, s) {
+                        let i = choose|i: usize| #[trigger] fields@.contains(i) && s == set![i];
+                        assert(of@.contains(i));
+                        let m = choose|m: int| 0 <= m < of@.len() && of@[m] == i;
+                        let k = told.len() + m;
+                        assert(all[k]@ == set![of@[k - told.len()]]);
+                        assert(has_need(all, s));
+                    }
+                }
+                assert forall|k: int| 0 <= k < all.len() implies btree_set_inv(&#[trigger] all[k]) by {
+                    if k < told.len() {
+                        assert(all[k] == told[k]);
+                    }
+                }
+            }
+        }
+        in_order(needs)
     }
 
     /// Whether a condition may be a key: a key of a join says nothing of an input that may be
     /// absent, but of the one it is joined by.
-    // unproved(pending #5246): it claims nothing
-    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            sets_kept(one.needs@) && btree_set_inv(&self.optional) ==> r == is_keyable(
+                one.needs@,
+                self.optional@,
+            ),
+    )]
     fn may_key(&self, one: &Conjunct<'_>) -> bool {
+        proof! {
+            broadcast use vstd::std_specs::btree::group_btree_axioms, vstd::laws_cmp::group_laws_cmp;
+        }
         let absent = one.open(&self.optional);
-        absent.is_empty() || matches!(absent[..], [set] if set.len() == 1)
+        proof! {
+            if sets_kept(one.needs@) && btree_set_inv(&self.optional) {
+                let of = open_of(one.needs@, self.optional@);
+                assert(absent@.map_values(|set: &BTreeSet<usize>| *set) == of);
+                if absent@.len() == 1 {
+                    assert(of[0] == *absent@[0]);
+                    assert(open_need(one.needs@, self.optional@, *absent@[0]));
+                }
+            }
+        }
+        absent.is_empty() || (absent.len() == 1 && absent[0].len() == 1)
     }
 
     /// The input that a side reads, where it reads one and no other.
     #[verus_spec(r =>
         ensures
             r matches Some(input) ==> reads_only(*self, *part, input),
+            names_in(preorder(*part)).len() == 0 ==> (r matches Some(input) ==> some_reads(
+                *self,
+                preorder(*part),
+                input,
+            )),
+            names_in(preorder(*part)).len() == 0 && r is None ==> forall|i: usize|
+                !(#[trigger] some_reads(*self, preorder(*part), i) && reads_only(*self, *part, i)),
     )]
     fn only_read(&self, part: &Part) -> Option<usize> {
         proof! {
@@ -1107,9 +1224,26 @@ impl Lowering<'_, '_> {
                     assert(first@.contains(first@[0]));
                     lemma_fewer(reads@, i, first@[0]);
                 }
+                assert(first@.contains(first@[0]));
+                assert(reads@.contains(first@[0]));
             }
             Some(first[0])
         } else {
+            proof! {
+                if names_in(preorder(*part)).len() == 0 {
+                    assert forall|i: usize|
+                        !(#[trigger] some_reads(*self, preorder(*part), i) && reads_only(*self, *part, i)) by {
+                        if some_reads(*self, preorder(*part), i) && reads_only(*self, *part, i) {
+                            assert(reads@.contains(i));
+                            assert forall|j: usize| reads@.contains(j) implies j == i by {
+                                assert(some_reads(*self, preorder(*part), j));
+                            }
+                            assert(reads@ =~= Set::empty().insert(i));
+                            assert(first@.contains(i));
+                        }
+                    }
+                }
+            }
             None
         }
     }
@@ -1148,14 +1282,223 @@ fn names_group(expr: &Part) -> bool {
     false
 }
 
-/// Whether a word is the name of a group of fields.
-// unproved(pending #5246): it claims nothing
-#[verus_verify(external_body)]
+/// Puts sets in the order of their members, each once.
+#[verus_spec(r =>
+    ensures
+        sets_kept(sets@) ==> {
+            &&& sets_kept(r@)
+            &&& forall|of: Set<usize>| #[trigger] has_need(r@, of) <==> has_need(sets@, of)
+            &&& all_apart(r@)
+        },
+)]
+fn in_order(sets: Vec<BTreeSet<usize>>) -> Vec<BTreeSet<usize>> {
+    proof_decl! { let ghost all = sets@; }
+    let mut left = sets;
+    let mut out: Vec<BTreeSet<usize>> = Vec::new();
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            left@.len() <= all.len(),
+            left@ == all.take(left@.len() as int),
+            sets_kept(all) ==> {
+                &&& sets_kept(out@)
+                &&& forall|of: Set<usize>| #[trigger]
+                    has_need(out@, of) <==> has_need(all.skip(left@.len() as int), of)
+                &&& all_apart(out@)
+            },
+        decreases left@.len(),
+    ))]
+    while !left.is_empty() {
+        proof_decl! { let ghost (rest, had) = (left@, out@); }
+        let popped = left.pop();
+        proof! { assert(popped is Some); }
+        let Some(set) = popped else {
+            proof! { assert(false); }
+            return out;
+        };
+        proof! {
+            assert(rest.take(rest.len() - 1) =~= all.take(rest.len() - 1));
+            assert(set == all[rest.len() - 1]);
+            if sets_kept(all) {
+                assert(btree_set_inv(&all[rest.len() - 1]));
+            }
+        }
+        put_in_order(&mut out, set);
+        proof! {
+            if sets_kept(all) {
+                let before = all.skip(rest.len() as int);
+                let now = all.skip(rest.len() - 1);
+                assert(now.len() == before.len() + 1);
+                assert(now[0] == set);
+                assert forall|of: Set<usize>| #[trigger] has_need(out@, of) <==> has_need(now, of) by {
+                    if has_need(now, of) {
+                        let k = choose|k: int| 0 <= k < now.len() && (#[trigger] now[k])@ == of;
+                        if k > 0 {
+                            assert(before[k - 1] == now[k]);
+                            assert(has_need(before, of));
+                        }
+                    }
+                    if has_need(before, of) {
+                        let k = choose|k: int| 0 <= k < before.len() && (#[trigger] before[k])@ == of;
+                        assert(now[k + 1] == before[k]);
+                    }
+                    if of == set@ {
+                        assert(now[0]@ == of);
+                    }
+                }
+            }
+        }
+    }
+    proof! { assert(all.skip(0) =~= all); }
+    out
+}
+
+/// Puts a set before the first that is after it, where none has its members.
+#[verus_spec(
+    ensures
+        btree_set_inv(&set) && sets_kept(old(out)@) ==> {
+            &&& sets_kept(final(out)@)
+            &&& forall|of: Set<usize>| #[trigger]
+                has_need(final(out)@, of) <==> of == set@ || has_need(old(out)@, of)
+            &&& all_apart(old(out)@) ==> all_apart(final(out)@)
+        },
+)]
+fn put_in_order(out: &mut Vec<BTreeSet<usize>>, set: BTreeSet<usize>) {
+    proof! {
+        broadcast use vstd::std_specs::btree::group_btree_axioms, vstd::laws_cmp::group_laws_cmp, vstd::set::group_set_lemmas;
+        assert(vstd::laws_cmp::obeys_cmp_concrete_eq::<usize>()) by {
+            reveal(vstd::laws_cmp::obeys_cmp_ord);
+        }
+    }
+    let mut n = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= out@.len(),
+            out@ == old(out)@,
+            btree_set_inv(&set) && sets_kept(out@) ==> forall|k: int|
+                0 <= k < n ==> (#[trigger] out@[k])@ != set@,
+        decreases out@.len() - n,
+    ))]
+    while n < out.len() {
+        proof! {
+            broadcast use vstd::std_specs::btree::group_btree_axioms, vstd::laws_cmp::group_laws_cmp;
+            if sets_kept(out@) {
+                assert(btree_set_inv(&out@[n as int]));
+            }
+        }
+        if out[n].len() == set.len() && within(&out[n], &set) {
+            proof! {
+                if btree_set_inv(&set) && sets_kept(out@) {
+                    vstd::set_lib::lemma_subset_equality(out@[n as int]@, set@);
+                    assert(has_need(out@, set@));
+                }
+            }
+            return;
+        }
+        n += 1;
+    }
+    let of = listed(&set);
+    let mut at = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at <= out@.len(),
+            out@ == old(out)@,
+        decreases out@.len() - at,
+    ))]
+    while at < out.len() && comes_before(listed(&out[at]).as_slice(), of.as_slice()) {
+        at += 1;
+    }
+    proof_decl! { let ghost (had, added) = (out@, set); }
+    out.insert(at, set);
+    proof! {
+        assert(out@ =~= had.insert(at as int, added));
+        if btree_set_inv(&added) && sets_kept(had) {
+            assert forall|k: int| 0 <= k < out@.len() implies btree_set_inv(&#[trigger] out@[k]) by {
+                if k < at {
+                    assert(out@[k] == had[k]);
+                } else if k > at {
+                    assert(out@[k] == had[k - 1]);
+                }
+            }
+            assert forall|of: Set<usize>| #[trigger] has_need(out@, of) <==> of == added@ || has_need(had, of) by {
+                assert(out@[at as int] == added);
+                if has_need(had, of) {
+                    let k = choose|k: int| 0 <= k < had.len() && (#[trigger] had[k])@ == of;
+                    let to = if k < at { k } else { k + 1 };
+                    assert(out@[to] == had[k]);
+                }
+                if has_need(out@, of) && of != added@ {
+                    let k = choose|k: int| 0 <= k < out@.len() && (#[trigger] out@[k])@ == of;
+                    let from = if k < at { k } else { k - 1 };
+                    assert(had[from] == out@[k]);
+                }
+            }
+            if all_apart(had) {
+                assert forall|a: int, b: int| 0 <= a < b < out@.len() implies (#[trigger] out@[a])@ != (#[trigger] out@[b])@ by {
+                    let from = |k: int| if k < at { k } else { k - 1 };
+                    if a != at {
+                        assert(out@[a] == had[from(a)]);
+                    }
+                    if b != at {
+                        assert(out@[b] == had[from(b)]);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Whether some numbers are before others, as the order of two sets of them says.
+// unproved(no-promise): the order of the needs is that of the tests they become, which any
+// order would do for
+#[verus_spec]
+fn comes_before(one: &[usize], other: &[usize]) -> bool {
+    let mut n = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= one@.len(),
+            n <= other@.len(),
+        decreases one@.len() - n,
+    ))]
+    while n < one.len() && n < other.len() {
+        if one[n] != other[n] {
+            return one[n] < other[n];
+        }
+        n += 1;
+    }
+    one.len() < other.len()
+}
+
+/// Whether a word is the name of a group of fields: one that the reference lists, and what
+/// [`grouped_fields`] finds beside them, which is one in other letters.
+#[verus_spec(r =>
+    ensures
+        grouped_names(name@) is Some ==> r,
+        exists|found: Option<Vec<&'static str>>| #[trigger]
+            call_ensures(grouped_fields, (name,), found) && r == (found is Some),
+)]
 fn is_group(name: &str) -> bool {
     grouped_fields(name).is_some()
 }
 
 verus! {
+
+/// Whether some inputs are one field's.
+pub(super) open spec fn is_of_field(fields: Set<usize>, of: Set<usize>) -> bool {
+    exists|i: usize| #[trigger] fields.contains(i) && of == set![i]
+}
+
+/// Whether no two sets have the same members.
+pub(super) open spec fn all_apart(sets: Seq<BTreeSet<usize>>) -> bool {
+    forall|a: int, b: int|
+        0 <= a < b < sets.len() ==> (#[trigger] sets[a])@ != (#[trigger] sets[b])@
+}
+
+/// Whether a line may be a key, by what it needs: no set of it may be absent as a whole, or one
+/// alone, of one input.
+pub(super) open spec fn is_keyable(needs: Seq<BTreeSet<usize>>, optional: Set<usize>) -> bool {
+    let of = open_of(needs, optional);
+    of.len() == 0 || (of.len() == 1 && of[0]@.len() == 1)
+}
 
 /// Two members of a set of less than two are one.
 proof fn lemma_fewer(set: Set<usize>, a: usize, b: usize)

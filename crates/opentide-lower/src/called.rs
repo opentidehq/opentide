@@ -752,7 +752,11 @@ pub proof fn lemma_find(s: Text, by: char, from: nat)
 }
 
 /// `concat`.
-proof fn lemma_concat(e: Env, values: Seq<Value>, inner: spec_fn(int, Value) -> Fate<Value>)
+pub(crate) proof fn lemma_concat(
+    e: Env,
+    values: Seq<Value>,
+    inner: spec_fn(int, Value) -> Fate<Value>,
+)
     requires
         values.len() > 0,
     ensures
@@ -810,7 +814,7 @@ proof fn lemma_join(e: Env, v: Value, by: Value, inner: spec_fn(int, Value) -> F
 }
 
 /// `size`.
-proof fn lemma_size(e: Env, v: Value, inner: spec_fn(int, Value) -> Fate<Value>)
+pub(crate) proof fn lemma_size(e: Env, v: Value, inner: spec_fn(int, Value) -> Fate<Value>)
     ensures
         call(e, means::Function::Size, seq![v], false, inner) == Ok::<Value, Stop>(how_many(v)),
 {
@@ -820,7 +824,11 @@ proof fn lemma_size(e: Env, v: Value, inner: spec_fn(int, Value) -> Fate<Value>)
 }
 
 /// `list`.
-proof fn lemma_list(e: Env, values: Seq<Value>, inner: spec_fn(int, Value) -> Fate<Value>)
+pub(crate) proof fn lemma_list(
+    e: Env,
+    values: Seq<Value>,
+    inner: spec_fn(int, Value) -> Fate<Value>,
+)
     ensures
         call(e, means::Function::List, values, false, inner) == Ok::<Value, Stop>(
             Value::List(present(values)),

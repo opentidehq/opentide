@@ -30,7 +30,7 @@ export MUTANTS_PROOF_ERRORS="${RUNNER_TEMP}/mutants-proof-errors.txt"
     sleep 300 &
     sleeper=$!
     wait "${sleeper}"
-    echo "shard ${SHARD}: $(free -m | awk '/Mem:/{print "memory used " $3 " MB of " $2}'), $(df -h / | awk 'NR==2{print "disk free " $4}')"
+    echo "shard ${SHARD}: $(free -m | awk '/Mem:/{m = $3 " MB of " $2} /Swap:/{print "memory used " m ", swap " $3}'), $(df -h / | awk 'NR==2{print "disk free " $4}')"
   done
 ) &
 sampler=$!
@@ -59,6 +59,8 @@ case "${kind}" in
   tests) select=() ; runner=(cargo mutants) ;;
   spec)
     select=(--select)
+    # Where the wrapper finds the shard's mutants: it proves their files, not their crates.
+    export MUTANTS_OUT="${PWD}/mutants-shard/mutants.out"
     runner=(env "CARGO=${PWD}/scripts/ci/mutants-spec-cargo.sh" "OPENTIDE_REAL_CARGO=$(command -v cargo)" cargo-mutants mutants)
     ;;
   *) die "MUTANTS_KIND ${kind} is neither tests nor spec" ;;

@@ -13,7 +13,7 @@
 //! An aggregate whose value needs an event that has to be there leaves out no row for one that is
 //! absent ([`reads_every`], [`Lowering::has_to_read`]).
 //!
-//! Verus: pending #5246
+//! Verus: proved in #5246
 
 use std::collections::BTreeSet;
 

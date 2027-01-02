@@ -8,7 +8,7 @@
 //!
 //! What the query says is read from the plain tree of [`opentide_yaral::reading`].
 //!
-//! Verus: pending #5246
+//! Verus: proved in #5246
 
 #[cfg(verus_keep_ghost)]
 mod above;
@@ -28,6 +28,8 @@ mod aggs_read;
 mod allowed;
 #[cfg(verus_keep_ghost)]
 mod alone;
+#[cfg(verus_keep_ghost)]
+mod answers;
 mod apart;
 mod arrays;
 #[cfg(verus_keep_ghost)]
@@ -228,16 +230,31 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 
 use opentide_core::ByteSpan;
-use opentide_yaral::reading::{self, Change, File};
+use opentide_yaral::reading::{self, Change, File, Query};
 use vstd::prelude::*;
 
 use kinds::Typed;
 use named::{Named, Names};
-use parts::walk;
 use query::Stage;
 
 #[cfg(verus_keep_ghost)]
+use answers::{
+    answers_file, asks_nothing, file_of, has_read_nothing, is_stage_of, lemma_blank,
+    lemma_main_says, names_of, the_profile,
+};
+#[cfg(verus_keep_ghost)]
 use fits::{input_from, input_of};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::{json as formal, module as means, value::Value as MeansValue};
+#[cfg(verus_keep_ghost)]
+use steps::is_step;
+
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
+#[cfg(verus_keep_ghost)]
+use crate::made::nodes::is_node;
+#[cfg(verus_keep_ghost)]
+use crate::made::{each, plainly, says_term};
 
 use crate::form::{Aggregate, Argument, Boxed, Plan, Term, Why};
 use crate::profile::{Profile, Wrong};
@@ -257,6 +274,13 @@ pub(super) const NEST: u32 = 10;
 /// # Errors
 ///
 /// What is wrong with its text, which the census test holds to nothing.
+// unproved(library): std reads a profile when it is first asked for
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r matches Ok(p) ==> the_profile() == Some(*p),
+        r is Err ==> the_profile() is None,
+)]
 pub fn profile() -> Result<&'static Profile, &'static Wrong> {
     static PROFILE: LazyLock<Result<Profile, Wrong>> = LazyLock::new(|| {
         Profile::read(&[
@@ -322,7 +346,7 @@ pub(super) struct Matched {
 #[verus_verify]
 #[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 pub(super) struct Lowering<'a, 'q> {
-    session: &'a mut Session<'q>,
+    session: Session<'q>,
     profile: &'static Profile,
     /// Whether it is Search, where comparisons of text may ignore case and
     /// there is no zero filter.
@@ -358,23 +382,36 @@ pub(super) struct Lowering<'a, 'q> {
     quantified: Option<(ByteSpan, Term)>,
 }
 
+#[verus_verify]
 impl<'a, 'q> Lowering<'a, 'q> {
-    // unproved(no-decision): it sets the members
-    fn new(session: &'a mut Session<'q>, search: bool, stages: &'a Named<Stage>) -> Self {
-        let profile = session.profile;
+    /// One that has read nothing.
+    #[verus_spec(r =>
+        ensures
+            has_read_nothing(r),
+            r.session == session,
+            r.search == search,
+            r.profile == profile,
+            r.stages == stages,
+    )]
+    fn new(
+        session: Session<'q>,
+        profile: &'static Profile,
+        search: bool,
+        stages: &'a Named<Stage>,
+    ) -> Self {
         Self {
             session,
             profile,
             search,
             inputs: Vec::new(),
             placeholders: Named::default(),
-            outcomes: Names::default(),
+            outcomes: Names::none(),
             defined: Named::default(),
             stages,
             optional: BTreeSet::new(),
             setup: Vec::new(),
             rows: false,
-            keys: Names::default(),
+            keys: Names::none(),
             staged: false,
             matched: Vec::new(),
             aggregating: None,
@@ -414,69 +451,227 @@ impl Lowering<'_, '_> {
     }
 }
 
+/// What a text says.
+// unproved(library): the parser makes a `rowan` tree, and `opentide_yaral::reading` reads it
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        match r {
+            Ok(file) => file_of(query@) == Some(file),
+            Err(why) => file_of(query@) is None && why is Syntax,
+        },
+)]
+fn parsed(query: &str) -> Result<File, Refused> {
+    let (root, error) = opentide_yaral::tree_and_first_error(query);
+    match error {
+        Some(((start, end), says)) => Err(Refused::Syntax(Some(ByteSpan::new(start, end)), says)),
+        None => Ok(reading::read(root)),
+    }
+}
+
 /// The module of a rule or a search.
 ///
 /// # Errors
 ///
 /// When the text does not parse, has no query, or is too long.
-// unproved(pending #5246)
+#[verus_spec(r =>
+    ensures
+        r matches Err(why) ==> match why {
+            Refused::Long => true,
+            // Also where the profile does not read, which a test keeps from happening.
+            Refused::Empty => the_profile() is None || (file_of(query@) matches Some(file)
+                && asks_nothing(file)),
+            _ => file_of(query@) is None,
+        },
+        r matches Ok(it) ==> file_of(query@) matches Some(file) && !asks_nothing(file) && (
+        it.as_drafted && it.unread@.len() == 0 ==> answers_file(it.module@, query@, file, it.large@)),
+)]
 pub fn lower(query: &str) -> Result<Lowered, Refused> {
     let Ok(profile) = profile() else {
         return Err(Refused::Empty);
     };
-    let (root, error) = opentide_yaral::tree_and_first_error(query);
-    if let Some(((start, end), says)) = error {
-        return Err(Refused::Syntax(Some(ByteSpan::new(start, end)), says));
-    }
-    let File { rules, search } = reading::read(root);
-    let mut session = Session::new(profile, query);
-    let mut stages: Named<Stage> = Named::default();
-    let main = match (rules.as_slice(), &search) {
-        ([], None) => return Err(Refused::Empty),
-        // `$name` of a later stage, or of the query, would name either.
-        ([], Some(search))
-            if plans::twice(
-                &search
-                    .stages
-                    .iter()
-                    .map(|(name, _)| name.clone())
-                    .collect::<Vec<_>>(),
-            ) =>
-        {
-            whole("yaral.stage", "two stages of one name", query.len())
-        }
-        ([parts], None) => {
+    let file = parsed(query)?;
+    proof! { lemma_blank(file); }
+    let session = Session::new(profile, query);
+    let (main, session) = match &file.search {
+        None if file.rules.is_empty() => return Err(Refused::Empty),
+        None if file.rules.len() == 1 => {
+            let stages: Named<Stage> = Named::default();
+            let parts = &file.rules[0];
             if query::is_empty(parts) {
                 return Err(Refused::Empty);
             }
-            query::assemble(&mut Lowering::new(&mut session, false, &stages), parts).0
+            let mut l = Lowering::new(session, profile, false, &stages);
+            let main = query::assemble(&mut l, parts).0;
+            (main, l.session)
         }
-        ([], Some(search)) => {
-            for (name, parts) in &search.stages {
-                let mut lowering = Lowering::new(&mut session, true, &stages);
-                lowering.staged = true;
-                let (plan, made) = query::assemble(&mut lowering, parts);
-                let at = parts.at;
-                session.stage(at);
-                let plan = plan.at(session.place(at), session.via());
-                session.plan(&format!("stage::{name}"), plan, false);
-                stages.insert(name.clone(), made);
+        Some(search) if file.rules.is_empty() => {
+            if plans::twice(&stage_names(&search.stages)) {
+                // `$name` of a later stage, or of the query, would name either.
+                let main = whole("yaral.stage", "two stages of one name", query.len());
+                (main, session)
+            } else {
+                let (session, stages) = staged(session, profile, &search.stages);
+                let parts = &search.query;
+                if query::is_empty(parts) {
+                    return Err(Refused::Empty);
+                }
+                let mut l = Lowering::new(session, profile, true, &stages);
+                let main = query::assemble(&mut l, parts).0;
+                (main, l.session)
             }
-            let parts = &search.query;
-            if query::is_empty(parts) {
-                return Err(Refused::Empty);
-            }
-            query::assemble(&mut Lowering::new(&mut session, true, &stages), parts).0
         }
         // Several rules, or a rule with a search beside it, are not one query.
-        _ => whole("yaral", query, query.len()),
+        _ => (whole("yaral", query, query.len()), session),
     };
-    session.finish_boxing(main)
+    proof_decl! {
+        let ghost (plans, plan, large) = (session.named(), main.formal(), session.large());
+    }
+    let r = session.finish_boxing(main);
+    proof! {
+        if r is Ok && r->Ok_0.as_drafted && r->Ok_0.unread@.len() == 0 {
+            lemma_main_says(r->Ok_0.module@, plans, plan, query@, file, large);
+        }
+    }
+    r
+}
+
+/// The names of the stages of a search.
+#[verus_spec(r =>
+    ensures
+        r@.map_values(|n: String| n@) == names_of(stages@).map_values(|n: String| n@),
+)]
+fn stage_names(stages: &[(String, Query)]) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= stages@.len(),
+            names@.len() == i,
+            forall|k: int| 0 <= k < i ==> (#[trigger] names@[k])@ == stages@[k].0@,
+        decreases stages@.len() - i,
+    ))]
+    while i < stages.len() {
+        names.push(stages[i].0.clone());
+        i += 1;
+    }
+    proof! {
+        assert(names@.map_values(|n: String| n@) =~= names_of(stages@).map_values(|n: String| n@));
+    }
+    names
+}
+
+/// The stages of a search, each a plan of the module that is called `stage::` and its name.
+#[verus_spec(r =>
+    ensures
+        forall|name: Seq<char>| (#[trigger] r.1.at(name) is Some) == is_stage_of(of@, name),
+)]
+fn staged<'q>(
+    session: Session<'q>,
+    profile: &'static Profile,
+    of: &[(String, Query)],
+) -> (Session<'q>, Named<Stage>) {
+    let mut session = session;
+    let mut stages: Named<Stage> = Named::default();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of@.len(),
+            forall|name: Seq<char>| (#[trigger] stages.at(name) is Some) == is_stage_of(of@.take(i as int), name),
+        decreases of@.len() - i,
+    ))]
+    while i < of.len() {
+        proof_decl! { let ghost had = stages; }
+        let (name, parts) = &of[i];
+        let mut lowering = Lowering::new(session, profile, true, &stages);
+        lowering.staged = true;
+        let (plan, made) = query::assemble(&mut lowering, parts);
+        session = lowering.session;
+        let at = parts.at;
+        session.stage(at);
+        let plan = plan.at(session.place(at), session.via());
+        let mut called = "stage::".to_owned();
+        called.push_str(name.as_str());
+        session.plan(called.as_str(), plan, false);
+        stages.insert(name.clone(), made);
+        proof! {
+            let (was, now) = (of@.take(i as int), of@.take(i + 1));
+            assert(now =~= was.push(of@[i as int]));
+            assert forall|x: Seq<char>| (#[trigger] stages.at(x) is Some) == is_stage_of(now, x) by {
+                assert(now[i as int].0@ == name@);
+                assert(had.at(x) is Some == is_stage_of(was, x));
+                if is_stage_of(was, x) {
+                    let k = choose|k: int| 0 <= k < was.len() && (#[trigger] was[k]).0@ == x;
+                    assert(now[k].0@ == x);
+                }
+                if is_stage_of(now, x) && x != name@ {
+                    let k = choose|k: int| 0 <= k < now.len() && (#[trigger] now[k]).0@ == x;
+                    assert(was[k].0@ == x);
+                }
+            }
+        }
+        i += 1;
+    }
+    proof! { assert(of@.take(i as int) =~= of@); }
+    (session, stages)
 }
 
 /// The box a whole text of `length` bytes is, with what it says of it.
-// unproved(pending #5246)
+#[verus_spec(r =>
+    ensures
+        is_whole_box(r.formal(), name@, says@),
+)]
 fn whole(name: &str, says: &str, length: usize) -> Plan {
-    let of = Boxed::new(name, Why::Unsupported, vec![Argument::Of(Term::text(says))]);
-    Plan::boxed(of, Vec::new(), BoxRows::Any).at(ByteSpan::new(0, length), &[])
+    let said = Term::text(says);
+    proof_decl! { let ghost told = said; }
+    let args = vec![Argument::Of(said)];
+    let of = Boxed::new(name, Why::Unsupported, args);
+    proof_decl! { let ghost boxed = of; }
+    let made = Plan::boxed(of, Vec::new(), BoxRows::Any);
+    proof_decl! { let ghost node = made.formal(); }
+    let r = made.at(
+        ByteSpan {
+            start: 0,
+            end: length,
+        },
+        &[],
+    );
+    proof! {
+        let members = boxed.says().insert(1, ("inputs"@, each(Seq::<Plan>::empty()))).push(
+            ("rows"@, BoxRows::Any.formal()),
+        );
+        assert(each(Seq::<Plan>::empty()) =~= each::<Plan>(Seq::empty()));
+        assert(is_node(node, "box"@, members));
+        assert(is_step(r.formal(), "box"@, members));
+        assert(boxed.args@ =~= seq![Argument::Of(told)]);
+        assert(plainly(told.formal()));
+    }
+    r
 }
+
+verus! {
+
+/// Whether a plan is the box of a whole text: one of that name, of nothing here, whose one
+/// argument is the text that it says, over no input.
+spec fn is_whole_box(j: formal::Json, name: Seq<char>, says: Seq<char>) -> bool {
+    exists|of: Boxed, said: Term|
+        #![trigger is_step(j, "box"@, of.says().insert(1, ("inputs"@, each(Seq::<Plan>::empty()))).push(("rows"@, BoxRows::Any.formal()))), plainly(said.formal())]
+        {
+            &&& of.name@ == name
+            &&& of.why == Why::Unsupported
+            &&& of.args@ == seq![Argument::Of(said)]
+            &&& of.reads is None && of.same_answer is None && of.on_failure is None
+            &&& forall|x: means::Term| #[trigger]
+                says_term(said.formal(), x) ==> x == means::Term::Const(MeansValue::Str(says))
+            &&& is_step(
+                j,
+                "box"@,
+                of.says().insert(1, ("inputs"@, each(Seq::<Plan>::empty()))).push(
+                    ("rows"@, BoxRows::Any.formal()),
+                ),
+            )
+            &&& plainly(said.formal())
+        }
+}
+
+} // verus!

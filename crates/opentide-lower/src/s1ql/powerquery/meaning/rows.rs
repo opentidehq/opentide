@@ -7,6 +7,8 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
+pub use opentide_s1ql::hunt::seen_to::{mentions, reads_window, some_mentions};
+#[cfg(verus_keep_ghost)]
 use opentide_s1ql::hunt::{Flag, Piece, Set, Whole, Window};
 #[cfg(verus_keep_ghost)]
 use opentide_s1ql::reading::{Against, Part, Says};
@@ -88,36 +90,6 @@ pub open spec fn parse_is_box(pieces: Seq<Piece>) -> bool {
 }
 
 // ---- What an expression reads of the whole table
-/// Whether an expression reads a column that a command made, anywhere in it.
-pub open spec fn mentions(of: Part, name: Text) -> bool
-    decreases of, 1nat,
-{
-    match of.says {
-        Says::Column(column, _) => column@ == name,
-        Says::All(parts)
-        | Says::Any(parts)
-        | Says::Each(_, parts)
-        | Says::Call(_, _, parts) => some_mentions(parts@, name),
-        Says::Not(of) | Says::Minus(of) | Says::Path(of, _) => mentions(*of, name),
-        Says::Math(a, _, b) | Says::Either(_, a, b) | Says::Over(_, a, _, b) => mentions(*a, name)
-            || mentions(*b, name),
-        Says::Choose(when, a, b) => mentions(*when, name) || mentions(*a, name) || mentions(
-            *b,
-            name,
-        ),
-        Says::Compare(of, _, Against::Part(with)) => mentions(*of, name) || mentions(*with, name),
-        Says::Compare(of, _, Against::List(_)) => mentions(*of, name),
-        _ => false,
-    }
-}
-
-/// Whether one of them does.
-pub open spec fn some_mentions(of: Seq<Part>, name: Text) -> bool
-    decreases of, 0nat,
-{
-    exists|i: int| 0 <= i < of.len() && mentions(#[trigger] of[i], name)
-}
-
 /// What an aggregate over the table gives of these values: a sum is 0 where there is none, and
 /// nulls are left out. The mean, the least and the greatest of no value are null. `None` where a
 /// value is a text: the profile says `NaN` of the aggregates of a `group`, and of these no page
@@ -285,11 +257,6 @@ pub open spec fn stepped(
     to: Flow,
 ) -> bool {
     exists|which: Seq<int>| #[trigger] one_step(s, of, found, steps, t, from, to, which)
-}
-
-/// Whether a window comes after another: its expression reads the other's column.
-pub open spec fn reads_window(of: Seq<Window>, k: int, j: int) -> bool {
-    of[k].of matches Some(part) && mentions(part, of[j].column@)
 }
 
 /// Whether the tables go from `before` to `wide` one step at a time. `steps` says in which step each

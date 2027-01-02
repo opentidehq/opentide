@@ -33,7 +33,7 @@ use super::meaning::stages::copies::{Copy, copies_of, unnested};
 use super::meaning::stages::data::{Source, is_zero};
 use super::meaning::stages::events::Bound;
 use super::meaning::stages::events::{Ctx, Picks, events_of, source_of};
-use super::meaning::stages::groups::{filters_zero, from_function};
+use super::meaning::stages::groups::{filters_zero, from_function, gives_call};
 use super::meaning::stages::reads::{match_by, parts_of, sides, variables};
 use super::members::member_of;
 use super::members::options_of;
@@ -96,10 +96,7 @@ proof fn lemma_no_function(query: Query, y: Text)
 {
     let parts = parts_of(query.events@);
     if from_function(query, y) {
-        let (k, j) = choose|k: int, j: int|
-            0 <= k < parts.len() && 0 <= j < sides(parts[k]).len() && (#[trigger] sides(
-                parts[k],
-            )[j]).0 == y && sides(parts[k])[j].1.is is Call;
+        let k = choose|k: int| 0 <= k < parts.len() && gives_call(#[trigger] parts[k], y);
         let e = lemma_part_line(query.events@, k);
         assert(is_line(query, e) && line_at(query, e) == parts[k]);
         if is_test(query, e) {

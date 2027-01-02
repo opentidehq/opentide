@@ -267,8 +267,20 @@ pub fn sources_of(root: &Path, dir: &str) -> Result<Vec<Source>> {
     read_paths(root, paths)
 }
 
+/// Every `.rs` file under `dir` (from the root), those the gate does not ask ([`exempt`])
+/// included: a name that looks like a test's is no reason to leave a proof out.
+pub fn every_source_of(root: &Path, dir: &str) -> Result<Vec<Source>> {
+    let mut paths = Vec::new();
+    collect(root, dir, &mut paths)?;
+    read_all(root, paths)
+}
+
 fn read_paths(root: &Path, mut paths: Vec<String>) -> Result<Vec<Source>> {
     paths.retain(|path| !exempt(path));
+    read_all(root, paths)
+}
+
+fn read_all(root: &Path, mut paths: Vec<String>) -> Result<Vec<Source>> {
     paths.sort();
     paths.dedup();
     paths

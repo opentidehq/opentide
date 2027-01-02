@@ -75,7 +75,7 @@ use vstd::prelude::*;
 
 /// The most rows a query gives, whatever its `limit`.
 #[verus_verify]
-const MOST_RESULTS: u32 = 100_000;
+pub(super) const MOST_RESULTS: u32 = 100_000;
 
 /// The rows `limit` with no number keeps.
 #[verus_verify]
@@ -1394,6 +1394,23 @@ impl Making<'_, '_> {
         if !twice || size(value.draft()) <= MOST_COPIED {
             return value;
         }
+        self.aside(value, n, at, values)
+    }
+
+    /// A value that is a column of its own before the command, which `n` tells from the others.
+    #[verus_spec(r =>
+        ensures
+            final(values)@ == old(values)@.push((final(values)@.last().0, value)),
+            final(values)@.last().0@ == nth_name("$value"@, n as nat),
+            reads_column(r, nth_name("$value"@, n as nat)),
+    )]
+    pub(super) fn aside(
+        &self,
+        value: Term,
+        n: usize,
+        at: ByteSpan,
+        values: &mut Vec<(String, Term)>,
+    ) -> Term {
         let column = numbered("$value", n);
         let field = Term::field(&column, None);
         proof_decl! { let ghost (name, bare) = (column@, field.formal()); }

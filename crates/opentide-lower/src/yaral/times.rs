@@ -1,6 +1,6 @@
 //! `timestamp.*`: the part or the text of a time, and a time zone.
 //!
-//! Verus: pending #5246
+//! Verus: proved in #5246
 
 use vstd::prelude::*;
 

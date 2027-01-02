@@ -1,8 +1,7 @@
 //! Values and tests of an expression, over one variable's input, over a join,
 //! or over the groups: the connectives, the literals and the variables.
 //!
-//! Verus: pending #5246
-
+//! Verus: proved in #5246
 use std::slice;
 
 use opentide_core::ByteSpan;
@@ -903,11 +902,15 @@ impl Lowering<'_, '_> {
         r
     }
 
-    /// Whether what the query writes here begins with `!`.
-    // unproved(pending #5246): the tree does not say which of `!` and `not` is written.
-    #[verus_verify(external_body)]
+    /// Whether what the query writes here begins with `!`: the tree does not say which of
+    /// `!` and `not` is written.
+    #[verus_spec(r =>
+        ensures
+            r == (self.session.written_at(at).len() > 0 && self.session.written_at(at)[0] == '!'),
+    )]
     fn is_bang(&self, at: ByteSpan) -> bool {
-        self.session.written(at).starts_with('!')
+        let written = self.session.written(at);
+        written.unicode_len() > 0 && written.get_char(0) == '!'
     }
 
     /// The value of a window's bound.
@@ -1430,6 +1433,15 @@ pub(super) open spec fn ready(l: Lowering, ctx: Ctx, q: Asked, part: Part, depth
                 word_ready(l, ctx, q, part)
             } else if group_call(part) {
                 group_ready(l, ctx, q, call_of(part))
+            } else if funcs::vendor_call(part) {
+                forall|i: int|
+                    0 <= i < call_of(part).args@.len() ==> funcs::argument_ready(
+                        l,
+                        ctx,
+                        q,
+                        #[trigger] call_of(part).args@[i],
+                        depth + 1,
+                    )
             } else if boxy(part) {
                 readable(l, ctx, q, part, false)
             } else {
@@ -1517,6 +1529,18 @@ pub(super) proof fn lemma_same_ready(
     }
     lemma_same_word(was, is, ctx, q, part);
     lemma_same_readable(was, is, ctx, q, part);
+    if funcs::vendor_call(part) {
+        let call = call_of(part);
+        assert forall|i: int| 0 <= i < call.args@.len() implies funcs::argument_ready(
+            is,
+            ctx,
+            q,
+            #[trigger] call.args@[i],
+            depth + 1,
+        ) == funcs::argument_ready(was, ctx, q, call.args@[i], depth + 1) by {
+            funcs::lemma_same_argument(was, is, ctx, q, call.args@[i], depth + 1);
+        }
+    }
     compare::lemma_same_sides(was, is, ctx, q, part, depth);
     each::lemma_same_list(was, is, ctx, q, part, depth);
     funcs::lemma_same_call_ready(was, is, ctx, q, part, depth);

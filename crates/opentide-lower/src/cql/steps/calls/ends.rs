@@ -6,8 +6,9 @@
 //! column, which the columns say while the rows are still the events of the search
 //! ([`dated_by_columns`]): `@timestamp` where no stage assigned it, and `@ingesttimestamp`
 //! where a stage took the time away. So is the box, of `tail(0)` and of a call that no column
-//! orders. Where a stage changed the rows (`split()`, `select()`) or assigned `@timestamp`,
-//! `either` orders by a column that holds the first of the two times.
+//! orders. Where a stage changed the rows (`split()`, `select()`) or assigned either time,
+//! `either` orders by a column that holds the first of the two times: rows that the query
+//! writes (`createEvents()`) have neither of their own.
 // A glob: the imports of `calls` are those of the ghost build too, which clippy does not see.
 #[allow(clippy::wildcard_imports)]
 use super::*;
@@ -51,7 +52,7 @@ pub(super) open spec fn dated_by_columns(cols: Layout) -> bool {
     &&& !cols.made.contains(column_of("@timestamp"@))
     &&& !cols.lists.contains(column_of("@timestamp"@))
     &&& !cols.lists.contains(column_of("@ingesttimestamp"@))
-    &&& cols.no_time ==> !cols.made.contains(column_of("@ingesttimestamp"@))
+    &&& !cols.made.contains(column_of("@ingesttimestamp"@))
 }
 
 /// Then each sound row has it there, as a value that a sort compares.
@@ -213,9 +214,7 @@ fn dates_by_columns(cols: &Columns) -> bool {
         lemma_no_list_is(cols.lists.of(), "@timestamp"@);
         lemma_no_list_is(cols.lists.of(), "@ingesttimestamp"@);
     }
-    !cols.changed
-        && !cols.made.contains("@timestamp")
-        && (!cols.no_time || !cols.made.contains("@ingesttimestamp"))
+    !cols.changed && !cols.made.contains("@timestamp") && !cols.made.contains("@ingesttimestamp")
 }
 
 #[verus_verify]

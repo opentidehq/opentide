@@ -2432,7 +2432,7 @@ proof fn lemma_aggregate_over(
 }
 
 /// The rows a `where` is true of are those that are so.
-proof fn lemma_passing(
+pub(crate) proof fn lemma_passing(
     w: World,
     q: means::Predicate,
     table: Table,

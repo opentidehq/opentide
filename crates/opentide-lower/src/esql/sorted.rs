@@ -1,6 +1,6 @@
 //! `SORT`, `LIMIT`, and the limit that ends every query.
 //!
-//! Verus: pending #5242
+//! Verus: proved in #5242
 
 use opentide_core::ByteSpan;
 use opentide_esql::reading::{Does, Expr, Key, Pipeline, Query, Says, Step};
@@ -319,7 +319,10 @@ fn ends_in_order(of: &[Pipeline]) -> Option<bool> {
 pub(super) fn left_out(rest: &[Step], most: Option<u32>, last_cut: u32) -> Option<&'static str> {
     let mut now = most;
     let mut i = 0;
-    proof! { assert(rest@.skip(0) =~= rest@); }
+    proof! {
+        reveal(sort_left);
+        assert(rest@.skip(0) =~= rest@);
+    }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= rest@.len(),
@@ -327,7 +330,10 @@ pub(super) fn left_out(rest: &[Step], most: Option<u32>, last_cut: u32) -> Optio
         decreases rest@.len() - i,
     ))]
     while i < rest.len() {
-        proof! { assert(rest@.skip(i as int).skip(1) =~= rest@.skip(i + 1)); }
+        proof! {
+            reveal(sort_left);
+            assert(rest@.skip(i as int).skip(1) =~= rest@.skip(i + 1));
+        }
         match &rest[i].does {
             Does::Limit(..) | Does::Expand(_) => return None,
             Does::Sort(_) => {
@@ -742,11 +748,9 @@ impl Lower<'_> {
     }
 
     /// A `LIMIT` whose number is not read: a question to the engine.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
-            keeps(*old(self), *final(self)),
+            *final(self) == *old(self),
     )]
     fn limit_unread(&mut self, plan: Plan, count: Val) -> Plan {
         let args = vec![Argument::Of(count.term)];

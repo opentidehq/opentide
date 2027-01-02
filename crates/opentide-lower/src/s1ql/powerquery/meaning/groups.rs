@@ -18,17 +18,21 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
+pub use opentide_s1ql::hunt::seen_to::{is_column, is_key, is_named, is_set_after};
+#[cfg(verus_keep_ghost)]
 use opentide_s1ql::hunt::{Agg, Gives, Group, Set, Top};
 #[cfg(verus_keep_ghost)]
 use opentide_s1ql::reading::Part;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::aggregate::{deviation, mean, percentile_at, summed, total};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Site, is_order};
+use opentide_semantics::env::{Ask, Reply, Site, Table as Tuples, is_order};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::function::{different, present};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::keys::with_ints;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::visible;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
@@ -42,7 +46,9 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use super::super::super::kind::Kind;
 #[cfg(verus_keep_ghost)]
-use super::super::super::meaning::{core, holds, kept, kind_of, maybe_nan, value, written_number};
+use super::super::super::meaning::{
+    core, holds, is_number, kept, kind_of, maybe_nan, source_at, value, written_number,
+};
 #[cfg(verus_keep_ghost)]
 use super::rows::{null_place, set_names, unusable};
 #[cfg(verus_keep_ghost)]
@@ -93,15 +99,28 @@ pub open spec fn top_is_box(of: Top) -> bool {
 
 /// Whether an aggregate is said, of the table before. One that no page says is not
 /// ([`unsaid_aggregate`]). "first and last: the value of the first
-/// or last row in the order of a sort before; without one a box"; "newest and oldest:
-/// after a group, sort or limit a box". The value of one that is not allowed is not
-/// known.
+/// or last row in the order of a sort before; without one a box", and so of a `sort` that names no
+/// key, which only a query with errors has; "newest and oldest:
+/// after a group, sort or limit a box". The value of one that is not allowed is the engine's
+/// answer ([`unsaid`]).
 pub open spec fn allowed(wide: Flow, of: Agg) -> bool {
     !unsaid_aggregate(of) && match of.gives {
-        Gives::First(_) | Gives::Last(_) => wide.sorted,
+        Gives::First(_) | Gives::Last(_) => wide.sorted && wide.ways.len() > 0,
         Gives::Oldest(_) | Gives::Newest(_) => wide.events,
         _ => true,
     }
+}
+
+/// Whether the engine is asked the text of an aggregate, on a row.
+pub open spec fn asks_of(s: Hunted, of: Agg, row: Record, a: Ask) -> bool {
+    &&& a.args == seq![Value::Str(source_at(s.query, of.at)), Value::Map(visible(row))]
+    &&& a.inputs == Seq::<Tuples>::empty()
+}
+
+/// Whether a value is what the engine answers of an aggregate that is not allowed, asked on a
+/// row that has the keys of the group.
+pub open spec fn unsaid(s: Hunted, of: Agg, row: Record, v: Value) -> bool {
+    exists|a: Ask| #[trigger] asks_of(s, of, row, a) && (s.env.boxes)(a) == Reply::Gives(v)
 }
 
 // ---- What an aggregate reads
@@ -127,9 +146,15 @@ pub open spec fn copied_at(
     Seq::new(rows.len(), |k: int| one(kept(on(s, wide.rows[rows[k]].cols, found), of)))
 }
 
-/// The events' own times of the rows with these numbers, which the table has as `$time`.
-pub open spec fn times_at(wide: Flow, rows: Seq<int>) -> Seq<Value> {
-    Seq::new(rows.len(), |k: int| one(cell(wide.rows[rows[k]].cols, "$time"@)))
+/// The same as it is, a list of one being a list.
+pub open spec fn as_it_is(
+    s: Hunted,
+    found: Seq<Value>,
+    wide: Flow,
+    rows: Seq<int>,
+    of: Part,
+) -> Seq<Value> {
+    Seq::new(rows.len(), |k: int| kept(on(s, wide.rows[rows[k]].cols, found), of))
 }
 
 // ---- The numbers
@@ -264,9 +289,10 @@ pub open spec fn estimated_at(s: Hunted, site: Site, exact: Value, v: Value) -> 
     v == (s.env.estimates)(site, exact)
 }
 
-/// Whether a value is an estimate of another: what the engine gives at some site.
+/// Whether a value is an estimate of another: what the engine gives at some site, or the value
+/// itself.
 pub open spec fn is_estimate(s: Hunted, exact: Value, v: Value) -> bool {
-    exists|site: Site| #[trigger] estimated_at(s, site, exact, v)
+    v == exact || exists|site: Site| #[trigger] estimated_at(s, site, exact, v)
 }
 
 /// Whether a value is one more than another where a null is counted, and else the other.
@@ -276,7 +302,7 @@ pub open spec fn with_null(s: Hunted, read: Seq<Value>, without: Value, v: Value
         s.env,
         means::Function::Add,
         seq![
-            without,
+            one(without),
             Value::Int(
                 if null {
                     1
@@ -357,22 +383,16 @@ pub open spec fn counts(s: Hunted, v: Value) -> bool {
     second(s, "null-as-end"@) || !(v is Missing)
 }
 
-/// Whether the row at `j` comes before the one at `i` in the order of the table.
-pub open spec fn precedes(wide: Flow, j: int, i: int) -> bool {
-    stands(
-        wide.ways,
-        keys_of(wide.rows[j].rank),
-        keys_of(wide.rows[i].rank),
-        wide.ways.len(),
-    ) is Before
+/// Whether the first of two comes before the other by what each stands by.
+pub open spec fn precedes(ways: Seq<(Dir, Place)>, a: Seq<Value>, b: Seq<Value>) -> bool {
+    stands(ways, keys_of(a), keys_of(b), ways.len()) is Before
 }
 
-/// "the value of the first or last row in the order of a sort before"; of rows that tie,
-/// any.
+/// The value of the first or the last of some rows, by what each stands by; of rows that tie, any.
 pub open spec fn end_of(
     s: Hunted,
-    wide: Flow,
-    rows: Seq<int>,
+    ways: Seq<(Dir, Place)>,
+    ranks: Seq<Seq<Value>>,
     read: Seq<Value>,
     last: bool,
     v: Value,
@@ -383,54 +403,66 @@ pub open spec fn end_of(
         exists|i: int|
             0 <= i < read.len() && counts(s, read[i]) && v == #[trigger] read[i] && forall|j: int|
                 0 <= j < read.len() && counts(s, #[trigger] read[j]) ==> !if last {
-                    precedes(wide, rows[i], rows[j])
+                    precedes(ways, ranks[i], ranks[j])
                 } else {
-                    precedes(wide, rows[j], rows[i])
+                    precedes(ways, ranks[j], ranks[i])
                 }
     }
 }
 
-/// "the value of the newest or oldest event": by the events' own times, of equal ones
-/// any.
-pub open spec fn timed_of(
-    s: Hunted,
-    times: Seq<Value>,
-    read: Seq<Value>,
-    newest: bool,
-    v: Value,
-) -> bool {
-    if forall|i: int| 0 <= i < read.len() ==> !counts(s, #[trigger] read[i]) {
-        v is Missing
-    } else {
-        exists|i: int|
-            0 <= i < read.len() && counts(s, read[i]) && v == #[trigger] read[i] && forall|j: int|
-                0 <= j < read.len() && counts(s, #[trigger] read[j]) ==> keys(
-                    key(times[j]),
-                    key(times[i]),
-                ) != if newest {
-                    Order::After
-                } else {
-                    Order::Before
-                }
-    }
+/// What the rows with these numbers stand by in the order of the table: "the value of the first
+/// or last row in the order of a sort before".
+pub open spec fn ranks_at(wide: Flow, rows: Seq<int>) -> Seq<Seq<Value>> {
+    Seq::new(rows.len(), |k: int| wide.rows[rows[k]].rank)
+}
+
+/// What they stand by in time: "the value of the newest or oldest event", by the events' own times.
+pub open spec fn times_at(wide: Flow, rows: Seq<int>) -> Seq<Seq<Value>> {
+    Seq::new(rows.len(), |k: int| seq![one(cell(wide.rows[rows[k]].cols, "$time"@))])
+}
+
+/// The order of time. Every event has one; were there one that has none, it would stand where a
+/// null does in an ascending `sort`.
+pub open spec fn time_ways(s: Hunted) -> Seq<(Dir, Place)> {
+    seq![(Dir::Asc, null_place(s, Dir::Asc))]
+}
+
+/// Whether a row has a value of both: "rows with a null of either left out". A list is no null, also
+/// an empty one.
+pub open spec fn has_both(a: Value, b: Value) -> bool {
+    !(a is Missing) && !(b is Missing)
+}
+
+/// Whether a value has a size that `min_by` and `max_by` compare.
+pub open spec fn is_sized(v: Value) -> bool {
+    is_number(v) || v is Time
 }
 
 /// "the value of the row with the least or greatest second argument, rows with a null of
-/// either left out"; of rows that tie, any.
+/// either left out"; of rows that tie, any. "If y is not numeric, the result is an unspecified value
+/// of x": that of any of these rows. `by` is the second argument as it is, which is compared as the
+/// value of a list of one.
 pub open spec fn by_of(read: Seq<Value>, by: Seq<Value>, greatest: bool, v: Value) -> bool {
-    if forall|i: int| 0 <= i < read.len() ==> (#[trigger] read[i]) is Missing || by[i] is Missing {
+    if forall|i: int| 0 <= i < read.len() ==> !has_both(#[trigger] read[i], by[i]) {
         v is Missing
     } else {
         exists|i: int|
-            0 <= i < read.len() && !(v is Missing) && v == #[trigger] read[i] && !(by[i] is Missing)
-                && forall|j: int|
-                0 <= j < read.len() && !((#[trigger] read[j]) is Missing) && !(by[j] is Missing)
-                    ==> keys(key(by[j]), key(by[i])) != if greatest {
+            0 <= i < read.len() && v == #[trigger] read[i] && has_both(read[i], by[i]) && forall|
+                j: int,
+            |
+                0 <= j < read.len() && has_both(#[trigger] read[j], by[j]) && all_sized(read, by)
+                    ==> keys(key(one(by[j])), key(one(by[i]))) != if greatest {
                     Order::After
                 } else {
                     Order::Before
                 }
     }
+}
+
+/// Whether the second argument is a number, or a time, on each row that counts.
+pub open spec fn all_sized(read: Seq<Value>, by: Seq<Value>) -> bool {
+    forall|i: int|
+        0 <= i < read.len() && has_both(#[trigger] read[i], by[i]) ==> is_sized(one(by[i]))
 }
 
 /// Whether an aggregate of the rows with these numbers may give `v`.
@@ -480,17 +512,33 @@ pub open spec fn gives(
                     false,
                 ),
         ),
-        Gives::First(x) => end_of(s, wide, rows, copied_at(s, found, wide, rows, x), false, v),
-        Gives::Last(x) => end_of(s, wide, rows, copied_at(s, found, wide, rows, x), true, v),
-        Gives::Oldest(x) => timed_of(
+        Gives::First(x) => end_of(
             s,
+            wide.ways,
+            ranks_at(wide, rows),
+            copied_at(s, found, wide, rows, x),
+            false,
+            v,
+        ),
+        Gives::Last(x) => end_of(
+            s,
+            wide.ways,
+            ranks_at(wide, rows),
+            copied_at(s, found, wide, rows, x),
+            true,
+            v,
+        ),
+        Gives::Oldest(x) => end_of(
+            s,
+            time_ways(s),
             times_at(wide, rows),
             copied_at(s, found, wide, rows, x),
             false,
             v,
         ),
-        Gives::Newest(x) => timed_of(
+        Gives::Newest(x) => end_of(
             s,
+            time_ways(s),
             times_at(wide, rows),
             copied_at(s, found, wide, rows, x),
             true,
@@ -498,13 +546,13 @@ pub open spec fn gives(
         ),
         Gives::MinBy(x, y) => by_of(
             copied_at(s, found, wide, rows, x),
-            copied_at(s, found, wide, rows, y),
+            as_it_is(s, found, wide, rows, y),
             false,
             v,
         ),
         Gives::MaxBy(x, y) => by_of(
             copied_at(s, found, wide, rows, x),
-            copied_at(s, found, wide, rows, y),
+            as_it_is(s, found, wide, rows, y),
             true,
             v,
         ),
@@ -615,7 +663,7 @@ pub open spec fn is_partial(
 }
 
 /// Whether these are the numbers of the rows that an aggregate of a group reads, each
-/// once and ascending; some of them where the answer is `partial`.
+/// once, in an order that says nothing; some of them where the answer is `partial`.
 pub open spec fn members(
     s: Hunted,
     by: Seq<Set>,
@@ -636,7 +684,7 @@ pub open spec fn members(
             rep,
             rows[k],
         )
-    &&& forall|j: int, k: int| 0 <= j < k < rows.len() ==> #[trigger] rows[j] < #[trigger] rows[k]
+    &&& rows.no_duplicates()
     &&& forall|i: int|
         !partial && 0 <= i < wide.rows.len() && #[trigger] reads_row(
             s,
@@ -672,35 +720,41 @@ pub open spec fn of_group(
         )
 }
 
-/// Whether a `by` field has this name.
-pub open spec fn is_key(by: Seq<Set>, name: Text) -> bool {
-    exists|b: int| 0 <= b < by.len() && (#[trigger] by[b]).name@ == name
+/// Whether a row has the keys of the group of `rep`.
+pub open spec fn has_keys(
+    s: Hunted,
+    by: Seq<Set>,
+    found: Seq<Value>,
+    wide: Flow,
+    rep: int,
+    row: Record,
+) -> bool {
+    forall|b: int|
+        0 <= b < by.len() ==> value_at(row, (#[trigger] by[b]).name@) == shown_key(
+            s,
+            found,
+            wide,
+            rep,
+            by[b],
+        )
 }
 
-/// Whether an aggregate's column has this name.
-pub open spec fn is_column(aggs: Seq<Agg>, name: Text) -> bool {
-    exists|a: int| 0 <= a < aggs.len() && (#[trigger] aggs[a]).column@ == name
-}
-
-/// Whether an assignment that reads the aggregates has this name.
-pub open spec fn is_set_after(after: Seq<Set>, name: Text) -> bool {
-    exists|k: int| 0 <= k < after.len() && (#[trigger] after[k]).name@ == name
-}
-
-/// Whether one of the names is this one.
-pub open spec fn is_named(names: Seq<String>, name: Text) -> bool {
-    exists|i: int| 0 <= i < names.len() && (#[trigger] names[i])@ == name
-}
-
-/// Whether the column of this name is that of an aggregate that the table does not allow.
-pub open spec fn unknown(wide: Flow, aggs: Seq<Agg>, name: Text) -> bool {
-    exists|a: int|
-        0 <= a < aggs.len() && (#[trigger] aggs[a]).column@ == name && !allowed(wide, aggs[a])
+/// Whether the engine may answer this of an aggregate that is not allowed, for the group of `rep`.
+pub open spec fn of_engine(
+    s: Hunted,
+    by: Seq<Set>,
+    agg: Agg,
+    found: Seq<Value>,
+    wide: Flow,
+    rep: int,
+    v: Value,
+) -> bool {
+    exists|row: Record| #[trigger] has_keys(s, by, found, wide, rep, row) && unsaid(s, agg, row, v)
 }
 
 /// The row that the assignments after the aggregates read: "the by columns and the
 /// aggregates' columns", and no other. What a column of an aggregate that is not allowed
-/// holds is not said.
+/// holds is the engine's answer.
 pub open spec fn inner_row(
     s: Hunted,
     of: Group,
@@ -710,14 +764,7 @@ pub open spec fn inner_row(
     rep: int,
     row: Record,
 ) -> bool {
-    &&& forall|b: int|
-        0 <= b < of.by@.len() ==> value_at(row, (#[trigger] of.by@[b]).name@) == shown_key(
-            s,
-            found,
-            wide,
-            rep,
-            of.by@[b],
-        )
+    &&& has_keys(s, of.by@, found, wide, rep, row)
     &&& forall|a: int|
         0 <= a < of.aggs@.len() && allowed(wide, #[trigger] of.aggs@[a]) ==> of_group(
             s,
@@ -726,6 +773,16 @@ pub open spec fn inner_row(
             found,
             wide,
             partial,
+            rep,
+            value_at(row, of.aggs@[a].column@),
+        )
+    &&& forall|a: int|
+        0 <= a < of.aggs@.len() && !allowed(wide, #[trigger] of.aggs@[a]) ==> of_engine(
+            s,
+            of.by@,
+            of.aggs@[a],
+            found,
+            wide,
             rep,
             value_at(row, of.aggs@[a].column@),
         )
@@ -753,19 +810,17 @@ pub open spec fn outer_row(
         )
     &&& forall|i: int|
         0 <= i < of.names@.len() && !is_set_after(of.after@, (#[trigger] of.names@[i])@)
-            && !unknown(wide, of.aggs@, of.names@[i]@) ==> value_at(row, of.names@[i]@) == value_at(
-            inner,
-            of.names@[i]@,
-        )
+            ==> value_at(row, of.names@[i]@) == value_at(inner, of.names@[i]@)
     &&& forall|name: Text|
         seen(name) && !is_named(of.names@, name) ==> #[trigger] value_at(row, name) is Missing
 }
 
-/// What a row of a `group` stands by: "its rows in the order of its by fields".
+/// What a row of a `group` stands by: "its rows in the order of its by fields", each as a read of
+/// its column gives it.
 pub open spec fn group_rank(s: Hunted, by: Seq<Set>, row: Record) -> Seq<Value> {
     Seq::new(
         by.len(),
-        |b: int| super::rows::rank_value(s, kind_of(by[b].value), one(value_at(row, by[b].name@))),
+        |b: int| super::rows::rank_value(s, kind_of(by[b].value), one(cell(row, by[b].name@))),
     )
 }
 
@@ -823,14 +878,63 @@ pub open spec fn grouped(s: Hunted, of: Group, found: Seq<Value>, wide: Flow, af
 }
 
 // ---- top
+/// Whether the score of a `top` may be the text `NaN`: a count is a number, a sum of numbers one too,
+/// and "the result is NaN if there are no eligible inputs" of the least and the greatest.
+pub open spec fn may_be_nan(of: Top) -> bool {
+    match of.score.gives {
+        Gives::Count => false,
+        Gives::Sum(x) => !is_sure(x),
+        _ => true,
+    }
+}
+
+/// Where a score stands before its own value is asked: whether `NaN` comes before or after the
+/// numbers is open, as in a `sort` ("order-of-nan"). A null stays where its own value puts it.
+pub open spec fn nan_place(s: Hunted, v: Value) -> Value {
+    if !second(s, "order-of-nan"@) {
+        Value::Int(0)
+    } else if v is Str {
+        Value::Int(0)
+    } else if v is Missing {
+        Value::Missing
+    } else {
+        Value::Int(1)
+    }
+}
+
+/// What a row of a `top` stands by.
+pub open spec fn score_rank(s: Hunted, of: Top, v: Value) -> Seq<Value> {
+    if may_be_nan(of) {
+        seq![nan_place(s, one(v)), one(v)]
+    } else {
+        seq![one(v)]
+    }
+}
+
 /// The order of the scores: the greatest first, a null by "null-order-descending".
-pub open spec fn score_ways(s: Hunted) -> Seq<(Dir, Place)> {
-    seq![(Dir::Desc, null_place(s, Dir::Desc))]
+pub open spec fn score_ways(s: Hunted, of: Top) -> Seq<(Dir, Place)> {
+    let way = (Dir::Desc, null_place(s, Dir::Desc));
+    if may_be_nan(of) {
+        seq![way, way]
+    } else {
+        seq![way]
+    }
 }
 
 /// Whether a score comes before another.
-pub open spec fn ranks_before(s: Hunted, a: Value, b: Value) -> bool {
-    stands(score_ways(s), keys_of(seq![a]), keys_of(seq![b]), 1) is Before
+pub open spec fn ranks_before(s: Hunted, of: Top, a: Value, b: Value) -> bool {
+    stands(
+        score_ways(s, of),
+        keys_of(score_rank(s, of, a)),
+        keys_of(score_rank(s, of, b)),
+        score_ways(s, of).len(),
+    ) is Before
+}
+
+/// Whether a score is what the engine gives at some site for the value of an aggregate. A list of one
+/// value is that value.
+pub open spec fn scored_at(s: Hunted, site: Site, of: Value, exact: Value, v: Value) -> bool {
+    one(of) == one(exact) && one(v) == one((s.env.estimates)(site, of))
 }
 
 /// Whether a score is an estimate of an aggregate. `NaN`, which says that there is a text, is none.
@@ -838,7 +942,7 @@ pub open spec fn is_score(s: Hunted, exact: Value, v: Value) -> bool {
     if exact == nan() {
         v == nan()
     } else {
-        is_estimate(s, exact, v)
+        v == exact || exists|site: Site, of: Value| #[trigger] scored_at(s, site, of, exact, v)
     }
 }
 
@@ -885,7 +989,12 @@ pub open spec fn ranking(
             #[trigger] of_each[j],
         )
     &&& forall|j: int, k: int|
-        0 <= j < k < reps.len() ==> !ranks_before(s, #[trigger] of_each[k], #[trigger] of_each[j])
+        0 <= j < k < reps.len() ==> !ranks_before(
+            s,
+            of,
+            #[trigger] of_each[k],
+            #[trigger] of_each[j],
+        )
 }
 
 /// A row of a `top`: the keys, the score, and `rank`, its place from 1.
@@ -912,7 +1021,7 @@ pub open spec fn top_row(
     &&& forall|name: Text|
         seen(name) && !is_key(of.by@, name) && name != of.score.column@ && name != "rank"@
             ==> #[trigger] value_at(row.cols, name) is Missing
-    &&& row.rank == seq![one(score)]
+    &&& row.rank == score_rank(s, of, score)
 }
 
 /// Whether the rows of `after` are the first of a ranking, each at some place of it.
@@ -947,7 +1056,7 @@ pub open spec fn rows_of_ranking(
 
 /// `top 10 count() by a`: "a group, the rows with the greatest score and their rank".
 pub open spec fn topped(s: Hunted, of: Top, found: Seq<Value>, wide: Flow, after: Flow) -> bool {
-    &&& after.ways == score_ways(s)
+    &&& after.ways == score_ways(s, of)
     &&& after.sorted
     &&& !after.events
     &&& !after.clock
@@ -1120,14 +1229,12 @@ mod checks {
         assert(rows.contains(0));
         assert(rows.contains(1));
         if rows.len() > 2 {
-            assert(rows[0] < rows[1]);
-            assert(rows[1] < rows[2]);
-            assert(0 <= rows[0] && rows[2] < 2);
+            assert(rows[0] != rows[1] && rows[1] != rows[2] && rows[0] != rows[2]);
+            assert(0 <= rows[0] < 2 && 0 <= rows[1] < 2 && 0 <= rows[2] < 2);
         }
         assert(rows.len() == 2);
         assert(outer_row(s, of, found, wide, mid[0], after.rows[0].cols));
         assert(!is_set_after(of.after@, of.names@[0]@));
-        assert(!unknown(wide, of.aggs@, of.names@[0]@));
     }
 
     /// "0 where there is no value and NaN where one is a text".

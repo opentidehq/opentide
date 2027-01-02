@@ -239,7 +239,9 @@ pub open spec fn drop_event(q: Asked, before: Events, after: Events) -> bool {
 }
 
 /// An event that `createEvents` makes: its `@rawstring`, "with no extracted
-/// fields". The page's sample shows a `@timestamp` beside it and says not which.
+/// fields". The page's sample shows a `@timestamp` beside it and says not which: nothing
+/// is said of the time that the vendor gives a created event, so `@timestamp` and
+/// `@timestamp.nanos` are free here.
 pub open spec fn created(e: Event, raw: Text) -> bool {
     &&& e("@rawstring"@) == Value::Str(raw)
     &&& forall|name: Text|

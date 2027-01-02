@@ -1305,6 +1305,75 @@ pub open spec fn firsts(of: Hunting, known: Knows, n: nat) -> spec_fn(
         )
 }
 
+/// Whether an order of the rows of a table goes by what they stand by.
+pub open spec fn turned_so(s: Hunted, k: Knows, rows: Tuples, turn: Seq<int>) -> bool {
+    &&& is_order(turn, rows.len())
+    &&& is_sorted(rows, turn, ways_of(s, k), |row: Record| rank_of(s, k, row))
+}
+
+/// Whether `out` is the first `n` rows of a table in such an order, as they are.
+pub open spec fn takes_first(s: Hunted, k: Knows, rows: Tuples, n: nat, out: Tuples) -> bool {
+    exists|turn: Seq<int>| #[trigger] turned_so(s, k, rows, turn) && out == first_in(rows, turn, n)
+}
+
+/// The same of what a plan gives.
+pub open spec fn firsts_as_they_are(of: Hunting, k: Knows, n: nat) -> spec_fn(
+    World,
+    Seq<Value>,
+    Tuples,
+    Tuples,
+) -> bool {
+    |w: World, found: Seq<Value>, rows: Tuples, out: Tuples|
+        takes_first(hunted(ground(w), of), k, rows, n, out)
+}
+
+/// A `keep` with no keys keeps those rows as they are.
+#[verifier::spinoff_prover]
+pub proof fn lemma_keep_as_they_are(
+    j: formal::Json,
+    from: formal::Json,
+    names: Names,
+    terms: Seq<Term>,
+    of: Hunting,
+    k: Knows,
+    count: formal::Json,
+    n: nat,
+    order: Order,
+)
+    requires
+        is_node(
+            j,
+            "keep"@,
+            seq![
+                ("input"@, from),
+                ("n"@, count),
+                ("per"@, each(Seq::<Term>::empty())),
+                ("order"@, order.formal()),
+            ],
+        ),
+        forall|c: means::Choice<nat>| #[trigger]
+            form::count(count) == Some(c) ==> c == means::Choice::Set(n),
+        orders(order, names, of, k),
+    ensures
+        makes(j, from, names, terms, firsts_as_they_are(of, k, n)),
+{
+    reveal(makes);
+    assert forall|w: World, p: means::Plan, at: Scope, found: Seq<Value>|
+        carries(w, names) && super::flows::plain(at) && says_plan(j, p) && super::flows::found_at(
+            w,
+            terms,
+            found,
+        ) implies #[trigger] made_at(w, p, at, from, found, firsts_as_they_are(of, k, n)) by {
+        lemma_keeps_first(j, from, names, of, k, count, n, order, w, p, at);
+        let input = *p->Keep_input;
+        assert(says_plan(from, input) && super::flows::plain(at.part(0)) && gives_table(
+            w,
+            input,
+            at.part(0),
+        ) == gives_table(w, input, at.part(0)));
+    }
+}
+
 /// A `keep` with no keys, in the order of a table, keeps its first rows.
 #[verifier::spinoff_prover]
 pub proof fn lemma_keep_first(
@@ -1397,7 +1466,7 @@ proof fn lemma_keeps_first(
             flow_of(hunted(ground(w), of), k, rows),
             n,
             flow_of(hunted(ground(w), of), k, out),
-        ))),
+        ) && takes_first(hunted(ground(w), of), k, rows, n, out))),
 {
     letters!("node" "input" "n" "per" "order" "ties" "past" "missing_key" "list_key" "keep");
     let members = seq![
@@ -1464,6 +1533,7 @@ proof fn lemma_keeps_first(
                 }
             }
             assert(same_rows(g.rows, super::meaning::taken(f.rows, turn, n)));
+            assert(turned_so(s, k, rows, turn));
         }
     }
 }

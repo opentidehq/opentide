@@ -7,7 +7,7 @@
 //! inputs a thing of `match` needs is said by `yaral::needs`, and so the rows that are kept are
 //! those for which the meaning has a value of each thing of `match` (`needs::lemma_match_there`).
 //!
-//! Verus: pending #5246
+//! Verus: proved in #5246
 
 use std::collections::BTreeSet;
 

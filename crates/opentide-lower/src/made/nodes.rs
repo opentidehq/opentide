@@ -1477,6 +1477,19 @@ proof fn lemma_box_kind(r: form::Readers, j: formal::Json, p: means::Plan)
     reveal(form::plan_form);
 }
 
+/// What a node of the kind `box` says is a box.
+pub proof fn lemma_box_is(j: formal::Json, p: means::Plan)
+    requires
+        says_plan(j, p),
+        get(j, "node"@) == Some(formal::Json::Str("box"@)),
+    ensures
+        p is Opaque,
+{
+    let deep = lemma_read_plan(j, p);
+    lemma_box_kind(readers(deep), j, p);
+    reveal(form::box_form);
+}
+
 /// The call of a box's node is that of the box by itself.
 proof fn lemma_box_call(of: Boxed, r: form::Readers, j: formal::Json)
     requires

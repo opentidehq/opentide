@@ -1,4 +1,4 @@
-//! `join()`, `selfJoinFilter()`, `match()` and `defineTable()`.
+//! `selfJoin()`, `match()` and `defineTable()`.
 //!
 //! Verus: pending #5245
 use opentide_core::ByteSpan;
@@ -7,7 +7,7 @@ use vstd::prelude::*;
 use crate::form::{
     Agg, Aggregate, Choice, Constant, Frame, From, Keys, Limit, Op, Order, Plan, Predicate, Term,
 };
-use crate::words::{Case, Dir, JoinKind, MissingKey, OnEmpty, Place, Truth, Wildcards};
+use crate::words::{Case, Dir, JoinKind, MissingKey, Place, Truth, Wildcards};
 
 use super::filter::text_test;
 use super::names::Names;
@@ -84,22 +84,6 @@ impl Lowerer<'_> {
         self.node(flow, at, |plan| plan.filter(not));
     }
 
-    /// `selfJoinFilter()`: the events whose key has, for each clause, an event
-    /// that meets it. A negated one keeps the others.
-    pub(super) fn self_join_filter(
-        &mut self,
-        call: &Call,
-        flow: &mut Flow,
-        at: ByteSpan,
-        negated: Option<ByteSpan>,
-    ) {
-        if !call.only(&["field", "where", "prefilter"])
-            || !self.keys_filtered(call, flow, at, negated)
-        {
-            self.box_call(call, flow, at);
-        }
-    }
-
     /// `selfJoin()`: the events that `selfJoinFilter()` passes, grouped by the
     /// key with what `collect()` or `selectLast()` gives of the fields.
     pub(super) fn self_join(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
@@ -144,7 +128,7 @@ impl Lowerer<'_> {
         aggregate.args.push(("fields".to_owned(), fields.clone()));
         let mut folds = Folds::default();
         if self.fold_call(&aggregate, &flow.cols, &mut folds).is_none()
-            || !self.keys_filtered(call, flow, at, None)
+            || !self.keys_filtered(call, flow, at)
         {
             return false;
         }
@@ -160,15 +144,9 @@ impl Lowerer<'_> {
         true
     }
 
-    /// Keeps the events whose key meets every `where`, or the others. Whether
-    /// the clauses are ones that are lowered.
-    fn keys_filtered(
-        &mut self,
-        call: &Call,
-        flow: &mut Flow,
-        at: ByteSpan,
-        negated: Option<ByteSpan>,
-    ) -> bool {
+    /// Keeps the events whose key meets every `where`. Whether the clauses are ones that are
+    /// lowered.
+    fn keys_filtered(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) -> bool {
         let wheres = call.all("where");
         let pipelines: Option<Vec<&Pipeline>> = wheres.iter().map(subquery).collect();
         let (Some(fields), Some(prefilter), Some(pipelines)) = (
@@ -192,8 +170,7 @@ impl Lowerer<'_> {
         flow.plan = self.s.plan(&name, input, true);
         flow.plan = self.at(std::mem::replace(&mut flow.plan, Plan::named("")), at);
         let mut any = Vec::new();
-        let mut hits = Vec::new();
-        for (c, clause) in clauses.into_iter().enumerate() {
+        for clause in clauses {
             let mut side = Flow::new(self.at(Plan::named(&name), at));
             let mut all = Vec::new();
             for (test, step) in clause {
@@ -212,48 +189,17 @@ impl Lowerer<'_> {
                 set.push((format!("$k{i}"), read.again()));
                 on.push((read, self.at(Term::field(&format!("$k{i}"), None), at)));
             }
-            if negated.is_none() {
-                self.node(&mut side, at, |plan| plan.project(set, Vec::new()));
-                self.node(flow, at, |plan| {
-                    let keys = Keys::by(on, MissingKey::Drop);
-                    Plan::join(JoinKind::Semi, plan, side.plan, keys)
-                });
-                continue;
-            }
-            // Which clauses the key of an event meets, for the `not` over it.
-            let hit = format!("$hit{c}");
-            let yes = self.at(Term::constant(Constant::Bool(true)), at);
-            let pairs = Keys::by(set, MissingKey::Drop);
-            self.node(&mut side, at, |plan| {
-                plan.group(pairs, Vec::new(), OnEmpty::None)
-            });
-            let keys = (0..fields.len()).map(|i| format!("$k{i}")).collect();
-            self.node(&mut side, at, |plan| {
-                plan.project(vec![(hit.clone(), yes)], keys)
-            });
+            self.node(&mut side, at, |plan| plan.project(set, Vec::new()));
             self.node(flow, at, |plan| {
-                let keys = Keys::by(on, MissingKey::Alone);
-                Plan::join(JoinKind::Left, plan, side.plan, keys)
+                let keys = Keys::by(on, MissingKey::Drop);
+                Plan::join(JoinKind::Semi, plan, side.plan, keys)
             });
-            let hit = self.at(Term::field(&hit, None), call.at);
-            hits.push(self.at(Predicate::present(hit), call.at));
         }
         let test = match any.len() {
             1 => any.remove(0),
             _ => self.at(Predicate::some_of(any), at),
         };
-        if let Some(written) = negated {
-            if prefilter {
-                hits.push(test);
-            }
-            let all = match hits.len() {
-                1 => hits.remove(0),
-                _ => self.at(Predicate::all(hits), call.at),
-            };
-            let settled = self.at(Predicate::settle(all), call.at);
-            let not = self.at(Predicate::not(settled), written);
-            self.node(flow, at, |plan| plan.filter(not));
-        } else if prefilter {
+        if prefilter {
             self.node(flow, at, |plan| plan.filter(test));
         }
         let unknown = self.profile.unknown("false_positives");

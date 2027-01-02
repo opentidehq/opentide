@@ -104,6 +104,8 @@ pub mod filled;
 #[cfg(verus_keep_ghost)]
 pub mod firsts;
 #[cfg(verus_keep_ghost)]
+pub mod firsts_of_one;
+#[cfg(verus_keep_ghost)]
 pub mod folded;
 #[cfg(verus_keep_ghost)]
 pub mod groups;
@@ -1625,7 +1627,7 @@ pub open spec fn moves(adds: bool, v: Value, by: Value) -> Value {
 }
 
 /// A sum or a difference of two values.
-proof fn lemma_call_moved(
+pub(crate) proof fn lemma_call_moved(
     e: Env,
     adds: bool,
     v: Value,

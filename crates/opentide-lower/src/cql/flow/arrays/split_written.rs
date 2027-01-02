@@ -7,9 +7,11 @@
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::function::get;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::number::whole;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::text::digits_value;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Record, Text, Value, column, one, own, value_at};
+use opentide_semantics::value::{Record, Text, Value, column, listed, one, own, value_at};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -134,7 +136,7 @@ proof fn lemma_last_open(head: Text, tail: Text)
 }
 
 /// The name of an element is read as one.
-proof fn lemma_element_name(array: Text, i: nat)
+pub(in crate::cql) proof fn lemma_element_name(array: Text, i: nat)
     ensures
         ({
             let name = nth(array, i);
@@ -387,6 +389,33 @@ pub(in crate::cql) proof fn lemma_others(
     }
 }
 
+/// The part at a place of what the column holds.
+proof fn lemma_part(v: Value, parts: Seq<Value>, i: nat)
+    requires
+        holds_parts(v, parts),
+        i <= i64::MAX,
+    ensures
+        one(get(v, Value::Int(i as int))) == if i < parts.len() {
+            parts[i as int]
+        } else {
+            Value::Missing
+        },
+{
+    let at = Value::Int(i as int);
+    if v is Missing {
+        assert(get(v, at) is Missing);
+    } else if i < parts.len() {
+        assert(v == Value::List(parts));
+        assert(whole(at) == Some(i as int));
+        assert(listed(v) == parts);
+        assert(!(parts[i as int] is List) && !(parts[i as int] is Map));
+        assert(get(v, at) == parts[i as int]);
+        super::super::columns::lemma_flat_one(parts[i as int]);
+    } else {
+        assert(get(v, at) is Missing);
+    }
+}
+
 /// An element of the array behind such a row.
 proof fn lemma_element(
     g: Ground,
@@ -423,16 +452,7 @@ proof fn lemma_element(
     assert(list_of(p, name) == Some(to));
     if i <= i64::MAX {
         assert(field(p, name) == item(p, to, i));
-        let at = Value::Int(i as int);
-        if v is Missing {
-            assert(get(v, at) is Missing);
-        } else if i < parts.len() {
-            assert(!(parts[i as int] is List) && !(parts[i as int] is Map));
-            assert(get(v, at) == parts[i as int]);
-            super::super::columns::lemma_flat_one(parts[i as int]);
-        } else {
-            assert(get(v, at) is Missing);
-        }
+        lemma_part(v, parts, i);
     }
 }
 

@@ -131,7 +131,6 @@ pub(in crate::spl) open spec fn by_time(order: Running) -> bool {
 }
 
 } // verus!
-
 /// Whether a term reads this column and nothing else is said of it.
 #[verus_spec(r => ensures r ==> json(*of) == field_json(name@))]
 fn is_column(of: &Json, name: &str) -> bool {
@@ -328,12 +327,12 @@ proof fn lemma_timed_values(
 
 // ---- The rows of one table among those of both
 /// The place that a number has among those that a test keeps.
-spec fn rank(s: Seq<int>, f: spec_fn(int) -> bool, k: int) -> int {
+pub(in crate::spl) open spec fn rank(s: Seq<int>, f: spec_fn(int) -> bool, k: int) -> int {
     s.take(k).filter(f).len() as int
 }
 
 /// The numbers that a test keeps, by their places.
-proof fn lemma_ranks(s: Seq<int>, f: spec_fn(int) -> bool)
+pub(in crate::spl) proof fn lemma_ranks(s: Seq<int>, f: spec_fn(int) -> bool)
     ensures
         forall|k: int|
             0 <= k < s.len() && f(#[trigger] s[k]) ==> 0 <= rank(s, f, k) < s.filter(f).len()
@@ -398,7 +397,12 @@ proof fn lemma_ranks(s: Seq<int>, f: spec_fn(int) -> bool)
 }
 
 /// Whether a number is the one of this place among those kept.
-spec fn is_ranked(s: Seq<int>, f: spec_fn(int) -> bool, x: int, r: int) -> bool {
+pub(in crate::spl) open spec fn is_ranked(
+    s: Seq<int>,
+    f: spec_fn(int) -> bool,
+    x: int,
+    r: int,
+) -> bool {
     exists|k: int| 0 <= k < s.len() && #[trigger] s[k] == x && f(s[k]) && rank(s, f, k) == r
 }
 
@@ -479,10 +483,12 @@ proof fn lemma_side(
 }
 
 /// Two numbers that are kept stand in their order.
-proof fn lemma_two_kept(found: Seq<int>, f: spec_fn(int) -> bool, r: int, q: int) -> (at: (
-    int,
-    int,
-))
+pub(in crate::spl) proof fn lemma_two_kept(
+    found: Seq<int>,
+    f: spec_fn(int) -> bool,
+    r: int,
+    q: int,
+) -> (at: (int, int))
     requires
         0 <= r < q < found.filter(f).len(),
     ensures
@@ -507,7 +513,13 @@ proof fn lemma_two_kept(found: Seq<int>, f: spec_fn(int) -> bool, r: int, q: int
 
 /// The numbers that are kept of an order are one of as many as there are, less what stands
 /// before them.
-proof fn lemma_side_order(found: Seq<int>, f: spec_fn(int) -> bool, n: int, off: int, all: nat)
+pub(in crate::spl) proof fn lemma_side_order(
+    found: Seq<int>,
+    f: spec_fn(int) -> bool,
+    n: int,
+    off: int,
+    all: nat,
+)
     requires
         is_order(found, all),
         0 <= n && 0 <= off && off + n <= all,
@@ -637,7 +649,13 @@ proof fn lemma_whence(a: Tuples, b: Tuples, ca: Layout, cb: Layout, cols: Layout
 
 // ---- The tables
 /// Rows that run by the time of their events run newest first.
-proof fn lemma_newest(g: Ground, of: Whole, cols: Layout, rows: Tuples, found: Seq<int>)
+pub(in crate::spl) proof fn lemma_newest(
+    g: Ground,
+    of: Whole,
+    cols: Layout,
+    rows: Tuples,
+    found: Seq<int>,
+)
     requires
         cols.clock is Own,
         is_order(found, rows.len()),
@@ -845,7 +863,13 @@ proof fn lemma_woven_run(
 }
 
 /// Each row in an order is one of the table.
-proof fn lemma_all_rows(g: Ground, of: Whole, cols: Layout, rows: Tuples, found: Seq<int>)
+pub(in crate::spl) proof fn lemma_all_rows(
+    g: Ground,
+    of: Whole,
+    cols: Layout,
+    rows: Tuples,
+    found: Seq<int>,
+)
     requires
         is_order(found, rows.len()),
         forall|k: int| 0 <= k < rows.len() ==> is_row(g, of, cols, (#[trigger] rows[k]).row),
@@ -865,7 +889,7 @@ proof fn lemma_all_rows(g: Ground, of: Whole, cols: Layout, rows: Tuples, found:
 }
 
 /// An order by the time is one that the table may run in.
-proof fn lemma_side_runs(
+pub(in crate::spl) proof fn lemma_side_runs(
     me: Lowering,
     w: World,
     order: Running,
@@ -960,7 +984,7 @@ proof fn lemma_behind_woven(
 }
 
 /// The rows run by the value of `$time`.
-proof fn lemma_time_known(me: Lowering, order: Running)
+pub(in crate::spl) proof fn lemma_time_known(me: Lowering, order: Running)
     requires
         order matches Running::By(keys) && keys@.len() == 1 && keys@[0].1 && super::table::reads(
             keys@[0].0,

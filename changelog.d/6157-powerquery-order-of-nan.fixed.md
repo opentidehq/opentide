@@ -1,0 +1,1 @@
+- **Where a `NaN` stands in a PowerQuery `sort` or `top` is now an open question** ([#6157](https://github.com/opentidehq/opentide/issues/6157)). `sort -number(x)` always put a value that is no number first, and a `top` by a calculation did the same. No SentinelOne page says so, and a comparison of two queries now says when it goes by that.

@@ -1,6 +1,6 @@
 //! The functions whose lowering goes by what the query writes, and `CASE`.
 //!
-//! Verus: pending #5242
+//! Verus: proved in #5242
 
 use opentide_core::ByteSpan;
 use opentide_esql::reading::Expr;

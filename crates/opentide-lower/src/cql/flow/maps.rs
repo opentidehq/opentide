@@ -264,7 +264,7 @@ pub open spec fn then_holds(
 }
 
 /// A list of columns holds the last value given to a name.
-proof fn lemma_given(set: Seq<Text>, values: Seq<Value>, c: Text)
+pub(in crate::cql) proof fn lemma_given(set: Seq<Text>, values: Seq<Value>, c: Text)
     requires
         set.len() == values.len(),
     ensures

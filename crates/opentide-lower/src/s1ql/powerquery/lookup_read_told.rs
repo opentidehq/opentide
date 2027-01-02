@@ -44,11 +44,6 @@ use crate::told::{
 };
 use crate::words::{As, Elements};
 
-/// The names of functions and members, letter by letter.
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 // ---- What `key_test` makes, read
@@ -428,6 +423,42 @@ pub(super) proof fn lemma_called_worth(
     }
 }
 
+/// The greatest of one value: what it is once a list of one is that value, and nothing for any
+/// other list.
+pub open spec fn greatest_alone(v: Value) -> Value {
+    if one(v) is List {
+        Value::Missing
+    } else {
+        one(v)
+    }
+}
+
+/// `greatest` of one value.
+pub(super) proof fn lemma_greatest_comes(e: Env, v: Value)
+    ensures
+        comes(e, means::Function::Greatest, seq![v], greatest_alone(v)),
+{
+    let args = seq![v];
+    reveal(call);
+    reveal(function);
+    let ones = args.map_values(|v: Value| one(v));
+    assert(ones =~= seq![one(v)]);
+    let left = opentide_semantics::function::present(ones);
+    reveal_with_fuel(Seq::filter, 2);
+    assert(ones.drop_last() =~= Seq::<Value>::empty());
+    if one(v) is Missing {
+        assert(left =~= Seq::<Value>::empty());
+    } else {
+        assert(left =~= seq![one(v)]);
+    }
+    assert(opentide_semantics::function::some_list(left, 0) == one(v) is List) by {
+        if one(v) is List {
+            assert(left[0] is List);
+        }
+    }
+    reveal_with_fuel(opentide_semantics::function::extreme, 2);
+}
+
 /// The functions that the calls of a prefix and of a pattern are read as.
 pub proof fn lemma_plain_functions(args: formal::Json, f: means::Function)
     ensures
@@ -438,6 +469,7 @@ pub proof fn lemma_plain_functions(args: formal::Json, f: means::Function)
         }),
         says_function(call_json("join"@, args), f) ==> f == means::Function::Join,
         says_function(call_json("type_of"@, args), f) ==> f == means::Function::TypeOf,
+        says_function(call_json("greatest"@, args), f) ==> f == means::Function::Greatest,
 {
     letters![
         "lower" "upper" "length" "substring" "concat" "trim" "replace" "capture" "split" "join"
@@ -458,6 +490,7 @@ pub proof fn lemma_plain_functions(args: formal::Json, f: means::Function)
     crate::called::lemma_calls("coalesce"@, args);
     crate::called::lemma_calls("join"@, args);
     crate::called::lemma_calls("type_of"@, args);
+    crate::called::lemma_calls("greatest"@, args);
     assert forall|name: Seq<char>| #[trigger]
         get(call_json(name, args), "call"@) == Some(formal::Json::Str(name)) by {
         crate::called::lemma_calls(name, args);

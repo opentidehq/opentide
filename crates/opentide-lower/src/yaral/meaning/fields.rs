@@ -429,7 +429,7 @@ pub open spec fn own_column(from: From, steps: Seq<Step>) -> Option<Text> {
 }
 
 /// The whole seconds of a time: "`timestamp.seconds` is a number of seconds"
-/// (profile, "conversion").
+/// (profile, "conversion"). Of a time that says none they are 0, the zero value of a number.
 pub open spec fn seconds_of(time: Value) -> Value {
     match time {
         Value::Time(at) => Value::Int(at / second()),
@@ -437,7 +437,10 @@ pub open spec fn seconds_of(time: Value) -> Value {
             Some(at) => Value::Int(at / second()),
             None => Value::Int(0),
         },
-        Value::Map(entries) => value_at(entries, "seconds"@),
+        Value::Map(entries) => match value_at(entries, "seconds"@) {
+            Value::Missing => Value::Int(0),
+            found => found,
+        },
         _ => Value::Int(0),
     }
 }
@@ -501,10 +504,7 @@ pub open spec fn field_value(q: Asked, path: Path) -> Value {
         let under = rootless(steps);
         match own_column(of.from, steps) {
             Some(name) => or_zero(q, typed_after(start(root), under), looked(record(of), name)),
-            None => if under.len() > 1 && under.last() == Step::Name("seconds"@) && typed_after(
-                start(root),
-                under.drop_last(),
-            ) == Typing::Message("google.protobuf.Timestamp"@) {
+            None => if asks_seconds(root, under) {
                 match own_column(of.from, steps.drop_last()) {
                     // The event's own time, whatever else the event has.
                     Some(name) => seconds_of(looked(record(of), name)),
@@ -531,12 +531,37 @@ pub open spec fn field_value(q: Asked, path: Path) -> Value {
     }
 }
 
+/// Whether the steps of a source's path ask for the whole seconds of a time.
+pub open spec fn asks_seconds(root: Root, under: Seq<Step>) -> bool {
+    under.len() > 1 && under.last() == Step::Name("seconds"@) && typed_after(
+        start(root),
+        under.drop_last(),
+    ) == Typing::Message("google.protobuf.Timestamp"@)
+}
+
 /// The list that the steps of a source's path have in the original event. Where
-/// an element lacks a field below it, the list has that field's zero value.
+/// an element lacks a field below it, the list has that field's zero value. The
+/// `seconds` of a time are those of each time, as [`field_value`] reads them of
+/// one.
 pub open spec fn list_at(q: Asked, of: Seen, root: Root, under: Seq<Step>) -> Seq<Value> {
     let typed = typed_after(start(root), under);
     let found = reached(start(root), record(of), Seq::empty(), under);
-    Seq::new(found.len(), |i: int| listed(or_zero(q, typed, found[i]))).flatten()
+    if asks_seconds(root, under) {
+        let times = reached(start(root), record(of), Seq::empty(), under.drop_last());
+        Seq::new(
+            found.len(),
+            |i: int|
+                listed(
+                    if !(found[i] is Missing) {
+                        found[i]
+                    } else {
+                        seconds_of(times[i])
+                    },
+                ),
+        ).flatten()
+    } else {
+        Seq::new(found.len(), |i: int| listed(or_zero(q, typed, found[i]))).flatten()
+    }
 }
 
 /// The list that a path has in the original event, which `any`, `all` and the

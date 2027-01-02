@@ -63,6 +63,13 @@ pub struct VerifyArgs {
     /// of `<crate>:<part>`. A crate split in parts takes one job of CI for each
     #[arg(long, value_name = "N", requires = "packages", conflicts_with_all = ["check", "compare"])]
     pub part: Option<usize>,
+    /// Prove only the modules written in this source file of the one crate given with -p
+    /// (`crates/x/src/a.rs`, repeatable). Enough for a change inside a function's body, as the
+    /// nightly's mutants are, and not for one of a contract or a specification, which other
+    /// modules use. Never for CI's proofs
+    #[arg(long = "file", value_name = "PATH", requires = "packages",
+          conflicts_with_all = ["check", "compare", "part", "budget", "record"])]
+    pub files: Vec<String>,
     /// Only check that the pin, the root Cargo.toml and the crates agree;
     /// runs no Verus
     #[arg(long)]
@@ -96,6 +103,11 @@ pub struct VerifyArgs {
 /// Runs `cargo xtask verify`: whether every proof holds (and every crate is
 /// within its budget). An error is a run that could not happen.
 pub fn run(args: &VerifyArgs) -> Result<bool> {
+    asked::deep(|| verify(args))?
+}
+
+/// [`run`], on the thread it starts: the parts and `--compare` read sources.
+fn verify(args: &VerifyArgs) -> Result<bool> {
     let metadata = cargo_metadata()?;
     let root = workspace_root(&metadata)?;
     let pin = Pin::read(&root)?;
@@ -111,10 +123,11 @@ pub fn run(args: &VerifyArgs) -> Result<bool> {
         return Ok(false);
     }
     let crates = select(&pin, &args.packages)?;
-    let chosen = args
-        .part
-        .map(|number| parts::choose(&pin, &root, &crates, number))
-        .transpose()?;
+    let chosen = match args.part {
+        Some(number) => Some(parts::choose(&pin, &root, &crates, number)?),
+        None if args.files.is_empty() => None,
+        None => Some(parts::of_files(&root, &crates, &args.files)?),
+    };
     if args.record.is_some()
         && chosen.is_none()
         && crates.iter().any(|name| parts::count(&pin, name) > 1)

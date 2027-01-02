@@ -1,6 +1,6 @@
 //! `SORT`: that the `map` which `Lower::sort` writes of its keys gives what
 //! `stages::sort_command` says, and that a `SORT` which is left out leaves its rows in any
-//! order.
+//! order. An `INLINE STATS` between keeps the order, as an `EVAL` does.
 //!
 //! Only ghost code: a normal build has none of it.
 use opentide_esql::reading::{Does, Key as SortKey, Pipeline, Step};
@@ -21,8 +21,8 @@ use super::chained_proof::{lemma_order_all, lemma_some_order};
 use super::columns::carries;
 use super::columns_proof::{
     apart, flat, flat_row, is_remade, lemma_flat_reads, lemma_mark_begins, lemma_over_flat,
-    lemma_sort_own, lemma_stored_kinds, no_other, remade_tuple, remakes, texts_in, tidy, tidy_row,
-    unmarked,
+    lemma_sort_own, lemma_stored_kinds, marked, no_other, remade_tuple, remakes, texts_in, tidy,
+    tidy_row, unmarked,
 };
 use super::evaluated_proof::{lemma_gives_more, lemma_map_names, lemma_stays, plain};
 use super::expr::Lower;
@@ -60,6 +60,7 @@ verus! {
 /// or none of them and the end cuts none of the rows. An `INLINE STATS` keeps the order, as an
 /// `EVAL` does. Each branch of a `FORK` has its rows in that order, and where a branch has none
 /// of these commands, so has what comes behind it.
+#[verifier::opaque]
 pub(super) open spec fn sort_left(rest: Seq<Step>, most: Option<u32>, last_cut: u32) -> bool
     decreases rest.len(),
 {
@@ -718,10 +719,7 @@ proof fn lemma_row_keyed(
         assert(set[k].0 == names[k]);
     }
     assert(unmarked(out)) by {
-        assert forall|c: Text| "$lookup."@.is_prefix_of(c) implies #[trigger] value_at(
-            out,
-            c,
-        ) is Missing by {
+        assert forall|c: Text| marked(c) implies #[trigger] value_at(out, c) is Missing by {
             lemma_mark_begins(c);
             reveal_strlit("$sort.");
             assert(!sort_column(c)) by {

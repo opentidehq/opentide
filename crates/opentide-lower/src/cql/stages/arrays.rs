@@ -167,7 +167,8 @@ pub open spec fn values_end(x: Event, array: Text, n: nat) -> bool {
 /// What `split()` of an array that a function made may give of one event: a piece for each
 /// element, or for an array without one, nothing or the event.
 pub open spec fn listed_run(array: Text, x: Event, run: Events) -> bool {
-    exists|n: nat|
+    ||| unnumbered(x, array)
+    ||| exists|n: nat|
         {
             &&& #[trigger] values_end(x, array, n) || rows::ends_at(x, array, n)
             &&& if n > 0 {
@@ -176,6 +177,12 @@ pub open spec fn listed_run(array: Text, x: Event, run: Events) -> bool {
                 run == Seq::<Event>::empty() || run == seq![x]
             }
         }
+}
+
+/// Whether an array has more elements than a number names (`index_of`): nothing is said
+/// of what `split()` gives for one.
+pub open spec fn unnumbered(x: Event, array: Text) -> bool {
+    there(x(nth(array, i64::MAX as nat)))
 }
 
 /// Every event becomes such a run.

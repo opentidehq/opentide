@@ -12374,6 +12374,279 @@
   ]
  },
  {
+  "name": "a second negated selfJoinFilter reads no mark of the first",
+  "query": "!selfJoinFilter(field=k, where=[{a=1},{b=1}]) | !selfJoinFilter(field=j, where=[{c=1},{d=1}])",
+  "covers": [
+   "function::selfJoinFilter"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-selfjoinfilter.html",
+  "events": [
+   {
+    "fields": {
+     "k": "1",
+     "j": "9",
+     "a": "1",
+     "d": "1"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "k": "1",
+    "j": "9",
+    "a": "1",
+    "d": "1"
+   }
+  ]
+ },
+ {
+  "name": "selfJoinFilter by two fields needs both on an event",
+  "query": "selfJoinFilter(field=[u, h], where=[{a=1}, {b=1}])",
+  "covers": [
+   "function::selfJoinFilter"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-selfjoinfilter.html",
+  "events": [
+   {
+    "fields": {
+     "u": "1",
+     "h": "x",
+     "a": "1"
+    }
+   },
+   {
+    "fields": {
+     "u": "1",
+     "h": "x",
+     "b": "1"
+    }
+   },
+   {
+    "fields": {
+     "u": "1",
+     "h": "y",
+     "b": "1"
+    }
+   },
+   {
+    "fields": {
+     "u": "1",
+     "a": "1"
+    }
+   },
+   {
+    "fields": {
+     "u": "2",
+     "h": "x",
+     "a": "1"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "u": "1",
+    "h": "x",
+    "a": "1"
+   },
+   {
+    "u": "1",
+    "h": "x",
+    "b": "1"
+   }
+  ]
+ },
+ {
+  "name": "a negated selfJoinFilter by two fields keeps an event without one of them",
+  "query": "!selfJoinFilter(field=[u, h], where=[{a=1}, {b=1}])",
+  "covers": [
+   "function::selfJoinFilter"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-selfjoinfilter.html",
+  "events": [
+   {
+    "fields": {
+     "u": "1",
+     "h": "x",
+     "a": "1"
+    }
+   },
+   {
+    "fields": {
+     "u": "1",
+     "h": "x",
+     "b": "1"
+    }
+   },
+   {
+    "fields": {
+     "u": "1",
+     "h": "y",
+     "b": "1"
+    }
+   },
+   {
+    "fields": {
+     "u": "1",
+     "a": "1"
+    }
+   },
+   {
+    "fields": {
+     "u": "2",
+     "h": "x",
+     "a": "1"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "u": "1",
+    "h": "y",
+    "b": "1"
+   },
+   {
+    "u": "1",
+    "a": "1"
+   },
+   {
+    "u": "2",
+    "h": "x",
+    "a": "1"
+   }
+  ]
+ },
+ {
+  "name": "selfJoinFilter takes an empty text for a key",
+  "query": "selfJoinFilter(field=u, where=[{a=1}, {b=1}])",
+  "covers": [
+   "function::selfJoinFilter"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-selfjoinfilter.html",
+  "events": [
+   {
+    "fields": {
+     "u": "",
+     "a": "1"
+    }
+   },
+   {
+    "fields": {
+     "u": "",
+     "b": "1"
+    }
+   },
+   {
+    "fields": {
+     "u": "z",
+     "a": "1"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "u": "",
+    "a": "1"
+   },
+   {
+    "u": "",
+    "b": "1"
+   }
+  ]
+ },
+ {
+  "name": "selfJoinFilter of one clause with two filters",
+  "query": "selfJoinFilter(field=u, where=[{a=1 | b=1}])",
+  "covers": [
+   "function::selfJoinFilter"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-selfjoinfilter.html",
+  "events": [
+   {
+    "fields": {
+     "u": "1",
+     "a": "1"
+    }
+   },
+   {
+    "fields": {
+     "u": "1",
+     "b": "1"
+    }
+   },
+   {
+    "fields": {
+     "u": "2",
+     "a": "1",
+     "b": "1"
+    }
+   },
+   {
+    "fields": {
+     "u": "2",
+     "c": "1"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "u": "2",
+    "a": "1",
+    "b": "1"
+   },
+   {
+    "u": "2",
+    "c": "1"
+   }
+  ]
+ },
+ {
+  "name": "selfJoinFilter of a clause that is a negated regex",
+  "query": "selfJoinFilter(field=u, where=[{!regex(\"^svc\", field=n)}, {a=1}])",
+  "covers": [
+   "function::selfJoinFilter"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-selfjoinfilter.html",
+  "events": [
+   {
+    "fields": {
+     "u": "1",
+     "n": "svc1",
+     "a": "1"
+    }
+   },
+   {
+    "fields": {
+     "u": "1",
+     "n": "bob"
+    }
+   },
+   {
+    "fields": {
+     "u": "2",
+     "n": "svc2",
+     "a": "1"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "u": "1",
+    "n": "svc1",
+    "a": "1"
+   },
+   {
+    "u": "1",
+    "n": "bob"
+   }
+  ]
+ },
+ {
   "name": "an aggregate beside a sort is in each row of the sort",
   "query": "[sum(n, as=total), sort(n, order=asc, limit=2)] | table([k, n, total], sortby=k)",
   "covers": [
@@ -28643,6 +28916,93 @@
    {
     "t": "main",
     "u": "ann"
+   }
+  ]
+ },
+ {
+  "name": "a split string of rows already split splits into events with their places",
+  "query": "split(b) | a := splitString(x, by=\",\") | split(a) | select([a, _index])",
+  "covers": [
+   "function::splitString",
+   "function::split"
+  ],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-split.html",
+  "events": [
+   {
+    "fields": {
+     "b[0]": "one",
+     "x": "p,q"
+    }
+   },
+   {
+    "fields": {
+     "b[0]": "one",
+     "x": "r"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "a": "p",
+    "_index": 0
+   },
+   {
+    "a": "q",
+    "_index": 1
+   },
+   {
+    "a": "r",
+    "_index": 0
+   }
+  ]
+ },
+ {
+  "name": "parseJson under a prefix that nothing reads keeps the events",
+  "query": "parseJson(field=x, prefix=\"p.\") | count()",
+  "covers": [
+   "function::parseJson",
+   "function::count"
+  ],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-parsejson.html",
+  "events": [
+   {
+    "fields": {
+     "x": "{\"a\":\"new\"}"
+    }
+   },
+   {
+    "fields": {
+     "x": "{\"b\":1}"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "_count": 2
+   }
+  ]
+ },
+ {
+  "name": "parseJson under a prefix leaves a field outside it",
+  "query": "parseJson(field=x, prefix=\"p.\") | select([a])",
+  "covers": [
+   "function::parseJson"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-parsejson.html",
+  "events": [
+   {
+    "fields": {
+     "x": "{\"a\":\"new\"}",
+     "a": "kept"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "a": "kept"
    }
   ]
  }

@@ -19,7 +19,7 @@ use super::super::sort_names::lemma_digits_apart;
 verus! {
 
 /// Two places of an array have two names.
-proof fn lemma_places_apart(array: Text, a: nat, b: nat)
+pub proof fn lemma_places_apart(array: Text, a: nat, b: nat)
     requires
         nth(array, a) == nth(array, b),
     ensures

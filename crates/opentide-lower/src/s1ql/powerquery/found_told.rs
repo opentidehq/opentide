@@ -97,8 +97,8 @@ pub proof fn lemma_dataset(
             == 0 by {}
         assert(is_order(which, all.len()));
         assert(holds_rows(f, all, which));
-        if let Start::Table(_, _, read) = start {
-            assert(dataset(s, name, read@, f));
+        if let Start::Table(_, place, read) = start {
+            assert(dataset(s, name, place, read@, f));
         }
         assert(from_start(start)(s, f));
     }

@@ -675,7 +675,7 @@ impl Lowerer<'_> {
             sets_right(self.plans(), t, a, r@),
     )]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
-    fn set_on_right(
+    pub(super) fn set_on_right(
         &self,
         cols: &Columns,
         keys: &[String],
@@ -782,7 +782,7 @@ impl Lowerer<'_> {
                 ==> x == means::Term::Field(keyed(i), None),
     )]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
-    fn keys_paired(
+    pub(super) fn keys_paired(
         &self,
         cols: &Columns,
         fields: &[String],
@@ -1198,7 +1198,7 @@ proof fn lemma_same_names(once: Seq<String>, written: Seq<String>)
     ensures
         r ==> forall|i: int| 0 <= i < names@.len() ==> (#[trigger] names@[i])@.len() > 0,
 )]
-fn all_named(names: &[String]) -> bool {
+pub(super) fn all_named(names: &[String]) -> bool {
     let mut next = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant

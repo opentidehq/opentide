@@ -347,6 +347,8 @@ struct Lowerer<'q> {
     whole: &'q str,
     /// The saved searches it calls, written out.
     saved: &'q saved::Saved,
+    /// The query's text and that of each saved search it calls.
+    texts: Vec<&'q str>,
     /// The calls in the text being lowered.
     calls: &'q saved::Calls,
     /// What tells a place in that text from one in another.
@@ -480,6 +482,28 @@ spec fn columns_of(names: Set<Text>) -> Set<Text> {
 /// The columns that some arrays have in a module.
 spec fn list_columns_of(names: Set<Text>) -> Set<Text> {
     names.map(|name: Text| meaning::list_column(name))
+}
+
+/// A name that does not end in `]` is no list's column, and `@id` holds a number only
+/// where the numbers have it.
+proof fn lemma_no_list_name(cols: Columns, name: Text)
+    requires
+        name.len() > 0,
+        name.last() != ']',
+    ensures
+        !cols.layout().lists.contains(name),
+{
+    lemma_no_list_is(cols.lists.of(), name);
+}
+
+/// A number column is one that the numbers name.
+proof fn lemma_number_name(cols: Columns, name: Text)
+    ensures
+        cols.layout().numbers.contains(meaning::column_of(name)) == cols.numbers.of().contains(
+            name,
+        ),
+{
+    lemma_columns_of(cols.numbers.of(), name);
 }
 
 /// The column of an array ends in `]`, so no other name is one.
@@ -973,6 +997,15 @@ impl Columns {
         false
     }
 
+    /// Whether the rows stand in no order that a column has.
+    #[verus_spec(r =>
+        ensures
+            r == (self.kept().1.len() == 0),
+    )]
+    fn no_order(&self) -> bool {
+        self.sorted.is_empty()
+    }
+
     /// An array that is one column from here on, whatever elements it had.
     #[verus_spec(
         ensures
@@ -994,7 +1027,16 @@ impl Columns {
     }
 
     /// An array that is no longer one column.
+    #[verus_spec(
+        ensures
+            final(self).layout() == (meaning::Layout {
+                lists: old(self).layout().lists.remove(meaning::list_column(name@)),
+                ..old(self).layout()
+            }),
+            final(self).kept() == old(self).kept(),
+    )]
     fn no_list(&mut self, name: &str) {
+        proof! { lemma_list_columns_of(self.lists.of(), name@); }
         self.lists.remove(name);
     }
 
@@ -1359,6 +1401,9 @@ impl<'q> Lowerer<'q> {
             query,
             whole: query,
             saved,
+            texts: std::iter::once(query)
+                .chain(saved.all.iter().map(|one| one.text.as_str()))
+                .collect(),
             calls: &saved.query,
             base: 0,
             profile,

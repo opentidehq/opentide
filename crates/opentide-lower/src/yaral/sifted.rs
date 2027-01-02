@@ -448,7 +448,10 @@ pub(super) proof fn lemma_terms_read(
 }
 
 /// Whether a term reads a column by this name, as [`super::shape::reads`] finds it.
-pub(super) uninterp spec fn reads_name(term: formal::Json, name: Text) -> bool;
+#[verifier::opaque]
+pub(super) open spec fn reads_name(term: formal::Json, name: Text) -> bool {
+    super::shape::reads_field(term, name)
+}
 
 /// Whether no column from `b` on is read by one behind it.
 pub(super) open spec fn unread(columns: Seq<(String, Term)>, b: int) -> bool {
@@ -611,6 +614,119 @@ proof fn lemma_group_rows(
     (input, at.part(0))
 }
 
+/// The columns before `b` have their terms' values as all of them do.
+proof fn lemma_turned_few(
+    w: World,
+    columns: Seq<(String, Term)>,
+    b: int,
+    s: Scope,
+    row: Record,
+    values: Seq<Value>,
+)
+    requires
+        0 <= b < columns.len(),
+        turned_told(w, columns, s, row, values),
+    ensures
+        turned_told(w, columns.take(b), s, row, values.take(b)),
+{
+    let (few, first) = (columns.take(b), values.take(b));
+    let all = pairs_with(columns, values);
+    let some = pairs_with(few, first);
+    assert forall|i: int, c: int|
+        #![trigger few[i], some.take(c)]
+        0 <= c <= i < few.len() && (forall|d: int|
+            c <= d < i ==> !#[trigger] reads_name(few[i].1.formal(), few[d].0@)) implies worth(
+        w,
+        few[i].1,
+        Scope { row: over(row, some.take(c)), ..s },
+        first[i],
+    ) by {
+        assert(some.take(c) =~= all.take(c));
+        assert(columns[i] == few[i]);
+        assert forall|d: int| c <= d < i implies !#[trigger] reads_name(
+            columns[i].1.formal(),
+            columns[d].0@,
+        ) by {
+            assert(few[d] == columns[d]);
+        }
+    }
+}
+
+/// A term of the columns from `b` on has a value on a row that has those before them.
+proof fn lemma_turned_some(
+    w: World,
+    columns: Seq<(String, Term)>,
+    b: int,
+    i: int,
+    s: Scope,
+    base: Record,
+    values: Seq<Value>,
+)
+    requires
+        0 <= b < columns.len(),
+        0 <= i < columns.len() - b,
+        unread(columns, b),
+        turned_told(w, columns, s, base, values),
+    ensures
+        super::beside::gives_some(
+            w,
+            columns.skip(b)[i].1,
+            Scope { row: over(base, pairs_with(columns, values).take(b)), ..s },
+        ),
+{
+    let row = over(base, pairs_with(columns, values).take(b));
+    assert(columns[b + i] == columns.skip(b)[i]);
+    assert(pairs_with(columns, values).take(b).len() == b);
+    assert(worth(w, columns[b + i].1, Scope { row, ..s }, values[b + i]));
+}
+
+/// What one row has when the columns from `b` on are set behind those before it: them all.
+proof fn lemma_turned_row(
+    w: World,
+    j: formal::Json,
+    from: formal::Json,
+    columns: Seq<(String, Term)>,
+    b: int,
+    p: means::Plan,
+    s: Scope,
+    base: Record,
+    values: Seq<Value>,
+)
+    requires
+        0 <= b < columns.len(),
+        unread(columns, b),
+        sets_over(j, from, columns.skip(b)),
+        says_plan(j, p),
+        turned_told(w, columns, s, base, values),
+    ensures
+        pairs_with(columns.take(b), values.take(b)) == pairs_with(columns, values).take(b),
+        over(
+            over(base, pairs_with(columns, values).take(b)),
+            super::beside::set_in(
+                w,
+                s,
+                columns.skip(b),
+                over(base, pairs_with(columns, values).take(b)),
+            ),
+        ) == over(base, pairs_with(columns, values)),
+{
+    let (few, set) = (columns.take(b), columns.skip(b));
+    assert(pairs_with(few, values.take(b)) =~= pairs_with(columns, values).take(b));
+    let all = pairs_with(columns, values);
+    let row = over(base, all.take(b));
+    let more = super::beside::set_in(w, s, set, row);
+    assert(more =~= all.skip(b)) by {
+        assert forall|k: int| 0 <= k < more.len() implies #[trigger] more[k] == all.skip(b)[k] by {
+            let there = Scope { row, ..s };
+            assert(columns[b + k] == set[k]);
+            assert(worth(w, columns[b + k].1, there, values[b + k]));
+            lemma_set_value(w, j, from, set, p, k, there, values[b + k]);
+        }
+    }
+    lemma_over_add(base, all.take(b), more);
+    assert(all.take(b) + all.skip(b) =~= all);
+}
+
 /// Each row of a plan with some columns set one after the other: it has them all, each with
 /// the value that its term has where what it reads is set.
 pub(super) proof fn lemma_turned_rows(
@@ -660,30 +776,7 @@ pub(super) proof fn lemma_turned_rows(
             row,
             first(row),
         ) by {
-            assert(turned_told(w, columns, s, row, values(row)));
-            let all = pairs_with(columns, values(row));
-            let some = pairs_with(few, first(row));
-            assert forall|i: int, c: int|
-                #![trigger few[i], some.take(c)]
-                0 <= c <= i < few.len() && (forall|d: int|
-                    c <= d < i ==> !#[trigger] reads_name(
-                        few[i].1.formal(),
-                        few[d].0@,
-                    )) implies worth(
-                w,
-                few[i].1,
-                Scope { row: over(row, some.take(c)), ..s },
-                first(row)[i],
-            ) by {
-                assert(some.take(c) =~= all.take(c));
-                assert(columns[i] == few[i]);
-                assert forall|d: int| c <= d < i implies !#[trigger] reads_name(
-                    columns[i].1.formal(),
-                    columns[d].0@,
-                ) by {
-                    assert(few[d] == columns[d]);
-                }
-            }
+            lemma_turned_few(w, columns, b, s, row, values(row));
         }
         // The rows that the last `map` reads.
         let half = |row: Record|
@@ -698,10 +791,8 @@ pub(super) proof fn lemma_turned_rows(
         ) by {
             let base = choose|base: Record| #[trigger]
                 good(base) && row == over(base, pairs_with(columns, values(base)).take(b));
-            assert(turned_told(w, columns, s, base, values(base)));
-            assert(columns[b + i] == set[i]);
-            assert(pairs_with(columns, values(base)).take(b).len() == b);
-            assert(worth(w, columns[b + i].1, Scope { row, ..s }, values(base)[b + i]));
+            assert(good(base));
+            lemma_turned_some(w, columns, b, i, s, base, values(base));
         }
         let mid = lemma_group_rows(w, j, m, set, p, at, s, half);
         let source = lemma_turned_rows(w, m, from, few, mid.0, mid.1, s, first, good);
@@ -716,33 +807,16 @@ pub(super) proof fn lemma_turned_rows(
                 ) by {
                     let base = rows[i].row;
                     assert(good(base));
-                    assert(pairs_with(few, first(base)) =~= pairs_with(columns, values(base)).take(
-                        b,
-                    )) by {
-                        assert(turned_told(w, columns, s, base, values(base)));
-                    }
+                    lemma_turned_row(w, j, m, columns, b, p, s, base, values(base));
                 }
                 let out = table(w, p, at)->Ok_0;
                 assert forall|i: int| 0 <= i < rows.len() implies out[i] == turned(columns, values)(
                     #[trigger] rows[i],
                 ) by {
                     let base = rows[i].row;
-                    let row = between[i].row;
-                    let all = pairs_with(columns, values(base));
                     assert(good(base));
-                    assert(turned_told(w, columns, s, base, values(base)));
-                    let more = super::beside::set_in(w, s, set, row);
-                    assert(more =~= all.skip(b)) by {
-                        assert forall|k: int| 0 <= k < more.len() implies #[trigger] more[k]
-                            == all.skip(b)[k] by {
-                            let there = Scope { row, ..s };
-                            assert(columns[b + k] == set[k]);
-                            assert(worth(w, columns[b + k].1, there, values(base)[b + k]));
-                            lemma_set_value(w, j, m, set, p, k, there, values(base)[b + k]);
-                        }
-                    }
-                    lemma_over_add(base, all.take(b), more);
-                    assert(all.take(b) + all.skip(b) =~= all);
+                    assert(between[i].row == over(base, pairs_with(columns, values(base)).take(b)));
+                    lemma_turned_row(w, j, m, columns, b, p, s, base, values(base));
                 }
                 assert(out =~= rows.map_values(turned(columns, values)));
             }

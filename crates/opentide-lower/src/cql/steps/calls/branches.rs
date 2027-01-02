@@ -306,7 +306,7 @@ spec fn gives_for(
 
 /// Whether a test is what a stage that only filters says: the term is true where `says`
 /// is, and the stage keeps the events that `says` holds of.
-spec fn filter_read(
+pub(super) open spec fn filter_read(
     names: Names,
     query: Text,
     cols: Layout,
@@ -604,7 +604,7 @@ spec fn statement(query: Text, cols: Layout, arms: Seq<Arm>) -> Stage {
 }
 
 /// A test's copy says what the test says.
-proof fn lemma_same_test(
+pub(super) proof fn lemma_same_test(
     names: Names,
     query: Text,
     cols: Layout,
@@ -1836,7 +1836,7 @@ impl Lowerer<'_> {
                 old(self).plans(), old(self).query@, cols.layout(), old(self).depth as nat, *step, test, one),
     )]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
-    fn usual_filter(
+    pub(super) fn usual_filter(
         &mut self,
         step: &opentide_cql::reading::Step,
         cols: &Columns,
@@ -1909,7 +1909,9 @@ impl Lowerer<'_> {
             }
             Written::Not(call) => {
                 // "No page says what `!` makes of" a `regex()` that keeps every event.
-                if call.name.as_str() == "regex" {
+                if call.name.as_str() == "regex"
+                    && !matches!(switched(call, "strict", true), Some(true))
+                {
                     return None;
                 }
                 let inner = self.usual_call(call, cols)?;

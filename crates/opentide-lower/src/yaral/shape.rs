@@ -1,11 +1,15 @@
 //! How high a plan stands: what keeps a long or deep query inside the nesting
 //! that a small stack and a module allow.
 //!
-//! What is proved: how high a chain of arithmetic stands ([`reached`]), and what is made of a
-//! plan with some filters ([`filtered`]) and with some columns set ([`mapped`]), of which
-//! `sifted` says what the rows are. The rest of the file is pending #5246.
-
+//! What is proved: how high a chain of arithmetic stands ([`reached`]), how high a plan does
+//! ([`is_tall`]), and what is made of a plan with some filters ([`filtered`]) and with some
+//! columns set ([`mapped`]), of which `sifted` says what the rows are,
+//! and whether a term reads a column.
 use opentide_core::ByteSpan;
+#[cfg(verus_keep_ghost)]
+use opentide_mir::json;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::canonical::get;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
@@ -33,14 +37,12 @@ use super::sifted::{
     sifted, sifts, unread,
 };
 #[cfg(verus_keep_ghost)]
-use super::steps::is_step;
-#[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Argument, Boxed, Json, Plan, Predicate, Term, Why};
 #[cfg(verus_keep_ghost)]
-use crate::made::nodes::is_node;
+use crate::made::nodes::{lemma_box_keys, lemma_box_node};
 #[cfg(verus_keep_ghost)]
-use crate::made::{each_says, lemma_dressed, pair, says, says_plan};
+use crate::made::{dressed, each, each_says, lemma_dressed, pair, says, says_plan};
 use crate::words::BoxRows;
 
 /// The most filters or columns in a row before they are written as one, so
@@ -63,7 +65,8 @@ verus! {
 
 /// Whether a plan is one box: nothing is said of its rows.
 pub(super) open spec fn is_a_box(j: formal::Json) -> bool {
-    exists|members: Seq<(Text, formal::Json)>| #[trigger] is_step(j, "box"@, members)
+    exists|m: formal::Json| #[trigger]
+        dressed(j, m) && get(m, "node"@) == Some(formal::Json::Str("box"@))
 }
 
 } // verus!
@@ -75,12 +78,18 @@ pub(super) open spec fn is_a_box(j: formal::Json) -> bool {
 )]
 pub(super) fn whole_box(name: &str, what: &str, at: ByteSpan) -> Plan {
     let of = Boxed::new(name, Why::Unsupported, vec![Argument::Of(Term::text(what))]);
+    proof_decl! { let ghost boxed = of; }
     let made = Plan::boxed(of, Vec::new(), BoxRows::Any);
     proof_decl! { let ghost node = made.formal(); }
     let r = made.at(at, &[]);
     proof! {
-        let members = choose|members: Seq<(Text, formal::Json)>| #[trigger] is_node(node, "box"@, members);
-        assert(is_step(r.formal(), "box"@, members));
+        let (inputs, rows) = (each(Seq::<Plan>::empty()), BoxRows::Any.formal());
+        let members = boxed.says().insert(1, ("inputs"@, inputs)).push(("rows"@, rows));
+        assert(each(Seq::<Plan>::empty()) =~= each::<Plan>(Seq::empty()));
+        assert(members + Seq::<(Text, formal::Json)>::empty() =~= members);
+        lemma_box_keys(boxed);
+        lemma_box_node(boxed.says(), inputs, rows, None, node);
+        assert(dressed(r.formal(), node));
     }
     r
 }
@@ -94,25 +103,219 @@ pub(super) fn too_tall(at: ByteSpan) -> Plan {
     whole_box("yaral.nesting", "a plan that nests this deeply", at)
 }
 
+verus! {
+
+/// How many objects of a JSON value are above one another, itself counted: a list adds none.
+pub(super) open spec fn tall(j: formal::Json) -> nat
+    decreases j,
+{
+    match j {
+        formal::Json::Object(of) => 1 + tallest_under(of),
+        formal::Json::List(of) => tallest_of(of),
+        _ => 0,
+    }
+}
+
+/// The height of the tallest of some items.
+pub(super) open spec fn tallest_of(of: Seq<formal::Json>) -> nat
+    decreases of,
+{
+    if of.len() == 0 {
+        0
+    } else {
+        higher(tallest_of(of.drop_last()), tall(of.last()))
+    }
+}
+
+/// The height of the tallest value of some members.
+pub(super) open spec fn tallest_under(of: Seq<(Text, formal::Json)>) -> nat
+    decreases of,
+{
+    if of.len() == 0 {
+        0
+    } else {
+        higher(tallest_under(of.drop_last()), tall(of.last().1))
+    }
+}
+
+pub(super) open spec fn higher(a: nat, b: nat) -> nat {
+    if a >= b {
+        a
+    } else {
+        b
+    }
+}
+
+/// A height, no more than a `usize` holds.
+pub(super) open spec fn capped(n: nat) -> nat {
+    if n > usize::MAX {
+        usize::MAX as nat
+    } else {
+        n
+    }
+}
+
+/// What a value that stands `high` objects down adds to the height of the whole.
+spec fn reaches(high: nat, deep: nat) -> nat {
+    if deep == 0 {
+        0
+    } else {
+        capped((high - 1 + deep) as nat)
+    }
+}
+
+/// The most that any draft still to be looked at adds.
+spec fn waiting(todo: Seq<(&Json, usize)>) -> nat
+    decreases todo.len(),
+{
+    if todo.len() == 0 {
+        0
+    } else {
+        higher(waiting(todo.drop_last()), reaches(todo.last().1 as nat, tall(json(*todo.last().0))))
+    }
+}
+
+/// How many values a value has in it, itself counted.
+spec fn size(j: formal::Json) -> nat
+    decreases j,
+{
+    match j {
+        formal::Json::Object(of) => 1 + sizes_under(of),
+        formal::Json::List(of) => 1 + sizes_of(of),
+        _ => 1,
+    }
+}
+
+spec fn sizes_of(of: Seq<formal::Json>) -> nat
+    decreases of,
+{
+    if of.len() == 0 {
+        0
+    } else {
+        sizes_of(of.drop_last()) + size(of.last())
+    }
+}
+
+spec fn sizes_under(of: Seq<(Text, formal::Json)>) -> nat
+    decreases of,
+{
+    if of.len() == 0 {
+        0
+    } else {
+        sizes_under(of.drop_last()) + size(of.last().1)
+    }
+}
+
+spec fn unseen(todo: Seq<(&Json, usize)>) -> nat
+    decreases todo.len(),
+{
+    if todo.len() == 0 {
+        0
+    } else {
+        unseen(todo.drop_last()) + size(json(*todo.last().0))
+    }
+}
+
+proof fn lemma_one_more(todo: Seq<(&Json, usize)>, one: (&Json, usize))
+    ensures
+        waiting(todo.push(one)) == higher(waiting(todo), reaches(one.1 as nat, tall(json(*one.0)))),
+        unseen(todo.push(one)) == unseen(todo) + size(json(*one.0)),
+{
+    assert(todo.push(one).drop_last() =~= todo);
+}
+
+} // verus!
 /// Whether a plan nests past what a module may.
-// unproved(pending #5246): it claims nothing; `height` walks the draft by iterators.
-#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r == (tall(plan.formal()) > TALL),
+)]
 pub(super) fn is_tall(plan: &Plan) -> bool {
     height(plan.draft()) > TALL
 }
 
 /// How many objects of a draft are above one another, counted without
 /// recursion.
+#[verus_spec(r =>
+    ensures
+        r == capped(tall(json(*draft))),
+)]
 pub(super) fn height(draft: &Json) -> usize {
-    let mut todo = vec![(draft, 1)];
+    let mut todo: Vec<(&Json, usize)> = vec![(draft, 1)];
     let mut most = 0;
+    proof! {
+        assert(todo@ =~= Seq::<(&Json, usize)>::empty().push((draft, 1usize)));
+        lemma_one_more(Seq::empty(), (draft, 1usize));
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            higher(most as nat, waiting(todo@)) == capped(tall(json(*draft))),
+            forall|k: int| 0 <= k < todo@.len() ==> (#[trigger] todo@[k]).1 >= 1,
+        ensures
+            todo@.len() == 0,
+            higher(most as nat, waiting(todo@)) == capped(tall(json(*draft))),
+        decreases unseen(todo@),
+    ))]
     while let Some((one, high)) = todo.pop() {
+        proof_decl! { let ghost rest = todo@; }
+        proof! {
+            assert(rest.push((one, high)).drop_last() =~= rest);
+        }
         match &one.kind {
             opentide_mir::Kind::Object(members) => {
                 most = most.max(high);
-                todo.extend(members.iter().map(|(_, value)| (value, high + 1)));
+                let under = high.saturating_add(1);
+                let mut i = 0;
+                proof_decl! { let ghost of = json(*one)->Object_0; }
+                proof! { assert(of.take(0) =~= Seq::empty()); }
+                #[cfg_attr(verus_keep_ghost, verus_spec(
+                    invariant
+                        i <= members@.len(),
+                        of.len() == members@.len(),
+                        forall|k: int| 0 <= k < of.len() ==> (#[trigger] of[k]).1 == json(members@[k].1),
+                        under >= 1,
+                        waiting(todo@) == higher(waiting(rest), reaches(under as nat, tallest_under(of.take(i as int)))),
+                        unseen(todo@) == unseen(rest) + sizes_under(of.take(i as int)),
+                        forall|k: int| 0 <= k < todo@.len() ==> (#[trigger] todo@[k]).1 >= 1,
+                    decreases members@.len() - i,
+                ))]
+                while i < members.len() {
+                    proof! {
+                        assert(of.take(i + 1).drop_last() =~= of.take(i as int));
+                        assert(of.take(i + 1).last() == of[i as int]);
+                        lemma_one_more(todo@, (&members@[i as int].1, under));
+                    }
+                    todo.push((&members[i].1, under));
+                    i += 1;
+                }
+                proof! { assert(of.take(i as int) =~= of); }
             }
-            opentide_mir::Kind::List(items) => todo.extend(items.iter().map(|item| (item, high))),
+            opentide_mir::Kind::List(items) => {
+                let mut i = 0;
+                proof_decl! { let ghost of = json(*one)->List_0; }
+                proof! { assert(of.take(0) =~= Seq::empty()); }
+                #[cfg_attr(verus_keep_ghost, verus_spec(
+                    invariant
+                        i <= items@.len(),
+                        of.len() == items@.len(),
+                        forall|k: int| 0 <= k < of.len() ==> #[trigger] of[k] == json(items@[k]),
+                        high >= 1,
+                        waiting(todo@) == higher(waiting(rest), reaches(high as nat, tallest_of(of.take(i as int)))),
+                        unseen(todo@) == unseen(rest) + sizes_of(of.take(i as int)),
+                        forall|k: int| 0 <= k < todo@.len() ==> (#[trigger] todo@[k]).1 >= 1,
+                    decreases items@.len() - i,
+                ))]
+                while i < items.len() {
+                    proof! {
+                        assert(of.take(i + 1).drop_last() =~= of.take(i as int));
+                        assert(of.take(i + 1).last() == of[i as int]);
+                        lemma_one_more(todo@, (&items@[i as int], high));
+                    }
+                    todo.push((&items[i], high));
+                    i += 1;
+                }
+                proof! { assert(of.take(i as int) =~= of); }
+            }
             _ => {}
         }
     }
@@ -365,29 +568,181 @@ fn reads_one(set: &[(String, Term)], name: &str, term: &Term) -> bool {
     false
 }
 
+verus! {
+
+/// Whether a JSON value reads the column of this name: some object in it has `field` with that
+/// text.
+pub(super) open spec fn reads_field(j: formal::Json, name: Text) -> bool
+    decreases j,
+{
+    match j {
+        formal::Json::Object(of) => some_member_reads(of, name),
+        formal::Json::List(of) => some_item_reads(of, name),
+        _ => false,
+    }
+}
+
+/// Whether some of the items does.
+pub(super) open spec fn some_item_reads(of: Seq<formal::Json>, name: Text) -> bool
+    decreases of,
+{
+    of.len() > 0 && (some_item_reads(of.drop_last(), name) || reads_field(of.last(), name))
+}
+
+/// Whether some of the members is that `field`, or has a value that reads the column.
+pub(super) open spec fn some_member_reads(of: Seq<(Text, formal::Json)>, name: Text) -> bool
+    decreases of,
+{
+    of.len() > 0 && (some_member_reads(of.drop_last(), name) || is_the_field(of.last(), name)
+        || reads_field(of.last().1, name))
+}
+
+/// Whether a member says that the column of this name is read.
+pub(super) open spec fn is_the_field(member: (Text, formal::Json), name: Text) -> bool {
+    member.0 == "field"@ && member.1 == formal::Json::Str(name)
+}
+
+spec fn some_waiting_reads(todo: Seq<&Json>, name: Text) -> bool
+    decreases todo.len(),
+{
+    todo.len() > 0 && (some_waiting_reads(todo.drop_last(), name) || reads_field(
+        json(*todo.last()),
+        name,
+    ))
+}
+
+spec fn left(todo: Seq<&Json>) -> nat
+    decreases todo.len(),
+{
+    if todo.len() == 0 {
+        0
+    } else {
+        left(todo.drop_last()) + size(json(*todo.last()))
+    }
+}
+
+proof fn lemma_one_waits(todo: Seq<&Json>, one: &Json, name: Text)
+    ensures
+        some_waiting_reads(todo.push(one), name) == (some_waiting_reads(todo, name) || reads_field(
+            json(*one),
+            name,
+        )),
+        left(todo.push(one)) == left(todo) + size(json(*one)),
+{
+    assert(todo.push(one).drop_last() =~= todo);
+}
+
+proof fn lemma_the_field_is_read(of: Seq<(Text, formal::Json)>, i: int, name: Text)
+    requires
+        0 <= i < of.len(),
+        is_the_field(of[i], name),
+    ensures
+        some_member_reads(of, name),
+    decreases of.len(),
+{
+    if i < of.len() - 1 {
+        lemma_the_field_is_read(of.drop_last(), i, name);
+    }
+}
+
+} // verus!
 /// Whether a term reads a column of this name.
-// unproved(pending #5246): it walks the draft by iterators.
-#[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
         r == reads_name(term.formal(), name@),
 )]
 fn reads(term: &Term, name: &str) -> bool {
-    let mut todo = vec![term.draft()];
+    let mut todo: Vec<&Json> = vec![term.draft()];
+    proof! {
+        reveal(reads_name);
+        reveal_strlit("field");
+        assert(todo@.drop_last() =~= Seq::<&Json>::empty());
+        assert(!some_waiting_reads(todo@.drop_last(), name@));
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            some_waiting_reads(todo@, name@) == reads_field(term.formal(), name@),
+        ensures
+            todo@.len() == 0,
+            some_waiting_reads(todo@, name@) == reads_field(term.formal(), name@),
+        decreases left(todo@),
+    ))]
     while let Some(one) = todo.pop() {
+        proof_decl! { let ghost rest = todo@; }
+        proof! { assert(rest.push(one).drop_last() =~= rest); }
         match &one.kind {
             opentide_mir::Kind::Object(members) => {
-                for (key, value) in members {
-                    if key == "field"
-                        && matches!(&value.kind, opentide_mir::Kind::Str(s) if s == name)
+                let mut i = 0;
+                proof_decl! { let ghost of = json(*one)->Object_0; }
+                proof! { assert(of.take(0) =~= Seq::empty()); }
+                #[cfg_attr(verus_keep_ghost, verus_spec(
+                    invariant
+                        i <= members@.len(),
+                        of.len() == members@.len(),
+                        forall|k: int| 0 <= k < of.len() ==> (#[trigger] of[k]) == (members@[k].0@, json(members@[k].1)),
+                        json(*one) == formal::Json::Object(of),
+                        some_waiting_reads(rest.push(one), name@) == reads_field(term.formal(), name@),
+                        some_waiting_reads(todo@, name@) == (some_waiting_reads(rest, name@)
+                            || some_member_reads(of.take(i as int), name@)),
+                        left(todo@) == left(rest) + sizes_under(of.take(i as int)),
+                    decreases members@.len() - i,
+                ))]
+                while i < members.len() {
+                    let (key, value) = &members[i];
+                    proof! {
+                        assert(of.take(i + 1).drop_last() =~= of.take(i as int));
+                        assert(of.take(i + 1).last() == of[i as int]);
+                        lemma_one_waits(todo@, &members@[i as int].1, name@);
+                    }
+                    if key.as_str() == "field"
+                        && matches!(&value.kind, opentide_mir::Kind::Str(s) if s.as_str() == name)
                     {
+                        proof! {
+                            reveal(reads_name);
+                            lemma_the_field_is_read(of, i as int, name@);
+                            lemma_one_waits(rest, one, name@);
+                        }
                         return true;
                     }
                     todo.push(value);
+                    i += 1;
+                }
+                proof! {
+                    assert(of.take(i as int) =~= of);
+                    lemma_one_waits(rest, one, name@);
                 }
             }
-            opentide_mir::Kind::List(items) => todo.extend(items),
-            _ => {}
+            opentide_mir::Kind::List(items) => {
+                let mut i = 0;
+                proof_decl! { let ghost of = json(*one)->List_0; }
+                proof! { assert(of.take(0) =~= Seq::empty()); }
+                #[cfg_attr(verus_keep_ghost, verus_spec(
+                    invariant
+                        i <= items@.len(),
+                        of.len() == items@.len(),
+                        forall|k: int| 0 <= k < of.len() ==> #[trigger] of[k] == json(items@[k]),
+                        some_waiting_reads(todo@, name@) == (some_waiting_reads(rest, name@)
+                            || some_item_reads(of.take(i as int), name@)),
+                        left(todo@) == left(rest) + sizes_of(of.take(i as int)),
+                    decreases items@.len() - i,
+                ))]
+                while i < items.len() {
+                    proof! {
+                        assert(of.take(i + 1).drop_last() =~= of.take(i as int));
+                        assert(of.take(i + 1).last() == of[i as int]);
+                        lemma_one_waits(todo@, &items@[i as int], name@);
+                    }
+                    todo.push(&items[i]);
+                    i += 1;
+                }
+                proof! {
+                    assert(of.take(i as int) =~= of);
+                    lemma_one_waits(rest, one, name@);
+                }
+            }
+            _ => {
+                proof! { lemma_one_waits(rest, one, name@); }
+            }
         }
     }
     false
