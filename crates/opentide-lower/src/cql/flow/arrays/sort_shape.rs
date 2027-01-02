@@ -1,11 +1,15 @@
 //! How the plan of the subquery of `array:sort()` is read, node by node, from what is
-//! written: the row that holds the list, and the `expand` of its elements. The `group`
-//! above them is read by [`lemma_group_node`](super::super::folds::lemma_group_node), and
+//! written: the row that holds the list, the `expand` of its elements, and the ordered
+//! list of the `group` above them, which
+//! [`lemma_group_node`](super::super::folds::lemma_group_node) reads.
 //! [`lemma_sorted_term`](super::sort_elements::lemma_sorted_term) asks for these shapes.
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
-use crate::made::nodes::{is_node, lemma_expand_says, lemma_map_says, lemma_values_says};
+use crate::made::nodes::{
+    is_node, lemma_aggregate_says, lemma_expand_says, lemma_map_says, lemma_values_says,
+    says_aggregate, says_order,
+};
 #[cfg(verus_keep_ghost)]
 use crate::made::{says_plan, says_term, terms_say};
 #[cfg(verus_keep_ghost)]
@@ -195,6 +199,32 @@ pub(in crate::cql) proof fn lemma_sort_expand_node(
         reveal(form::two_names);
         assert(columns =~= seq![(each, each)]);
     }
+}
+
+/// The aggregate of that `group`: every element as a list, in the order that it says.
+pub(in crate::cql) proof fn lemma_sort_list_aggregate(
+    j: formal::Json,
+    of: formal::Json,
+    order: formal::Json,
+    a: means::Aggregate,
+)
+    requires
+        says_aggregate(j, a),
+        get(j, "agg"@) == Some(formal::Json::Str("list"@)),
+        get(j, "of"@) == Some(of),
+        get(j, "order"@) == Some(order),
+        get(j, "where"@) is None,
+        get(j, "elements"@) is None,
+        get(j, "max"@) is None,
+        get(j, "estimate"@) is None,
+    ensures
+        a.agg is List && !a.each && a.condition is None && a.max is None && a.estimate is None,
+        a.of matches Some(x) && says_term(of, x),
+        a.order matches Some(keys) && says_order(order, keys),
+{
+    reveal_strlit("list");
+    lemma_aggregate_says(j, a);
+    reveal(form::agg);
 }
 
 } // verus!
