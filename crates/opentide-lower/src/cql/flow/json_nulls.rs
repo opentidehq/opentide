@@ -277,8 +277,8 @@ proof fn lemma_parent(j: Json, keys: Seq<Text>) -> (r: (Json, int))
         walk(j, keys) is Some,
     ensures
         walk(j, keys.drop_last()) == Some(r.0),
-        r.0 matches Json::Object(members) && is_member(members, keys.last(), r.1)
-            && members[r.1].1 == walk(j, keys)->0,
+        r.0 matches Json::Object(members) && is_member(members, keys.last(), r.1) && members[r.1].1
+            == walk(j, keys)->0,
     decreases keys.len(),
 {
     let members = j->Object_0;

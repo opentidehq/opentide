@@ -16,8 +16,8 @@ use super::super::super::flow::columns::{can_set, lemma_field_settled, set_in};
 use super::super::super::flow::filters::lemma_sets_elements;
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::json_plain::{
-    blanked, column_says, lemma_plain_nodes, lemma_read_flat, lemma_reads_flat, no_bracket,
-    plain_under, read_along, read_value, reads_of, split_of,
+    blanked, column_says, found_of, lemma_plain_nodes, lemma_read_flat, lemma_reads_flat,
+    no_bracket, plain_under, read_along, read_value, reads_of, split_of,
 };
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::json_reads::{
@@ -877,14 +877,20 @@ proof fn lemma_field_there(
                 ==> #[trigger] worth(w, before[i], s, read_along(w.env, held(q), paths[i], ex)),
         had_there(names, query, layout, name, old),
     ensures
-        worth_there(names, query, layout, r, column_says(Seq::empty(), parts, name, ex)),
+        worth_there(
+            names,
+            query,
+            layout,
+            r,
+            column_says(Seq::empty(), parts, name, ex, Nulls::Discard),
+        ),
 {
     hide(read_value);
     hide(got);
     hide(cuts);
     hide(column_says);
     reveal(had_there);
-    let says = column_says(Seq::empty(), parts, name, ex);
+    let says = column_says(Seq::empty(), parts, name, ex, Nulls::Discard);
     assert forall|w: World, here: Scope|
         has_plans(w, names) && #[trigger] flow::sound(
             ground(w),
@@ -938,7 +944,7 @@ proof fn lemma_member_field(
         one_string(field(q, name)),
         q.env == w.env,
     ensures
-        worth(w, r, here, column_says(Seq::empty(), parts, name, ex)(q)),
+        worth(w, r, here, column_says(Seq::empty(), parts, name, ex, Nulls::Discard)(q)),
 {
     hide(read_value);
     hide(got);
@@ -964,6 +970,7 @@ proof fn lemma_member_field(
     }
     lemma_coalesce_term(w, made, args, here, texts);
     lemma_first_push(reads, had);
+    assert(found_of(w.env, held(q), paths, ex, Nulls::Discard) =~= reads);
     lemma_made_worth(w, r, made, here, first_of(texts));
 }
 
@@ -1390,7 +1397,7 @@ impl Lowerer<'_> {
                 assert(read_as(prefix, members@[k].0@, members@[k].1@));
             }
             assert forall|k: int| 0 <= k < to.len() implies (#[trigger] of_set[k]).0@ == column_of(to[k].0)
-                && worth_there(names, s.query, s.cols, of_set[k].1, column_says(from@, parts[k], to[k].0, no_empty)) by {
+                && worth_there(names, s.query, s.cols, of_set[k].1, column_says(from@, parts[k], to[k].0, no_empty, Nulls::Discard)) by {
                 assert(to[k] == (members@[k].0@, false));
                 assert(parts[k] == split_by(prefix, members@[k].0@, members@[k].1@));
             }
@@ -1403,7 +1410,7 @@ impl Lowerer<'_> {
                 && forall|k: int| 0 <= k < to.len() ==> (#[trigger] to[k]).0 != n by {}
             lemma_plain_nodes(
                 under_plan, put_formal, passed_formal, mapped_formal, gone_formal, of, test, of_set,
-                names, s, t, may, from@, prefix, parts, to, was.cols.kept().0, flow.cols.kept().0, named, no_empty,);
+                names, s, t, may, from@, prefix, parts, to, was.cols.kept().0, flow.cols.kept().0, named, no_empty, Nulls::Discard,);
             let meant = crate::cql::stages::named::on_named(
                 each_zero_or_one(json_gives(from@, prefix, Nulls::Discard, no_empty, false)),
                 named,
@@ -1428,7 +1435,7 @@ impl Lowerer<'_> {
             forall|k: int| 0 <= k < members@.len() ==> (#[trigger] r@[k]).0@ == column_of(members@[k].0@),
             forall|k: int| #![trigger r@[k]] 0 <= k < members@.len() ==> worth_there(
                 self.plans(), self.query@, cols.layout(), r@[k].1,
-                column_says(Seq::empty(), split_by(prefix, members@[k].0@, members@[k].1@), members@[k].0@, no_empty),
+                column_says(Seq::empty(), split_by(prefix, members@[k].0@, members@[k].1@), members@[k].0@, no_empty, Nulls::Discard),
             ),
     )]
     fn members_set(
@@ -1451,7 +1458,7 @@ impl Lowerer<'_> {
                 forall|k: int| 0 <= k < next ==> (#[trigger] set@[k]).0@ == column_of(members@[k].0@),
                 forall|k: int| #![trigger set@[k]] 0 <= k < next ==> worth_there(
                     self.plans(), self.query@, cols.layout(), set@[k].1,
-                    column_says(Seq::empty(), split_by(prefix, members@[k].0@, members@[k].1@), members@[k].0@, no_empty),
+                    column_says(Seq::empty(), split_by(prefix, members@[k].0@, members@[k].1@), members@[k].0@, no_empty, Nulls::Discard),
                 ),
             decreases members@.len() - next,
         ))]
@@ -1464,7 +1471,7 @@ impl Lowerer<'_> {
             proof! {
                 assert forall|k: int| #![trigger set@[k]] 0 <= k < next + 1 implies worth_there(
                     self.plans(), self.query@, cols.layout(), set@[k].1,
-                    column_says(Seq::empty(), split_by(prefix, members@[k].0@, members@[k].1@), members@[k].0@, no_empty),
+                    column_says(Seq::empty(), split_by(prefix, members@[k].0@, members@[k].1@), members@[k].0@, no_empty, Nulls::Discard),
                 ) by {
                     if k < next {
                         assert(set@[k] == was[k]);
@@ -1530,7 +1537,7 @@ impl Lowerer<'_> {
             name@.len() > 0,
             read_as(prefix, name@, paths@),
         ensures
-            worth_there(self.plans(), self.query@, cols.layout(), r, column_says(Seq::empty(), split_by(prefix, name@, paths@), name@, no_empty)),
+            worth_there(self.plans(), self.query@, cols.layout(), r, column_says(Seq::empty(), split_by(prefix, name@, paths@), name@, no_empty, Nulls::Discard)),
     )]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
     fn member_field(
