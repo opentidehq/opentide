@@ -6,7 +6,19 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Order, Text, Value, key, keys};
+use opentide_semantics::aggregate::AggregateOf;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::{Env, Scope, Site, Table, is_order, picked};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::json as formal;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::keys::{all_rows, as_ordered, passing, times_in};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Order, Record, Text, Value, key, keys};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -14,7 +26,7 @@ use super::super::stages::aggregates::{extreme_event, gives_one, picks, select_f
 #[cfg(verus_keep_ghost)]
 use super::super::stages::{Asked, Events, number_of, there};
 #[cfg(verus_keep_ghost)]
-use super::folds_latest::height;
+use super::folds_latest::{by_rows, height, taken_row};
 
 verus! {
 
@@ -131,12 +143,8 @@ pub proof fn lemma_taken_selected(
 {
     let p = taken_at(read, by, greatest);
     lemma_taken_at(read, by, greatest);
-    assert forall|k: int| 0 <= k < read.len() implies (picks(
-        #[trigger] read[k],
-        by,
-        include,
-        false,
-    ) <==> there(number_of(read[k](by)))) by {}
+    assert forall|k: int| 0 <= k < read.len() implies (picks(#[trigger] read[k], by, include, false)
+        <==> there(number_of(read[k](by)))) by {}
     if p < 0 {
         assert forall|k: int| 0 <= k < read.len() implies !picks(
             #[trigger] read[k],
@@ -178,6 +186,115 @@ pub proof fn lemma_taken_selected(
         greatest,
         after,
     ));
+}
+
+// ---- The row that the aggregates take is the event taken of those read
+/// The rows of an order that pass, in that order.
+pub open spec fn those_that(order: Seq<int>, pass: spec_fn(int) -> bool) -> Seq<int>
+    decreases order.len(),
+{
+    if order.len() == 0 {
+        order
+    } else if pass(order.last()) {
+        those_that(order.drop_last(), pass).push(order.last())
+    } else {
+        those_that(order.drop_last(), pass)
+    }
+}
+
+/// The row that a sort of the passing rows of an order ends with is the row of the event taken
+/// of the events of all rows of the order.
+pub proof fn lemma_taken_rows(
+    order: Seq<int>,
+    read: Events,
+    by: Text,
+    greatest: bool,
+    by_order: Seq<opentide_semantics::keys::By>,
+    table: Table,
+    number: spec_fn(Record) -> Value,
+    pass: spec_fn(int) -> bool,
+)
+    requires
+        read.len() == order.len(),
+        forall|k: int|
+            0 <= k < order.len() ==> (#[trigger] pass(order[k]) <==> there(number_of(read[k](by)))),
+        forall|i: int, j: int|
+            #![trigger order[i], order[j]]
+            0 <= i < order.len() && 0 <= j < order.len() && pass(order[i]) && pass(order[j]) ==> (
+            by_rows(by_order, table, number)(order[i], order[j]) is After <==> height(
+                number_of(read[i](by)),
+                greatest,
+            ) > height(number_of(read[j](by)), greatest)),
+    ensures
+        ({
+            let p = taken_at(read, by, greatest);
+            let some = those_that(order, pass);
+            &&& p < 0 <==> some.len() == 0
+            &&& p >= 0 ==> taken_row(by_order, table, some, number) == order[p]
+        }),
+    decreases order.len(),
+{
+    reveal_with_fuel(those_that, 2);
+    reveal_with_fuel(taken_at, 2);
+    if order.len() > 0 {
+        let (less, shorter) = (order.drop_last(), read.drop_last());
+        let n = order.len() - 1;
+        assert forall|k: int| 0 <= k < less.len() implies #[trigger] less[k] == order[k]
+            && shorter[k] == read[k] by {}
+        assert forall|k: int| 0 <= k < less.len() implies (#[trigger] pass(less[k]) <==> there(
+            number_of(shorter[k](by)),
+        )) by {
+            assert(less[k] == order[k]);
+        }
+        lemma_taken_rows(less, shorter, by, greatest, by_order, table, number, pass);
+        lemma_taken_at(shorter, by, greatest);
+        assert(pass(order[n]) <==> there(number_of(read[n](by))));
+        assert(read.last() == read[n]);
+        if pass(order.last()) {
+            let before = those_that(less, pass);
+            let all = before.push(order.last());
+            let rowwise = by_rows(by_order, table, number);
+            assert(all.drop_last() =~= before);
+            reveal_with_fuel(opentide_semantics::function::sorted, 2);
+            reveal_with_fuel(opentide_semantics::function::placed, 2);
+            let s = opentide_semantics::function::sorted(before, rowwise);
+            lemma_sorted_len(before, rowwise);
+            let p = taken_at(shorter, by, greatest);
+            if p >= 0 {
+                assert(s.last() == order[p]);
+                assert(shorter[p] == read[p]);
+                assert(less[p] == order[p]);
+                assert(pass(order[p]));
+                assert(rowwise(order[p], order[n]) is After <==> height(
+                    number_of(read[p](by)),
+                    greatest,
+                ) > height(number_of(read[n](by)), greatest));
+            }
+        }
+    }
+}
+
+proof fn lemma_sorted_len<T>(s: Seq<T>, by: spec_fn(T, T) -> Order)
+    ensures
+        opentide_semantics::function::sorted(s, by).len() == s.len(),
+    decreases s.len(),
+{
+    reveal_with_fuel(opentide_semantics::function::sorted, 2);
+    if s.len() > 0 {
+        lemma_sorted_len(s.drop_last(), by);
+        lemma_placed_len(opentide_semantics::function::sorted(s.drop_last(), by), s.last(), by);
+    }
+}
+
+proof fn lemma_placed_len<T>(s: Seq<T>, x: T, by: spec_fn(T, T) -> Order)
+    ensures
+        opentide_semantics::function::placed(s, x, by).len() == s.len() + 1,
+    decreases s.len(),
+{
+    reveal_with_fuel(opentide_semantics::function::placed, 2);
+    if s.len() > 0 && by(s.last(), x) is After {
+        lemma_placed_len(s.drop_last(), x, by);
+    }
 }
 
 } // verus!
