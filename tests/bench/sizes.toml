@@ -92,3 +92,10 @@ max_bytes = 28_230_000
 [[artifact]]
 glob = "opentide-*.tar.gz"
 max_bytes = 11_070_000
+
+# Every crate: crates.io takes 10 MB a `.crate` at most, and refuses a larger one only when the
+# release has begun to publish. opentide-lower had 10.70 MB with its tests and the modules that only
+# Verus compiles, and has 4.47 MB without them (#6292). CI checks this one on every Rust change.
+[[artifact]]
+glob = "opentide*.crate"
+max_bytes = 10_000_000

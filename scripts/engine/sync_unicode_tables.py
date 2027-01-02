@@ -15,7 +15,7 @@ Usage:
     python -I scripts/engine/sync_unicode_tables.py --ucd DIR [--check]
 
 ``--check`` exits 1 when the committed file differs. Standard library only.
-The files are under the Unicode License v3 (crates/opentide-unicode/NOTICE).
+The files are under the Unicode License v3 (data/catalogs/unicode/LICENSE.txt).
 """
 
 from __future__ import annotations
