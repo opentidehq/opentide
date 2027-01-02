@@ -363,6 +363,7 @@ proof fn lemma_told_timed(j: formal::Json, names: Names, s: Shape, may: May)
 
 /// The column that holds the first of the two times has it, and reads only what the
 /// fields do.
+#[verifier::spinoff_prover]
 proof fn lemma_first_column(names: Names, query: Text, cols: Layout, value: Term, given: Seq<Term>)
     requires
         given.len() == 2,
@@ -417,6 +418,7 @@ proof fn lemma_first_column(names: Names, query: Text, cols: Layout, value: Term
 }
 
 /// And it reads only what the fields do.
+#[verifier::spinoff_prover]
 proof fn lemma_first_steady(query: Text, cols: Layout)
     ensures
         steady(query, cols, first_time()),

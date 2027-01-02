@@ -277,7 +277,7 @@ pub(in crate::cql) open spec fn flat_items(items: Seq<Value>) -> bool {
 }
 
 /// A flat value reads as one with the same elements.
-proof fn lemma_one_flat(raw: Value)
+pub(super) proof fn lemma_one_flat(raw: Value)
     requires
         flat_value(raw),
     ensures
@@ -352,7 +352,7 @@ pub(in crate::cql) proof fn lemma_element_read(
 /// An event with parts written to an array, which is alike one where no element past them
 /// stays, is that one but for the name of the array.
 #[verifier::spinoff_prover]
-proof fn lemma_in_place(x: Event, parted: Event, y: Event, to: Text, kept: Seq<Value>)
+pub(super) proof fn lemma_in_place(x: Event, parted: Event, y: Event, to: Text, kept: Seq<Value>)
     requires
         alike(parted, y),
         parts_written(x, parted, to, kept),

@@ -142,6 +142,17 @@ fn same_call(a: &Call, b: &Call) -> bool {
     a == b
 }
 
+/// Whether a name ends as a lookup file's does, in `.csv` or `.json`.
+// unproved(library): `Path::extension`; it claims nothing
+#[verus_verify(external_body)]
+fn names_a_file(name: &str) -> bool {
+    std::path::Path::new(name)
+        .extension()
+        .is_some_and(|ending| {
+            ending.eq_ignore_ascii_case("csv") || ending.eq_ignore_ascii_case("json")
+        })
+}
+
 /// What the stages of a text, and of the saved searches that they call, say a name is that
 /// `match()` or `readFile()` reads.
 #[verus_verify]
@@ -290,8 +301,9 @@ impl Lowerer<'_> {
         }
         match self.expansion(query, calls, step.at) {
             Ok(one) => self.said_in((one.text, one.calls, one.base), one.steps, name, within + 1),
-            // The context has no search of that name, which is then a box of its own.
-            Err(Why::Unresolved) => Said::File,
+            // The context has no search of that name, which is then a box of its own. It may
+            // define a table of any name, so only one that is a file's stays a file.
+            Err(Why::Unresolved) if names_a_file(name) => Said::File,
             Err(_) => Said::Unclear,
         }
     }

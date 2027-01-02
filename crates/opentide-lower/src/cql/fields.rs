@@ -12,7 +12,7 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{Choice, Predicate, Term};
+use crate::form::{Choice, Term};
 use crate::placed;
 
 #[cfg(verus_keep_ghost)]
@@ -49,7 +49,7 @@ use super::lemma_plans_vendors;
 use super::meaning::{Asked, args_of, argument, field, field as field_of, open_name};
 #[cfg(verus_keep_ghost)]
 use super::names::texts_of;
-use super::names::{bare, listed};
+use super::names::bare;
 #[cfg(verus_keep_ghost)]
 use super::stages::parsed::{flags_array_means, param_args, param_means};
 #[cfg(verus_keep_ghost)]
@@ -75,7 +75,7 @@ use crate::told::plans::Ground;
 #[cfg(verus_keep_ghost)]
 use crate::told::plans::has_all;
 
-use super::{Columns, Flow, Lowerer};
+use super::{Flow, Lowerer};
 use opentide_cql::reading::Call;
 
 #[verus_verify]
@@ -691,7 +691,7 @@ impl Lowerer<'_> {
             let done = self.flags_array(call, flow, at);
             proof! {
                 if done is Some {
-                    let s = choose|s: flow::Stage| #[trigger] flags_array_means(*call, s)
+                    let s = choose|s: flow::Stage| #[trigger] flags_array_means(query, before, *call, depth, s)
                         && flow.may() == flow::behind(was, s);
                     assert(field_means(query, before, *call, depth, s, flow.cols.layout()));
                 }
@@ -728,61 +728,6 @@ impl Lowerer<'_> {
         }
         proof! { assert(field_function(call.name@)); }
         true
-    }
-
-    /// `bitfield:extractFlagsAsArray()`: the names of the set flags as an
-    /// array, and nothing where the field is missing. Stated and not proved yet.
-    // unproved(pending #5245): stated under `pending_holds`
-    #[verus_verify(external_body)]
-    #[verus_spec(r =>
-        requires
-            crate::cql::steps::pending_holds(),
-            old(flow).told(old(self).query@, old(self).plans()),
-            staged(*old(flow)),
-        ensures
-            final(self).query == old(self).query,
-            final(self).depth == old(self).depth,
-            final(self).plans() == old(self).plans(),
-            r is None ==> *final(flow) == *old(flow),
-            r is Some ==> final(flow).told(final(self).query@, final(self).plans())
-                && staged(*final(flow))
-                && exists|stage: flow::Stage| {
-                    &&& #[trigger] flags_array_means(*call, stage)
-                    &&& final(flow).may() == flow::behind(old(flow).may(), stage)
-                },
-    )]
-    fn flags_array(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) -> Option<()> {
-        if !call.only(&["asArray", "field", "flagNames"]) {
-            return None;
-        }
-        let out = match call.get("asArray") {
-            Some(_) => self.array(call, "asArray")?,
-            None => "_flags".to_owned(),
-        };
-        let flags = self.flags(call, "flagNames")?;
-        let bits = self.bit_field(call, &flow.cols)?;
-        let names = self.set_flags(&bits.number, &flags, at);
-        let there = self.at(Predicate::present(bits.read.again()), at);
-        let absent = self.at(Predicate::not(there), at);
-        let kept = self.kept_array(&out, call.get("asArray").is_some(), &flow.cols, at);
-        let value = self.where_known(call, &flow.cols, bits.known, names, vec![bits.read], None);
-        let value = self.at(value, at);
-        let list = Term::choose(vec![(absent, kept)], Some(value));
-        let list = self.at(list, at);
-        flow.cols.set_list(&out);
-        self.node(flow, at, |plan| plan.map(vec![(listed(&out), list)]));
-        Some(())
-    }
-
-    /// The array a stage leaves as it was: an earlier stage's, or the event's
-    /// where the query names it.
-    #[verus_verify(external)]
-    fn kept_array(&mut self, name: &str, named: bool, cols: &Columns, at: ByteSpan) -> Term {
-        if named || cols.lists.contains(name) {
-            self.all_elements(name, cols, at)
-        } else {
-            self.at(Term::call("list", Vec::new()), at)
-        }
     }
 
     /// `beta:param()`: the value a parameter has when the query runs, and the field as

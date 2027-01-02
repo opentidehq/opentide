@@ -17,6 +17,7 @@ mod distinct;
 mod either;
 mod ends;
 mod exists;
+mod flags_list;
 mod group_counts;
 mod group_functions;
 mod groups;

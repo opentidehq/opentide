@@ -46,9 +46,15 @@ use opentide_semantics::value::one;
 #[cfg(verus_keep_ghost)]
 use super::super::flow::{Stage, is_row};
 #[cfg(verus_keep_ghost)]
+use super::super::meaning::values::vendors_value;
+#[cfg(verus_keep_ghost)]
 use super::super::meaning::{self, Layout, args_of, argument, open_name};
 #[cfg(verus_keep_ghost)]
 use super::super::seen::one_string;
+#[cfg(verus_keep_ghost)]
+use super::arrays::{
+    behind_gap, but_for_the_array, but_for_the_name, filtered_as_a_whole, longer_than_read,
+};
 #[cfg(verus_keep_ghost)]
 use super::named::{on_named, read_behind};
 #[cfg(verus_keep_ghost)]
@@ -57,7 +63,7 @@ use super::read::boxes::but_for;
 use super::read::columns::{name_in, names_given, of_parameters, once_each, spelled, switch};
 #[cfg(verus_keep_ghost)]
 use super::read::fields::{
-    extract_flags_means, fixed_width_means, flags_of, lowercase_means, repeating_means,
+    extract_flags_means, fixed_width_means, flags_of, held_number, lowercase_means, repeating_means,
 };
 #[cfg(verus_keep_ghost)]
 use super::{Event, Events, digits, nth, rows, text_of, there};
@@ -1188,34 +1194,72 @@ pub open spec fn but_for_array(x: Event, y: Event, array: Text) -> bool {
             == x(name)
 }
 
-/// What `bitfield:extractFlagsAsArray()` makes of an event ([`rows::extract_flags_as_array`]):
-/// "If the specified field does not exist, nothing happens"; a value that is no whole
-/// number, of which no page speaks, gives the vendor's array.
-pub open spec fn flags_array_does(field: Text, flags: Seq<(nat, Text)>, to: Text) -> spec_fn(
-    Ground,
-    Event,
-    Event,
-) -> bool {
+/// Whether the elements of an array stay, from its start to the first that is not there.
+pub open spec fn run_stays(x: Event, y: Event, array: Text) -> bool {
+    forall|n: nat|
+        (forall|j: nat| j <= n ==> there(x(#[trigger] nth(array, j)))) ==> #[trigger] y(
+            nth(array, n),
+        ) == x(nth(array, n))
+}
+
+/// What `bitfield:extractFlagsAsArray()` makes of an event ([`rows::extract_flags_as_array`]).
+/// No page says what a field named as the array holds behind it ([`but_for_the_name`]).
+///
+/// A value that is no whole number, or one of more than 64 bits, gives the vendor's array.
+///
+/// "If the specified field does not exist, nothing happens": the array stays. Of one that is
+/// held as fields a module reads the first elements alone, so a longer one is the vendor's
+/// ([`longer_than_read`]), and nothing is said of what stands behind a missing element
+/// ([`behind_gap`]).
+pub open spec fn flags_array_does(
+    query: Text,
+    cols: Layout,
+    depth: nat,
+    call: Call,
+    of: (Text, Seq<(nat, Text)>, Text),
+) -> spec_fn(Ground, Event, Event) -> bool {
     |g: Ground, x: Event, y: Event|
-        if there(x(field)) && rows::whole(text_of(x(field))) is None {
-            but_for_array(x, y, to)
-        } else {
-            rows::extract_flags_as_array(
-                super::read::columns::rows_asked(g),
-                x,
-                field,
-                flags,
-                to,
-                y,
-            )
+        {
+            let (field, flags, to) = of;
+            exists|q: meaning::Asked| #[trigger]
+                row_asked(g, query, cols, x, q) && {
+                    let answer = vendors_value(q, call.name@, args_of(call), call.at, depth);
+                    if there(x(field)) {
+                        if held_number(x(field)) is Some {
+                            exists|made: Event| #[trigger]
+                                but_for_the_name(made, y, to) && rows::extract_flags_as_array(
+                                    super::read::columns::rows_asked(g),
+                                    x,
+                                    field,
+                                    flags,
+                                    to,
+                                    made,
+                                )
+                        } else {
+                            filtered_as_a_whole(x, y, to, answer)
+                        }
+                    } else if longer_than_read(cols, x, to, to) {
+                        filtered_as_a_whole(x, y, to, answer)
+                    } else if behind_gap(cols, x, to) {
+                        but_for_the_array(x, y, to) && run_stays(x, y, to)
+                    } else {
+                        but_for_the_name(x, y, to)
+                    }
+                }
         }
 }
 
 /// `bitfield:extractFlagsAsArray()`: "extracts the true bits at specified indices with
 /// specified names to an array" (functions-bitfield-extractflagsasarray).
-pub open spec fn flags_array_means(call: Call, stage: Stage) -> bool {
-    flags_array_args(call) matches Some((field, flags, to)) && stage == super::super::flow::each_by(
-        flags_array_does(field, flags, to),
+pub open spec fn flags_array_means(
+    query: Text,
+    before: Layout,
+    call: Call,
+    depth: nat,
+    stage: Stage,
+) -> bool {
+    flags_array_args(call) matches Some(of) && stage == super::super::flow::each_by(
+        flags_array_does(query, before, depth, call, of),
     )
 }
 
@@ -1237,7 +1281,7 @@ pub open spec fn field_means(
     } else if name == "bitfield:extractFlags"@ {
         extract_flags_means(query, before, call, depth, stage, after)
     } else if name == "bitfield:extractFlagsAsArray"@ {
-        flags_array_means(call, stage)
+        flags_array_means(query, before, call, depth, stage)
     } else if name == "beta:param"@ {
         param_means(call, stage)
     } else if name == "beta:repeating"@ {

@@ -153,6 +153,36 @@ fn a_table_of_a_called_saved_search_is_read_behind_the_call() {
     }
 }
 
+/// A saved search that the context does not have may define a table of any name, so a name that
+/// does not end as a file's is no file behind its call. Before no such call it is one.
+#[test]
+fn a_name_behind_a_saved_search_that_is_not_known_is_no_file() {
+    let none = with(&[("outer", "$made() | t=use".to_owned())]);
+    let read = |name: &str| format!("match(file=\"{name}\", field=u, include=role)");
+    let is = |query: String, name: &str| {
+        let module = module(&query, &none);
+        (
+            module.contains(&format!("\"node\":\"reference\",\"name\":\"{name}\"")),
+            module.matches("\"box\":\"match\"").count(),
+        )
+    };
+    for call in ["$made()", "$outer()"] {
+        assert_eq!(
+            is(format!("{call} | {}", read("roles")), "roles"),
+            (false, 1),
+            "{call}"
+        );
+        for file in ["roles.csv", "roles.json"] {
+            assert_eq!(
+                is(format!("{call} | {}", read(file)), file),
+                (true, 0),
+                "{call}"
+            );
+        }
+    }
+    assert_eq!(is(format!("a=1 | {}", read("roles")), "roles"), (true, 0));
+}
+
 /// A name that a saved search has, and the query has not, is the query's: `parseTimestamp()` also
 /// writes `@error`, which is left out, so a query that names it gets the box, wherever it is.
 /// Else the text is read as a time, with a box only for those that do not read as one.

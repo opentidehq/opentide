@@ -67,11 +67,15 @@ use super::super::meaning::{
 #[cfg(verus_keep_ghost)]
 use super::super::seen::{Place, one_string};
 #[cfg(verus_keep_ghost)]
+use super::super::stages::parsed::flags_apart;
+#[cfg(verus_keep_ghost)]
 use super::super::stages::read::columns::spelled;
 #[cfg(verus_keep_ghost)]
 use super::super::stages::read::fields::held_number;
 #[cfg(verus_keep_ghost)]
 use super::super::stages::rows;
+#[cfg(verus_keep_ghost)]
+use super::super::steps::as_flags;
 use super::super::steps::{bit_number, given, items_in, text_written};
 use super::super::texts::chosen_if;
 use super::super::{Columns, Lowerer};
@@ -82,7 +86,7 @@ verus! {
 
 // ---- What the meaning says, of one value
 /// The pairs of the flags that are read.
-spec fn as_pairs(flags: Seq<(u32, String)>) -> Seq<(int, Text)> {
+pub(in crate::cql) open spec fn as_pairs(flags: Seq<(u32, String)>) -> Seq<(int, Text)> {
     flags.map_values(|f: (u32, String)| (f.0 as int, f.1@))
 }
 
@@ -318,7 +322,7 @@ proof fn lemma_items_shown(picked: Seq<(u32, Text)>, x: int, items: Seq<Value>)
         items.len() == picked.len(),
         forall|i: int| 0 <= i < items.len() ==> #[trigger] items[i] == item_of(picked[i], x),
     ensures
-        all_texts(kept(items)) == Some(shown(picked, x)),
+        kept(items) == rows::texts_as_values(shown(picked, x)),
     decreases picked.len(),
 {
     reveal(Seq::filter);
@@ -336,13 +340,114 @@ proof fn lemma_items_shown(picked: Seq<(u32, Text)>, x: int, items: Seq<Value>)
         if rows::bit(x, picked.last().0 as nat) {
             let all = kept(rest).push(last);
             assert(kept(items) =~= all);
-            assert(all.drop_last() =~= kept(rest));
-            assert(as_text(last) == Some(picked.last().1));
             assert(shown(picked, x) =~= shown(picked.drop_last(), x).push(picked.last().1));
         } else {
             assert(kept(items) =~= kept(rest));
             assert(shown(picked, x) =~= shown(picked.drop_last(), x));
         }
+        assert(kept(items) =~= rows::texts_as_values(shown(picked, x)));
+    } else {
+        assert(kept(items) =~= rows::texts_as_values(shown(picked, x)));
+    }
+}
+
+/// The texts of values that are texts are those.
+proof fn lemma_texts(of: Seq<Text>)
+    ensures
+        all_texts(rows::texts_as_values(of)) == Some(of),
+    decreases of.len(),
+{
+    let values = rows::texts_as_values(of);
+    if of.len() > 0 {
+        lemma_texts(of.drop_last());
+        assert(values.drop_last() =~= rows::texts_as_values(of.drop_last()));
+        assert(as_text(values.last()) == Some(of.last()));
+        assert(of.drop_last().push(of.last()) =~= of);
+    } else {
+        assert(of =~= Seq::<Text>::empty());
+    }
+}
+
+/// The names that the stage's meaning lists from a bit on.
+spec fn listed_from(x: int, flags: Seq<(nat, Text)>, b: nat) -> Seq<Text> {
+    Seq::new((64 - b) as nat, |i: int| b + i).filter(
+        |i: int| rows::bit(x, i as nat) && rows::named(flags, i),
+    ).map_values(
+        |i: int| flags[choose|k: int| 0 <= k < flags.len() && (#[trigger] flags[k]).0 == i].1,
+    )
+}
+
+/// Both ways to say the names of the set bits are one, of flags with one name for each bit.
+pub(in crate::cql) proof fn lemma_one_listing(x: i64, flags: Seq<(u32, String)>)
+    requires
+        flags_apart(as_flags(flags)),
+    ensures
+        rows::set_flags(x as int, as_flags(flags)) == set_names(
+            as_pairs(flags),
+            bits_of(x as int),
+            0,
+        ),
+{
+    lemma_listing_from(x, flags, 0);
+    assert(Seq::new(64, |i: int| 0nat + i) =~= Seq::new(64, |i: int| i));
+}
+
+proof fn lemma_listing_from(x: i64, flags: Seq<(u32, String)>, b: nat)
+    requires
+        b <= 64,
+        flags_apart(as_flags(flags)),
+    ensures
+        listed_from(x as int, as_flags(flags), b) == set_names(
+            as_pairs(flags),
+            bits_of(x as int),
+            b,
+        ),
+    decreases 64 - b,
+{
+    let of = as_flags(flags);
+    let names = as_pairs(flags);
+    let holds = |i: int| rows::bit(x as int, i as nat) && rows::named(of, i);
+    let name = |i: int| of[choose|k: int| 0 <= k < of.len() && (#[trigger] of[k]).0 == i].1;
+    let all = Seq::new((64 - b) as nat, |i: int| b + i);
+    reveal(Seq::filter);
+    if b == 64 {
+        assert(all =~= Seq::<int>::empty());
+        assert(listed_from(x as int, of, b) =~= Seq::<Text>::empty());
+    } else {
+        let rest = Seq::new((64 - (b + 1)) as nat, |i: int| (b + 1) + i);
+        let here = seq![b as int];
+        assert(all =~= here + rest);
+        Seq::filter_distributes_over_add(here, rest, holds);
+        lemma_listing_from(x, flags, b + 1);
+        lemma_bits(x, b);
+        assert(here.drop_last() =~= Seq::<int>::empty());
+        assert(here.filter(holds) =~= if holds(b as int) {
+            here
+        } else {
+            Seq::<int>::empty()
+        });
+        if rows::named(of, b as int) {
+            let k = choose|k: int| 0 <= k < of.len() && (#[trigger] of[k]).0 == b as int;
+            assert forall|i: int| 0 <= i < k implies (#[trigger] names[i]).0 != b by {
+                assert(of[i].0 == flags[i].0);
+                assert(of[k].0 == b);
+            }
+            assert(names[k].0 == b && names[k].1 == of[k].1);
+            lemma_name_at(names, b as int, k);
+            assert(name(b as int) == of[k].1);
+        } else {
+            assert forall|i: int| 0 <= i < names.len() implies (#[trigger] names[i]).0 != b by {
+                assert(of[i].0 == flags[i].0);
+            }
+            lemma_name_at(names, b as int, names.len() as int);
+        }
+        let first = here.filter(holds).map_values(name);
+        assert(first =~= if bit_set(bits_of(x as int), b) {
+            name_of_bit(names, b as int)
+        } else {
+            Seq::<Text>::empty()
+        });
+        assert(listed_from(x as int, of, b) =~= first + listed_from(x as int, of, b + 1));
     }
 }
 
@@ -679,8 +784,8 @@ impl Lowerer<'_> {
             forall|w: World, s: Scope, x: i64|
                 #![trigger worth(w, *number, s, Value::Int(x as int as _))]
                 worth(w, *number, s, Value::Int(x as int as _)) ==> exists|items: Seq<Value>|
-                    #![trigger all_texts(kept(items))]
-                    items.len() == r@.len() && all_texts(kept(items)) == Some(
+                    #![trigger kept(items)]
+                    items.len() == r@.len() && kept(items) == rows::texts_as_values(
                         set_names(as_pairs(flags@), bits_of(x as int), 0),
                     ) && forall|i: int| 0 <= i < r@.len() ==> worth(w, #[trigger] r@[i], s, items[i]),
     )]
@@ -762,8 +867,8 @@ impl Lowerer<'_> {
             assert forall|w: World, s: Scope, x: i64|
                 #![trigger worth(w, *number, s, Value::Int(x as int as _))]
                 worth(w, *number, s, Value::Int(x as int as _)) implies exists|items: Seq<Value>|
-                    #![trigger all_texts(kept(items))]
-                    items.len() == parts@.len() && all_texts(kept(items)) == Some(
+                    #![trigger kept(items)]
+                    items.len() == parts@.len() && kept(items) == rows::texts_as_values(
                         set_names(names, bits_of(x as int), 0),
                     ) && forall|i: int| 0 <= i < parts@.len() ==> worth(w, #[trigger] parts@[i], s, items[i]) by {
                 let items = Seq::new(picked.len(), |i: int| item_of(picked[i], x as int));
@@ -775,6 +880,108 @@ impl Lowerer<'_> {
             }
         }
         parts
+    }
+
+    /// The names of the set flags as a list, from the lowest bit on.
+    #[verus_spec(r =>
+        ensures
+            forall|w: World, s: Scope, x: i64|
+                #![trigger worth(w, *number, s, Value::Int(x as int as _))]
+                worth(w, *number, s, Value::Int(x as int as _)) ==> worth(w, r, s, Value::List(
+                    rows::texts_as_values(set_names(as_pairs(flags@), bits_of(x as int), 0)),
+                )),
+    )]
+    pub(in crate::cql) fn names_of_bits(
+        &self,
+        number: &Term,
+        flags: &[(u32, String)],
+        at: ByteSpan,
+    ) -> Term {
+        let parts = self.named_bits(number, flags, at);
+        proof_decl! { let ghost given = parts@; }
+        let made = Term::call("list", parts);
+        proof_decl! { let ghost bare = made; }
+        let r = term(&self.s, made, at);
+        proof! {
+            letters!["list"];
+            assert(made_call(r, means::Function::List, given)) by {
+                lemma_calls("list"@, each(given));
+                assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (
+                x matches means::Term::Call(g, xs, false) && g == means::Function::List && terms_say(each(given), xs)) by {
+                    assert(says_term(bare.formal(), x));
+                    reveal(says_function);
+                    reveal(opentide_semantics::form::function_form);
+                }
+            }
+            assert forall|w: World, s: Scope, x: i64|
+                #![trigger worth(w, *number, s, Value::Int(x as int as _))]
+                worth(w, *number, s, Value::Int(x as int as _)) implies worth(w, r, s, Value::List(
+                    rows::texts_as_values(set_names(as_pairs(flags@), bits_of(x as int), 0)),
+                )) by {
+                let items = choose|items: Seq<Value>|
+                    #![trigger kept(items)]
+                    items.len() == given.len() && kept(items) == rows::texts_as_values(
+                        set_names(as_pairs(flags@), bits_of(x as int), 0),
+                    ) && forall|i: int| 0 <= i < given.len() ==> worth(w, #[trigger] given[i], s, items[i]);
+                lemma_list_gives(w.env, items);
+                lemma_call_worth(w, r, means::Function::List, given, s, items, Value::List(kept(items)));
+            }
+        }
+        r
+    }
+
+    /// The names of the set flags as a list where the value holds a number whose bits are
+    /// read, and the box for any other.
+    #[verus_spec(r =>
+        ensures
+            forall|w: World, s: Scope, v: Value, v0: Value|
+                #![trigger worth(w, value, s, v), worth(w, boxed, s, v0)]
+                worth(w, value, s, v) && one(v) == v && worth(w, boxed, s, v0) ==> worth(w, r, s, match held_number(v) {
+                    Some(n) => Value::List(rows::texts_as_values(set_names(as_pairs(flags@), bits_of(n), 0))),
+                    None => v0,
+                }),
+    )]
+    pub(in crate::cql) fn listed_flags(
+        &self,
+        value: Term,
+        boxed: Term,
+        flags: &[(u32, String)],
+        at: ByteSpan,
+    ) -> Term {
+        proof_decl! { let ghost (of, else_) = (value, boxed); }
+        let another = boxed.again();
+        proof_decl! { let ghost others_too = another; }
+        let (n, wholly, plus) = self.held(value, at);
+        proof_decl! { let ghost (sum, is_int, is_plus) = (n, wholly, plus); }
+        let list = self.names_of_bits(&n, flags, at);
+        proof_decl! { let ghost listed_ = list; }
+        let known = term(&self.s, chosen_if(wholly, list, another), at);
+        proof_decl! { let ghost known_ = known; }
+        let r = term(&self.s, chosen_if(plus, boxed, known), at);
+        proof! {
+            assert forall|w: World, s: Scope, v: Value, v0: Value|
+                #![trigger worth(w, of, s, v), worth(w, else_, s, v0)]
+                worth(w, of, s, v) && one(v) == v && worth(w, else_, s, v0) implies worth(w, r, s, match held_number(v) {
+                    Some(n) => Value::List(rows::texts_as_values(set_names(as_pairs(flags@), bits_of(n), 0))),
+                    None => v0,
+                }) by {
+                lemma_held(v);
+                assert(worth(w, others_too, s, v0));
+                assert(worth(w, sum, s, summed(v)));
+                assert(true_when(w, is_int, s, summed(v) is Int));
+                assert(true_when(w, is_plus, s, plussed(v)));
+                if summed(v) is Int {
+                    let x = summed(v)->Int_0 as int as i64;
+                    assert(worth(w, sum, s, Value::Int(x as int as _)));
+                    let found = Value::List(rows::texts_as_values(set_names(as_pairs(flags@), bits_of(x as int), 0)));
+                    assert(worth(w, listed_, s, found));
+                    assert(worth(w, known_, s, found));
+                } else {
+                    assert(worth(w, known_, s, v0));
+                }
+            }
+        }
+        r
     }
 
     /// The names of the set flags as one text where the value holds a number, nothing
@@ -808,11 +1015,7 @@ impl Lowerer<'_> {
         proof_decl! { let ghost (others, others_too) = (other, another); }
         let (n, wholly, plus) = self.held(value, at);
         proof_decl! { let ghost (sum, is_int, is_plus) = (n, wholly, plus); }
-        let parts = self.named_bits(&n, flags, at);
-        proof_decl! { let ghost given = parts@; }
-        let made = Term::call("list", parts);
-        proof_decl! { let ghost bare = made; }
-        let list = term(&self.s, made, at);
+        let list = self.names_of_bits(&n, flags, at);
         proof_decl! { let ghost listed_ = list; }
         let between = term(&self.s, Term::text(separator), at);
         proof_decl! { let ghost between_ = between; }
@@ -824,16 +1027,6 @@ impl Lowerer<'_> {
         proof_decl! { let ghost known_ = known; }
         let r = term(&self.s, chosen_if(plus, other, known), at);
         proof! {
-            letters!["list"];
-            assert(made_call(listed_, means::Function::List, given)) by {
-                lemma_calls("list"@, each(given));
-                assert forall|x: means::Term| #[trigger] says_term(listed_.formal(), x) implies (
-                x matches means::Term::Call(g, xs, false) && g == means::Function::List && terms_say(each(given), xs)) by {
-                    assert(says_term(bare.formal(), x));
-                    reveal(says_function);
-                    reveal(opentide_semantics::form::function_form);
-                }
-            }
             assert forall|w: World, s: Scope, v: Value, v0: Value|
                 #![trigger worth(w, of, s, v), worth(w, else_, s, v0)]
                 worth(w, of, s, v) && one(v) == v && worth(w, else_, s, v0) implies worth(w, r, s, joined_of(
@@ -857,21 +1050,16 @@ impl Lowerer<'_> {
                 if summed(v) is Int {
                     let x = summed(v)->Int_0 as int as i64;
                     assert(worth(w, sum, s, Value::Int(x as int as _)));
-                    let items = choose|items: Seq<Value>|
-                        #![trigger all_texts(kept(items))]
-                        items.len() == given.len() && all_texts(kept(items)) == Some(
-                            set_names(as_pairs(flags@), bits_of(x as int), 0),
-                        ) && forall|i: int| 0 <= i < given.len() ==> worth(w, #[trigger] given[i], s, items[i]);
-                    lemma_list_gives(w.env, items);
-                    let found = Value::List(kept(items));
-                    lemma_call_worth(w, listed_, means::Function::List, given, s, items, found);
+                    let names = set_names(as_pairs(flags@), bits_of(x as int), 0);
+                    let found = Value::List(rows::texts_as_values(names));
+                    lemma_texts(names);
                     let by = Value::Str(separator@);
                     lemma_text_worth(w, between_, s, separator@);
                     let whole = per_text(by, |b: Text| together(listed(found), b));
                     assert(worth(w, joined_, s, whole));
                     assert(as_text(by) == Some(separator@));
-                    assert(listed(found) == kept(items));
-                    assert(whole == Value::Str(joined(set_names(as_pairs(flags@), bits_of(x as int), 0), separator@)));
+                    assert(listed(found) == rows::texts_as_values(names));
+                    assert(whole == Value::Str(joined(names, separator@)));
                     assert(worth(w, all_, s, whole));
                     assert(worth(w, known_, s, if plussed(v) { whole } else { whole }));
                 } else {

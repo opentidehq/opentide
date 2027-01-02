@@ -32,10 +32,9 @@ use crate::placed::{both, not, present, term};
 use crate::told::{there, true_when, worth};
 
 use crate::form::{Choice, Constant, Op, Predicate, Term, Why};
-use crate::words::{Case, Depends, Dialect, Repeats, Span, Truth};
+use crate::words::{Case, Depends, Repeats, Truth};
 
 use super::expr::Ty;
-use super::filter::text_test;
 #[cfg(verus_keep_ghost)]
 use super::given::lemma_argument;
 use super::given::{Named, named};
@@ -51,7 +50,7 @@ use super::texts::chosen_if;
 use super::values::Claim;
 use super::{Columns, Lowerer};
 use crate::cast;
-use opentide_cql::reading::{Arg, Call};
+use opentide_cql::reading::Call;
 
 pub(super) mod based;
 pub(super) mod digit_texts;
@@ -79,21 +78,8 @@ const GEOHASH: &str = "0123456789bcdefghjkmnpqrstuvwxyz";
 /// The bits of each of longitude and latitude in the longest geohash.
 const CELLS: i64 = 1 << 30;
 
-/// The names of the flags of a number, by the bit each stands at.
-pub(super) type Flags = Vec<(u32, String)>;
-
 /// The mean radius of the Earth, in metres.
 const EARTH: f64 = 6_371_009.0;
-
-/// The number that a function of the flags reads.
-pub(super) struct BitField {
-    /// The field as it is.
-    pub read: Term,
-    /// As a whole number.
-    pub number: Term,
-    /// Whether it is one that 64 bits hold.
-    pub known: Predicate,
-}
 
 /// The function and the base of a logarithm that a `math:` name of one number is.
 #[verus_spec(r =>
@@ -742,72 +728,6 @@ impl Lowerer<'_> {
         let hash = self.at(hash, at);
         let term = self.where_known(call, cols, within, hash, vec![lat, lon], None);
         Some((term, Ty::Str))
-    }
-
-    /// `[[0, A], [1, B]]`: each flag's bit and name.
-    pub(super) fn flags(&self, call: &Call, parameter: &str) -> Option<Flags> {
-        let mut flags = Flags::new();
-        for pair in call.get(parameter)?.elements() {
-            let [bit, name] = <[Arg; 2]>::try_from(pair.elements()).ok()?;
-            let bit: u32 = bit.literal()?.parse().ok()?;
-            let name = name.literal()?;
-            if bit > 63 || name.is_empty() || flags.iter().any(|(b, n)| *b == bit || *n == name) {
-                return None;
-            }
-            flags.push((bit, name));
-        }
-        flags.sort();
-        (!flags.is_empty()).then_some(flags)
-    }
-
-    /// A number whose bits are read: the value where it fits in 64 bits, and
-    /// the test that it does.
-    pub(super) fn bit_field(&mut self, call: &Call, cols: &Columns) -> Option<BitField> {
-        let at = call.at;
-        let read = self.input(call, cols, "field")?;
-        let number = self.at(Term::call("cast", vec![read.again()]).with("to", "int"), at);
-        let digits = text_test(
-            read.again(),
-            Op::Regex(
-                crate::words::Case::Exact.into(),
-                Dialect::Java,
-                "",
-                Span::Whole,
-            ),
-            vec![self.at(Term::text("-?[0-9]+"), at)],
-            Truth::False,
-        );
-        let fits = self.at(Predicate::present(number.again()), at);
-        let digits = self.at(digits, at);
-        let known = self.at(Predicate::all(vec![digits, fits]), at);
-        Some(BitField {
-            read,
-            number,
-            known,
-        })
-    }
-
-    /// Whether a bit of a number is set.
-    pub(super) fn bit(&self, number: &Term, bit: u32, at: ByteSpan) -> Predicate {
-        // The highest of the 64 is that of the least number there is.
-        let mask = 1_i64.checked_shl(bit).unwrap_or_default();
-        let both = self.two("bit_and", number.again(), self.whole(mask, at), at);
-        let zero = self.whole(0, at);
-        let none = self.holds(both, Op::Eq(None), zero, at);
-        self.at(Predicate::not(none), at)
-    }
-
-    /// The names of the flags that are set, from the lowest bit on.
-    pub(super) fn set_flags(&self, number: &Term, flags: &Flags, at: ByteSpan) -> Term {
-        let names = flags
-            .iter()
-            .map(|(bit, name)| {
-                let name = self.at(Term::text(name), at);
-                let of = Term::choose(vec![(self.bit(number, *bit, at), name)], None);
-                self.at(of, at)
-            })
-            .collect();
-        self.at(Term::call("list", names), at)
     }
 
     /// The value where the input is one that the expression is right for, and
