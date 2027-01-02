@@ -481,7 +481,7 @@ def split_shards(crate: str, weights: Mapping[str, float]) -> list[dict[str, str
 #: PROOF_TARGET_SECONDS, or what the slowest crate takes where that one takes longer: such a crate
 #: is a job of its own, and takes no other crate that would make that job longer than it. The
 #: number of jobs is this plan's alone: ci.yml's matrix reads `proof_names`.
-PROOF_SHARDS = 24
+PROOF_SHARDS = 26
 PROOF_TARGET_SECONDS = 300.0
 #: Each verified crate's proving time on CI's runner, and each part's of a crate that
 #: xtask/verus.toml splits (`opentide-lower:1`). One the file does not name yet takes

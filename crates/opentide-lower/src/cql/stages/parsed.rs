@@ -17,22 +17,36 @@ use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
 use opentide_cql::reading::{Arg, Call};
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Env;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::grammar::{number as json_number, read_json};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::json::{Json, parses};
+use opentide_semantics::json::{Json, json_text, parses, reads_back, shown, whole_value};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::number::is_finite;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::text::fits;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::unicode::unicode_space;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{scaled, two_to};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use crate::told::answer;
+#[cfg(verus_keep_ghost)]
 use crate::told::plans::Ground;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::one;
 
 #[cfg(verus_keep_ghost)]
 use super::super::flow::{Stage, is_row};
 #[cfg(verus_keep_ghost)]
-use super::super::meaning::{self, Layout, args_of, argument};
+use super::super::meaning::{self, Layout, args_of, argument, open_name};
+#[cfg(verus_keep_ghost)]
+use super::super::seen::one_string;
 #[cfg(verus_keep_ghost)]
 use super::named::{on_named, read_behind};
 #[cfg(verus_keep_ghost)]
@@ -677,22 +691,88 @@ pub open spec fn whole_text(n: int) -> Text {
     }
 }
 
+/// A value where it is one text or number, and else none.
+pub open spec fn one_text(v: Value) -> Value {
+    if one_string(v) {
+        v
+    } else {
+        Value::Missing
+    }
+}
+
+/// What `parseJson` writes for `true` or `false`, which no page says: LogScale's answer for
+/// that value alone, so one answer for `true` and one for `false`.
+pub open spec fn said_value(e: Env, u: Value) -> Value {
+    one_text(one(answer(e, "parseJson() value"@, seq![u])))
+}
+
+/// What `parseJson` writes under a prefix in the field `name` for a number whose digits
+/// `parse_json` does not keep: LogScale's answer for the text of the field `src` that it
+/// reads, and the member, which the prefix and the name tell.
+pub open spec fn said_number(e: Env, src: Value, prefix: Text, name: Text) -> Value {
+    one_text(one(answer(e, "parseJson() number"@, seq![src, Value::Str(prefix), Value::Str(name)])))
+}
+
+/// Whether a value is a `real` of a size of 2^63 or more: so large that `parse_json`
+/// no longer keeps the digits of a whole number.
+pub open spec fn huge(u: Value) -> bool {
+    u matches Value::Real(r) && (scaled(r) > i64::MAX * two_to(1074) || scaled(r) <= i64::MIN
+        * two_to(1074))
+}
+
+/// A value, but none where the text of `u` opens with `[`: the plan takes such a value
+/// for an array. The text of no number does, which nothing here proves.
+pub open spec fn unless_array(u: Value, v: Value) -> Value {
+    let text = json_text(shown(u));
+    if text.len() > 0 && text[0] == '[' {
+        Value::Missing
+    } else {
+        v
+    }
+}
+
+/// Whether what `parseJson` writes for a leaf is asked of the vendor or not read back:
+/// `true` and `false` ([`said_value`]), and a number whose digits `parse_json`
+/// does not keep: a whole one beyond 64 bits, a fraction of a size of 2^63 or more, and
+/// one that no JSON text is taken to give back ([`reads_back`], which the text of every
+/// double meets and nothing here proves).
+pub open spec fn unsaid_leaf(leaf: Json) -> bool {
+    match leaf {
+        Json::Bool(_) => true,
+        Json::Int(n) => !fits(n),
+        Json::Real(r) => huge(Value::Real(r)) || !(is_finite(r) && reads_back(r)),
+        _ => false,
+    }
+}
+
 /// Whether a value is what `parseJson` may write for a leaf, before `handleNull` and
 /// `excludeEmpty`. A string is its text and `null` no value, which `handleNull` reads
-/// ([`rows::json_value`]); a whole number its digits. "No page says how parseJson()
-/// writes a number with a fraction or an exponent, or true and false" (the profile's
-/// `json_text`), save that the sample of functions-parsejson shows `7.0` and `4.2` as
-/// written: such a number is a JSON text of the same number. `true`, `false` and an
-/// empty object or array are the vendor's.
-pub open spec fn json_written(leaf: Json, v: Value) -> bool {
+/// ([`rows::json_value`]). No page says how parseJson() writes true and false, save that a
+/// value is written one way in a run: each is what LogScale answers for it ([`said_value`]).
+/// The sample of functions-parsejson shows `7.0` and `4.2` as written, so a fraction is a
+/// JSON text of the same number. A whole number is its digits. Beyond 64 bits, where
+/// `parse_json` does not keep them, and for a fraction of a size of 2^63 or more, which
+/// is not told from such a number ([`huge`]), it is `long`: what LogScale answers for this
+/// member of this text ([`said_number`]). An empty object or array is the vendor's.
+pub open spec fn json_written(leaf: Json, v: Value, e: Env, long: Value) -> bool {
     match leaf {
         Json::Null => v == Value::Missing,
         Json::Str(s) => v == Value::Str(s),
-        Json::Int(n) => v == Value::Str(whole_text(n)),
-        Json::Real(r) => exists|t: Text|
-            #![trigger json_number(t)]
-            json_number(t) == Some((Json::Real(r), Seq::<char>::empty())) && v == Value::Str(t),
-        Json::Bool(_) => v is Str,
+        Json::Bool(b) => v == said_value(e, Value::Bool(b)),
+        Json::Int(n) => if fits(n) {
+            v == Value::Str(whole_text(n))
+        } else {
+            v == unless_array(whole_value(n), long)
+        },
+        Json::Real(r) => if huge(Value::Real(r)) {
+            v == unless_array(Value::Real(r), long)
+        } else if is_finite(r) && reads_back(r) {
+            exists|t: Text|
+                #![trigger json_number(t)]
+                json_number(t) == Some((Json::Real(r), Seq::<char>::empty())) && v == Value::Str(t)
+        } else {
+            v == unless_array(Value::Real(r), Value::Str(json_text(shown(Value::Real(r)))))
+        },
         _ => v is Str || v is Missing,
     }
 }
@@ -703,7 +783,8 @@ pub open spec fn json_written(leaf: Json, v: Value) -> bool {
 /// will be discarded completely whenever the original json contains foo: \"\""
 /// (functions-parsejson). An empty object or array is the vendor's, and so is whether a
 /// name that starts with `@` replaces the field of the event (`replaces`, the profile's
-/// `json_at`).
+/// `json_at`). For a leaf that no page says anything of ([`unsaid_leaf`]), `v` is what the
+/// field gets, and `handleNull` and `excludeEmpty` are not read into it.
 pub open spec fn json_put(
     x: Event,
     name: Text,
@@ -716,7 +797,7 @@ pub open spec fn json_put(
     let own = name.len() > 0 && name[0] == '@' && there(x(name));
     if own && !replaces {
         Value::Missing
-    } else if leaf is List || leaf is Object {
+    } else if leaf is List || leaf is Object || unsaid_leaf(leaf) {
         v
     } else {
         rows::json_value(v, nulls, exclude_empty)
@@ -754,6 +835,109 @@ pub open spec fn json_event(
                 ),
         ),
     )
+}
+
+/// Whether two leaves of a JSON value are written to one name under the prefix, as
+/// `a.b` is of `{"a":{"b":2},"a.b":1}`.
+pub open spec fn named_twice(leaves: Seq<(Text, Json)>, prefix: Text, name: Text) -> bool {
+    exists|i: int, k: int|
+        0 <= i < k < leaves.len() && prefix + (#[trigger] leaves[i]).0 == name && prefix + (
+        #[trigger] leaves[k]).0 == name
+}
+
+/// Whether a name, without the prefix, is that of a `null` in an object with more members
+/// than a whole number counts: a member of the object, or of an object behind a member.
+pub open spec fn uncounted_null(j: Json, name: Text) -> bool
+    decreases j,
+{
+    match j {
+        Json::Object(members) => exists|i: int|
+            0 <= i < members.len() && {
+                let key = (#[trigger] members[i]).0;
+                ||| !fits(members.len() as int) && members[i].1 is Null && name == key
+                ||| 0 <= i < members.len() && key.len() < name.len() && name.take(key.len() as int)
+                    == key && name[key.len() as int] == '.' && uncounted_null(
+                    members[i].1,
+                    name.skip(key.len() as int + 1),
+                )
+            },
+        _ => false,
+    }
+}
+
+/// Whether `handleNull` gives a text to a `null` of this name in an object with more
+/// members than a whole number counts ([`uncounted_null`]): nothing is said of what the
+/// name gets.
+pub open spec fn null_unsaid(j: Json, prefix: Text, nulls: rows::Nulls, name: Text) -> bool {
+    !(nulls is Discard) && under(prefix, name) && uncounted_null(j, name.skip(prefix.len() as int))
+}
+
+/// Whether the name gets no value of its own from the event of all the leaves: two leaves
+/// are written to it, so that no page says which of the two stays and a text that names a
+/// member twice is the vendor's; or nothing is said of its `null` ([`null_unsaid`]).
+pub open spec fn left_open(j: Json, prefix: Text, nulls: rows::Nulls, name: Text) -> bool {
+    named_twice(json_leaves(j, Seq::empty()), prefix, name) || null_unsaid(j, prefix, nulls, name)
+}
+
+/// Whether the event has in a name what the `i`th leaf alone writes there. A leaf that
+/// writes nothing there, a `null` with `handleNull=discard` or an empty text with
+/// `excludeEmpty=true`, is that leaf only where no leaf of the name writes anything.
+pub open spec fn one_leaf_left(
+    e: Event,
+    x: Event,
+    leaves: Seq<(Text, Json)>,
+    values: Seq<Value>,
+    prefix: Text,
+    nulls: rows::Nulls,
+    exclude_empty: bool,
+    replaces: bool,
+    name: Text,
+    i: int,
+) -> bool {
+    &&& 0 <= i < leaves.len()
+    &&& prefix + leaves[i].0 == name
+    &&& e(name) == rows::assigned(
+        x,
+        name,
+        json_put(x, name, leaves[i].1, values[i], nulls, exclude_empty, replaces),
+    )(name)
+    &&& json_put(x, name, leaves[i].1, values[i], nulls, exclude_empty, replaces) is Missing
+        ==> forall|k: int|
+        0 <= k < leaves.len() && prefix + (#[trigger] leaves[k]).0 == name ==> json_put(
+            x,
+            name,
+            leaves[k].1,
+            values[k],
+            nulls,
+            exclude_empty,
+            replaces,
+        ) is Missing
+}
+
+/// An event that is the event of all the leaves in every name but those that are left open
+/// ([`left_open`]). A name that two leaves are written to has what one of them writes.
+pub open spec fn but_open(
+    e: Event,
+    x: Event,
+    j: Json,
+    values: Seq<Value>,
+    prefix: Text,
+    nulls: rows::Nulls,
+    exclude_empty: bool,
+    replaces: bool,
+) -> bool {
+    let leaves = json_leaves(j, Seq::empty());
+    let made = json_event(x, leaves, values, prefix, nulls, exclude_empty, replaces);
+    &&& forall|name: Text|
+        name.len() > 0 && !left_open(j, prefix, nulls, name) ==> #[trigger] e(name) == made(name)
+    &&& forall|name: Text|
+        name.len() > 0 && #[trigger] named_twice(leaves, prefix, name) && !null_unsaid(
+            j,
+            prefix,
+            nulls,
+            name,
+        ) ==> exists|i: int| #[trigger]
+            one_leaf_left(e, x, leaves, values, prefix, nulls, exclude_empty, replaces, name, i)
 }
 
 /// The arguments of `parseJson([exclude], [excludeEmpty], [field], [handleNull],
@@ -795,6 +979,32 @@ pub open spec fn json_args(call: Call) -> Option<(Text, Text, rows::Nulls, bool)
     }
 }
 
+/// Whether the event is what the leaves of a JSON value leave, each written as `values`
+/// has it ([`json_written`], [`but_open`]).
+pub open spec fn leaves_written(
+    run: Env,
+    e: Event,
+    x: Event,
+    src: Value,
+    j: Json,
+    values: Seq<Value>,
+    prefix: Text,
+    nulls: rows::Nulls,
+    exclude_empty: bool,
+    replaces: bool,
+) -> bool {
+    let leaves = json_leaves(j, Seq::empty());
+    &&& values.len() == leaves.len()
+    &&& forall|i: int|
+        0 <= i < leaves.len() ==> json_written(
+            (#[trigger] leaves[i]).1,
+            values[i],
+            run,
+            said_number(run, src, prefix, prefix + leaves[i].0),
+        )
+    &&& but_open(e, x, j, values, prefix, nulls, exclude_empty, replaces)
+}
+
 /// Whether a member of the whole object has an empty name. The members under it would
 /// be named as members of the whole object are ([`member_path`]), and no page says what
 /// `parseJson()` writes for it.
@@ -834,28 +1044,19 @@ pub open spec fn json_gives(
                     Some(j) => if parses(j) && (j is Object || j is List) && nameless(j) {
                         outside_or_none(x, y, prefix)
                     } else if parses(j) && (j is Object || j is List) {
-                        let leaves = json_leaves(j, Seq::empty());
-                        exists|values: Seq<Value>|
-                            #![trigger json_event(x, leaves, values, prefix, nulls, exclude_empty, replaces)]
-                            {
-                                &&& values.len() == leaves.len()
-                                &&& forall|i: int|
-                                    0 <= i < leaves.len() ==> json_written(
-                                        (#[trigger] leaves[i]).1,
-                                        values[i],
-                                    )
-                                &&& y == Some(
-                                    json_event(
-                                        x,
-                                        leaves,
-                                        values,
-                                        prefix,
-                                        nulls,
-                                        exclude_empty,
-                                        replaces,
-                                    ),
-                                )
-                            }
+                        y matches Some(e) && exists|values: Seq<Value>| #[trigger]
+                            leaves_written(
+                                g.env,
+                                e,
+                                x,
+                                x(field),
+                                j,
+                                values,
+                                prefix,
+                                nulls,
+                                exclude_empty,
+                                replaces,
+                            )
                     } else {
                         vendors_or_none(x, y, None)
                     },

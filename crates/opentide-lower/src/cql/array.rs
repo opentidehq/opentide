@@ -178,6 +178,30 @@ impl Lowerer<'_> {
         Some((out, self.at(list, at)))
     }
 
+    /// For an array that is fields: whether the event has more elements than are read,
+    /// and what LogScale makes of the call then.
+    fn asked_if_longer(
+        &mut self,
+        call: &Call,
+        name: &str,
+        cols: &Columns,
+        at: ByteSpan,
+    ) -> Option<(Predicate, Term)> {
+        if cols.lists.contains(name) {
+            return None;
+        }
+        self.bounded();
+        let there: Vec<Predicate> = (0..=ELEMENTS)
+            .map(|k| {
+                let value = self.read(&format!("{name}[{k}]"), cols, at).0;
+                self.at(Predicate::present(value), at)
+            })
+            .collect();
+        let longer = self.at(Predicate::all(there), at);
+        let asked = self.boxed_term(call.at, &call.name, Why::Unsupported, cols);
+        Some((longer, asked))
+    }
+
     /// `array:filter()`, `array:eval()` and `array:append()`.
     pub(super) fn array_step(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
         if call.name == "array:append"
@@ -200,9 +224,20 @@ impl Lowerer<'_> {
         let Some((name, list)) = self.array_value(call, &flow.cols) else {
             return self.box_call(call, flow, at);
         };
-        // Another array than the one it reads may have elements already.
-        if call.name == "array:eval" && self.array(call, "array").as_ref() != Some(&name) {
-            return self.write_over(flow, &name, list, Some("eval_target"), at);
+        if let Some(of) = self.array(call, "array")
+            && call.name != "array:append"
+        {
+            let asked = self.asked_if_longer(call, &of, &flow.cols, at);
+            if of != name {
+                // Another array than the one it reads may have elements already.
+                return self.write_over(flow, &name, list, (Some("eval_target"), asked), at);
+            }
+            if let Some((longer, answer)) = asked {
+                let either = Term::choose(vec![(longer, answer)], Some(list));
+                let either = self.at(either, at);
+                flow.cols.set_list(&name);
+                return self.node(flow, at, |plan| plan.map(vec![(listed(&name), either)]));
+            }
         }
         flow.cols.set_list(&name);
         self.node(flow, at, |plan| plan.map(vec![(listed(&name), list)]));

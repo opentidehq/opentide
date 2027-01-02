@@ -176,6 +176,21 @@ fn finished(plan: Plan, then: Vec<(String, Term)>, gone: &[String]) -> Plan {
     }
 }
 
+/// Whether a stage is a `summarize` of all its rows with an aggregate of every column, as
+/// `arg_max(x, *)`, or a `mv-apply` with one in it.
+// unproved(pending #5243)
+fn takes_every_column(stage: &Stage) -> bool {
+    let (aggregates, keys) = match &stage.is {
+        Does::Summarize(aggregates, keys) => (aggregates, keys),
+        Does::Apply(_, inner, _) => return inner.iter().any(takes_every_column),
+        _ => return false,
+    };
+    let is_star = |item: &tree::Item| {
+        (item.call()).is_some_and(|(call, _)| call.args.iter().any(tree::Argument::is_star))
+    };
+    keys.is_empty() && aggregates.iter().any(is_star)
+}
+
 impl Kql<'_> {
     /// `mv-expand`.
     pub(super) fn expanded_rows(&mut self, table: Table, of: &Expand, at: ByteSpan) -> Table {
@@ -506,6 +521,13 @@ impl Kql<'_> {
             columns.push((made.name.clone(), Type::Dyn));
             lists.push((made.name, to));
         }
+        // A `*` over no elements gives null for each column of the row too.
+        let all: Vec<String> = if stages.iter().any(takes_every_column) {
+            table.columns.iter().map(|(name, _)| name.clone()).collect()
+        } else {
+            Vec::new()
+        };
+        let is_written = |name: &str| written.iter().any(|one| one.text == name);
         let mentioned: Vec<&str> = written
             .iter()
             .filter(|one| {
@@ -515,6 +537,11 @@ impl Kql<'_> {
                         && self.catalog.function(&one.text).is_none())
             })
             .map(|one| one.text.as_str())
+            .chain(
+                all.iter()
+                    .map(String::as_str)
+                    .filter(|name| !is_written(name)),
+            )
             .filter(|name| !columns.iter().any(|(n, _)| n == name))
             .collect();
         // The columns of the row that the pipeline has with their lists.

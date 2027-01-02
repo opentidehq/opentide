@@ -1114,6 +1114,46 @@ pub(in crate::kql) proof fn lemma_expands_alike(
     assert(expand_rows(q, t, other) =~= expand_rows(q, t, s));
 }
 
+/// What the `mv-expand` of a covered `mv-apply` needs to be a covered stage, of all that the cover
+/// of the `mv-apply` says: on its own, since the solver spends its work on the rest.
+#[verifier::spinoff_prover]
+proof fn lemma_in_place_says(q: Asked, t: Tabled, x: Expand, s: Stage)
+    requires
+        s.is matches Does::Apply(of, _, _) && of == x,
+        covers_applied_in_place(q, t, s),
+    ensures
+        names_once(t.columns, x),
+        x.index is None,
+        (covers_expand(q, t, x) && none_cast(x)) || covers_computed(q, t, x),
+{
+    reveal(covers_applied_in_place);
+}
+
+/// An `mv-expand` whose lists have names of their own, without a number, is read as it is.
+#[verifier::spinoff_prover]
+proof fn lemma_placed_as_is(t: Tabled, x: Expand)
+    requires
+        names_once(t.columns, x),
+        x.index is None,
+    ensures
+        placed(t, x, true) == x,
+{
+}
+
+/// Such an `mv-expand` is covered as its lists are.
+#[verifier::spinoff_prover]
+proof fn lemma_expand_covered(q: Asked, t: Tabled, x: Expand, s: Stage)
+    requires
+        s.is matches Does::Expand(of) && of == x,
+        names_once(t.columns, x),
+        x.index is None,
+        (covers_expand(q, t, x) && none_cast(x)) || covers_computed(q, t, x),
+    ensures
+        covers_stage(q, t, s),
+{
+    lemma_placed_as_is(t, x);
+}
+
 /// The `mv-expand` of a covered `mv-apply` is a covered stage.
 #[verifier::spinoff_prover]
 proof fn lemma_applied_expand(q: Asked, t: Tabled, x: Expand, s: Stage, expands: Stage)
@@ -1124,7 +1164,9 @@ proof fn lemma_applied_expand(q: Asked, t: Tabled, x: Expand, s: Stage, expands:
     ensures
         covers_stage(q, t, expands),
 {
-    reveal(covers_applied_in_place);
+    hide(covers_stage);
+    lemma_in_place_says(q, t, x, s);
+    lemma_expand_covered(q, t, x, expands);
 }
 
 /// What the meaning says of the two stages, where the proof covers the `mv-apply`.

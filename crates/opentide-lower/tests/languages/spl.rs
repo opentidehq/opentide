@@ -1027,6 +1027,43 @@ fn a_function_with_nothing_in_its_parentheses_is_not_the_one_without() {
     assert!(!of.contains(r#""box""#), "{of}");
 }
 
+/// Splunk reads the rows before one as they were written where a `streamstats` says `current=f`:
+/// of 1 to 5, `sum(n) as n` is 1, 1, 2, 4, 8, which no window gives.
+#[test]
+fn a_streamstats_that_reads_what_it_writes_is_a_box() {
+    let boxed = |stage: &str| {
+        let query = format!("index=a | streamstats {stage}");
+        let lowered = lower(&query, &Context::default()).unwrap();
+        lowered.module.write().contains("\"unsupported\"")
+    };
+    for stage in [
+        "current=f sum(n) as n",
+        "current=f count as n sum(n) as s",
+        "current=f sum(n) as s count as n",
+        "current=f window=2 sum(k) as n sum(n) as k",
+        "current=f window=2 global=f sum(n) as n by u",
+        "current=f sum(eval(n*2)) as n",
+        "current=f count(eval(n>2)) as n",
+        "current=f sumsq(n) as n",
+    ] {
+        assert!(boxed(stage), "{stage}");
+    }
+    for stage in [
+        "sum(n) as n",
+        "count as n sum(n) as s",
+        "current=f sum(n) as s",
+        "current=f sum(k) as n",
+        "current=f sum(n)",
+        "current=f sum(eval(n*2)) as s",
+        "current=f count(eval(n>2)) as c",
+        "current=f window=2 global=f sum(n) as s by u",
+        // Of a function of a field asked for twice, the last column alone is there.
+        "current=f sum(n) as n sum(n) as s",
+    ] {
+        assert!(!boxed(stage), "{stage}");
+    }
+}
+
 /// `makemv` of a list that an earlier command put together with something else
 /// than a line feed cuts other values than the list's, so it is a box.
 #[test]
