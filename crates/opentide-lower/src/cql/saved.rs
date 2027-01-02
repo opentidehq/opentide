@@ -43,6 +43,8 @@ use super::stages::read::calls::is_box;
 #[cfg(verus_keep_ghost)]
 use super::stages::read::chain::{one_after_another, reads_chain, step_means};
 #[cfg(verus_keep_ghost)]
+use super::stages::read::kept_order::{chain_keeps_order, saved_keeps_order, stages_tried};
+#[cfg(verus_keep_ghost)]
 use super::stages::read::saved::{saved_means, saved_search};
 #[cfg(verus_keep_ghost)]
 use super::steps::staged;
@@ -407,7 +409,8 @@ impl<'q> Lowerer<'q> {
             exists|s: Stage|
                 (saved_means(old(self).query@, old(flow).cols.layout(), at, old(self).depth as nat, s, final(flow).cols.layout())
                     || is_box(s))
-                    && final(flow).may() == #[trigger] behind(old(flow).may(), s),
+                    && final(flow).may() == #[trigger] behind(old(flow).may(), s)
+                    && saved_keeps_order(old(self).query@, old(self).depth as nat, at, s, old(flow).cols.kept().2, final(flow).cols.kept().2),
     )]
     #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     pub(in crate::cql) fn saved_entry(&mut self, at: ByteSpan, flow: &mut Flow) {
@@ -417,6 +420,7 @@ impl<'q> Lowerer<'q> {
             let ghost outer = self.query@;
             let ghost depth = self.depth as nat;
         }
+        let lost = flow.cols.lost;
         let looked = self.expansion(self.query, self.calls, at);
         match looked {
             Ok(one) => {
@@ -452,7 +456,8 @@ impl<'q> Lowerer<'q> {
                                 one.steps@,
                                 said,
                                 flow.cols.layout(),
-                            ) && flow.may() == one_after_another(was.may(), said);
+                            ) && flow.may() == one_after_another(was.may(), said)
+                                && chain_keeps_order(one.text@, depth + 1, one.steps@, said, was.cols.kept().2, flow.cols.kept().2);
                         lemma_after_another_piped(was.may(), said);
                         let s = piped(said);
                         assert(flow.may() == behind(was.may(), s));
@@ -460,6 +465,8 @@ impl<'q> Lowerer<'q> {
                         assert(chain_tried(said, flow.cols.layout()));
                         assert(pipeline_reads(text, depth, was.cols.layout(), body, s));
                         assert(saved_means(outer, was.cols.layout(), at, depth, s, flow.cols.layout()));
+                        assert(stages_tried(said));
+                        assert(saved_keeps_order(outer, depth, at, s, was.cols.kept().2, flow.cols.kept().2));
                         lemma_has_all_then(first, between, made);
                     }
                     return;
@@ -478,5 +485,6 @@ impl<'q> Lowerer<'q> {
             assert(flow.may() == behind(was.may(), s));
             assert(has_all(self.plans(), first));
         }
+        self.stays_lost(flow, lost);
     }
 }

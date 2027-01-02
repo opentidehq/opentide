@@ -181,6 +181,7 @@ impl Lowerer<'_> {
                     s,
                     final(flow).cols.layout(),
                 ) && final(flow).may() == #[trigger] flow::behind(old(flow).may(), s),
+            r ==> final(flow).cols.kept().2,
             !r ==> *final(flow) == *old(flow),
     )]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
@@ -320,6 +321,8 @@ impl Lowerer<'_> {
             next += 1;
         }
         cols.set(name.as_str(), true);
+        // No later stage reads the order of the rows, which no column has.
+        cols.lose_order();
         proof! {
             assert(texts(fields).take(next as int) =~= texts(fields));
             assert(top_to(fields, name@).drop_last() =~= texts(fields));

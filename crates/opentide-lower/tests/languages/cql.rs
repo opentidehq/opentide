@@ -1120,6 +1120,31 @@ fn an_order_is_kept_where_it_is_read() {
     }
 }
 
+/// No page says where the row of the rest stands among those of `top()`, so a function that
+/// reads the order of the rows is a box after it, until a stage gives an order again.
+#[test]
+fn the_row_of_the_rest_leaves_no_order() {
+    boxes(
+        "accumulate",
+        &[
+            ("top(a) | accumulate(count())", false),
+            ("top(a, rest=others) | accumulate(count())", true),
+            (
+                "top(a, rest=others) | _count > 1 | accumulate(count())",
+                true,
+            ),
+            (
+                "top(a, rest=others) | sort(_count) | accumulate(count())",
+                false,
+            ),
+            (
+                "top(a, rest=others) | groupBy(a) | accumulate(count())",
+                false,
+            ),
+        ],
+    );
+}
+
 #[test]
 fn append_aggregation_is_a_box_where_the_two_sides_cannot_be_one() {
     let union = "groupBy(u, function=array:union(v))";

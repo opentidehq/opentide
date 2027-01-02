@@ -10,5 +10,6 @@ pub mod columns;
 pub mod fields;
 pub mod filters;
 pub mod joins;
+pub mod kept_order;
 pub mod orders;
 pub mod saved;

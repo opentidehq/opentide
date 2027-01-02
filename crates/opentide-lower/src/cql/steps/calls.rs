@@ -54,7 +54,9 @@ mod windows;
 
 use super::super::given::in_backticks;
 use opentide_core::ByteSpan;
-use opentide_cql::reading::{Arg, Assignment, Call, Called, Given, Kind, Matched, Pipeline};
+use opentide_cql::reading::{
+    self, Arg, Assignment, Call, Called, Given, Kind, Matched, Pipeline, Step,
+};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value};
 use vstd::prelude::*;
@@ -111,6 +113,11 @@ use super::super::stages::read::columns::{
 use super::super::stages::read::filters::row_of;
 #[cfg(verus_keep_ghost)]
 use super::super::stages::read::filters::{Test, passing, takes};
+#[cfg(verus_keep_ghost)]
+use super::super::stages::read::kept_order::{
+    assigned_keeps_order, call_keeps_order, called_keeps_order, gives_order, gives_own,
+    passes_order,
+};
 #[cfg(verus_keep_ghost)]
 use super::super::stages::read::saved::saved_means;
 use super::super::{Columns, Flow, Lowerer};
@@ -306,6 +313,24 @@ proof fn lemma_composed_more(said: Seq<Stage>, more: Stage)
 }
 
 } // verus!
+/// Whether a stage gives rows or an order of its own ([`gives_own`]).
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r == gives_own(*step),
+)]
+pub(super) fn makes_own(step: &Step) -> bool {
+    match &step.is {
+        reading::Stage::Stats(_) | reading::Stage::Saved => true,
+        reading::Stage::Call(call) => match family_of(call) {
+            Family::Sort => true,
+            Family::Aggregate => call.name.as_str() != "appendAggregation",
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
 /// The family of a function by its name.
 #[verus_verify]
 #[verus_spec(r =>
@@ -396,7 +421,7 @@ fn family_of(call: &Call) -> Family {
     ensures
         r == *call,
 )]
-fn cloned_call(call: &Call) -> Call {
+pub(in crate::cql) fn cloned_call(call: &Call) -> Call {
     call.clone()
 }
 
@@ -692,7 +717,11 @@ impl Lowerer<'_> {
                     Some(f) => Some(*f),
                     None => None,
                 }, old(self).depth as nat, s, final(flow).cols.layout())
-                    && final(flow).may() == #[trigger] behind(old(flow).may(), s),
+                    && final(flow).may() == #[trigger] behind(old(flow).may(), s)
+                    && called_keeps_order(old(self).query@, *call, match field {
+                        Some(f) => Some(*f),
+                        None => None,
+                    }, s, old(flow).cols.kept().2, final(flow).cols.kept().2),
     )]
     #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     pub(in crate::cql) fn call_step(
@@ -704,6 +733,7 @@ impl Lowerer<'_> {
     ) {
         proof_decl! {
             let ghost (query, depth, was, before) = (self.query@, self.depth as nat, flow.may(), flow.cols.layout());
+            let ghost had = flow.cols.kept().2;
             let ghost written = match field {
                 Some(f) => Some(*f),
                 None => None,
@@ -718,8 +748,10 @@ impl Lowerer<'_> {
             assert(bound_as(query, *call, written, bound));
             let s = choose|s: Stage|
                 run_means(query, before, bound, depth, s, flow.cols.layout()) && flow.may()
-                    == #[trigger] behind(was, s);
+                    == #[trigger] behind(was, s) && call_keeps_order(bound, s, had, flow.cols.kept().2);
             assert(call_means(query, before, *call, written, depth, s, flow.cols.layout()));
+            assert(bound_as(query, *call, written, bound) && call_keeps_order(bound, s, had, flow.cols.kept().2));
+            assert(called_keeps_order(query, *call, written, s, had, flow.cols.kept().2));
         }
     }
 
@@ -871,7 +903,8 @@ impl Lowerer<'_> {
             staged(*final(flow)),
             exists|s: Stage|
                 shorthand_means(old(self).query@, old(flow).cols.layout(), *field, *called, old(self).depth as nat, s, final(flow).cols.layout())
-                    && final(flow).may() == #[trigger] behind(old(flow).may(), s),
+                    && final(flow).may() == #[trigger] behind(old(flow).may(), s)
+                    && (*called matches Called::Plain(call) ==> called_keeps_order(old(self).query@, call, Some(*field), s, old(flow).cols.kept().2, final(flow).cols.kept().2)),
     )]
     #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     pub(in crate::cql) fn shorthand_step(
@@ -883,6 +916,7 @@ impl Lowerer<'_> {
     ) {
         proof_decl! {
             let ghost (query, depth, was, before) = (self.query@, self.depth as nat, flow.may(), flow.cols.layout());
+            let ghost had = flow.cols.kept().2;
         }
         match called {
             Called::Plain(call) => {
@@ -890,7 +924,8 @@ impl Lowerer<'_> {
                 proof! {
                     let s = choose|s: Stage|
                         call_means(query, before, *call, Some(*field), depth, s, flow.cols.layout())
-                            && flow.may() == #[trigger] behind(was, s);
+                            && flow.may() == #[trigger] behind(was, s)
+                            && called_keeps_order(query, *call, Some(*field), s, had, flow.cols.kept().2);
                     assert(shorthand_means(query, before, *field, *called, depth, s, flow.cols.layout()));
                 }
             }
@@ -960,7 +995,8 @@ impl Lowerer<'_> {
             staged(*final(flow)),
             exists|s: Stage|
                 run_means(old(self).query@, old(flow).cols.layout(), *call, old(self).depth as nat, s, final(flow).cols.layout())
-                    && final(flow).may() == #[trigger] behind(old(flow).may(), s),
+                    && final(flow).may() == #[trigger] behind(old(flow).may(), s)
+                    && call_keeps_order(*call, s, old(flow).cols.kept().2, final(flow).cols.kept().2),
     )]
     #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
@@ -968,6 +1004,7 @@ impl Lowerer<'_> {
     pub(in crate::cql) fn run(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
         proof_decl! {
             let ghost (query, depth, was, before) = (self.query@, self.depth as nat, flow.may(), flow.cols.layout());
+            let ghost had = flow.cols.kept().2;
         }
         if !call.known || writes_list(call, &flow.cols) || beyond_the_pages(call) {
             let why = if call.known {
@@ -993,7 +1030,8 @@ impl Lowerer<'_> {
                 self.aggregate_entry(call, flow, at);
                 proof! {
                     let s = choose|s: Stage|
-                        (aggregate_means(query, before, *call, depth, s, flow.cols.layout()) || is_box(s)) && flow.may() == #[trigger] behind(was, s);
+                        (aggregate_means(query, before, *call, depth, s, flow.cols.layout()) || is_box(s)) && flow.may() == #[trigger] behind(was, s)
+                            && (call.name@ == "top"@ ==> gives_order(*call, s, flow.cols.kept().2));
                     assert(run_says(0, query, before, *call, depth, s, flow.cols.layout()));
                     lemma_run_means(0, query, before, *call, depth, s, flow.cols.layout());
                 }
@@ -1011,7 +1049,8 @@ impl Lowerer<'_> {
                 self.sequence_entry(call, flow, at);
                 proof! {
                     let s = choose|s: Stage|
-                        (sequence_means(query, before, *call, depth, s, flow.cols.layout()) || is_box(s)) && flow.may() == #[trigger] behind(was, s);
+                        (sequence_means(query, before, *call, depth, s, flow.cols.layout()) || is_box(s)) && flow.may() == #[trigger] behind(was, s)
+                            && passes_order(*call, s, had);
                     assert(run_says(0, query, before, *call, depth, s, flow.cols.layout()));
                     lemma_run_means(0, query, before, *call, depth, s, flow.cols.layout());
                 }
@@ -1020,7 +1059,8 @@ impl Lowerer<'_> {
                 self.sort_entry(call, flow, at);
                 proof! {
                     let s = choose|s: Stage|
-                        (sort_means(query, before, *call, depth, s, flow.cols.layout()) || is_box(s)) && flow.may() == #[trigger] behind(was, s);
+                        (sort_means(query, before, *call, depth, s, flow.cols.layout()) || is_box(s)) && flow.may() == #[trigger] behind(was, s)
+                            && gives_order(*call, s, flow.cols.kept().2);
                     assert(run_says(0, query, before, *call, depth, s, flow.cols.layout()));
                     lemma_run_means(0, query, before, *call, depth, s, flow.cols.layout());
                 }
@@ -1519,7 +1559,8 @@ impl Lowerer<'_> {
             staged(*final(flow)),
             exists|s: Stage|
                 assign_means(old(self).query@, old(flow).cols.layout(), *assignment, old(self).depth as nat, s, final(flow).cols.layout())
-                    && final(flow).may() == #[trigger] behind(old(flow).may(), s),
+                    && final(flow).may() == #[trigger] behind(old(flow).may(), s)
+                    && assigned_keeps_order(*assignment, old(self).depth as nat, s, old(flow).cols.kept().2, final(flow).cols.kept().2),
     )]
     #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     pub(in crate::cql) fn assignment_step(
@@ -1530,6 +1571,7 @@ impl Lowerer<'_> {
     ) {
         proof_decl! {
             let ghost (query, depth, was, before) = (self.query@, self.depth as nat, flow.may(), flow.cols.layout());
+            let ghost had = flow.cols.kept().2;
         }
         let free = match text_written(&assignment.field) {
             Some(name) => settable(&flow.cols, bare(name.as_str()).as_str()),
@@ -1561,7 +1603,8 @@ impl Lowerer<'_> {
                         assert(assignment.value.is == Kind::Call(*call));
                         let s = choose|s: Stage|
                             run_means(query, before, bound, depth, s, flow.cols.layout())
-                                && flow.may() == #[trigger] behind(was, s);
+                                && flow.may() == #[trigger] behind(was, s)
+                                && call_keeps_order(bound, s, had, flow.cols.kept().2);
                         let f = lemma_run_fuel(query, before, bound, depth, s, flow.cols.layout());
                         lemma_assign_says_run(f, query, before, *assignment, depth, s, flow.cols.layout(), *call, bound);
                         lemma_assign_means(f + 1, query, before, *assignment, depth, s, flow.cols.layout());

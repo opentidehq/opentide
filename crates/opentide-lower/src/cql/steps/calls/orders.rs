@@ -11,6 +11,8 @@ use super::*;
 #[cfg(verus_keep_ghost)]
 use super::super::super::stages::read::columns::names_given;
 #[cfg(verus_keep_ghost)]
+use super::super::super::stages::read::kept_order::{gives_order, in_its_order};
+#[cfg(verus_keep_ghost)]
 use super::super::super::stages::read::orders::{
     in_any_order, sort_asked, sort_means, sorted_by, table_asked, tabled_by,
 };
@@ -34,7 +36,8 @@ impl Lowerer<'_> {
             staged(*final(flow)),
             exists|s: Stage|
                 (sort_means(old(self).query@, old(flow).cols.layout(), *call, old(self).depth as nat, s, final(flow).cols.layout()) || is_box(s))
-                    && final(flow).may() == #[trigger] behind(old(flow).may(), s),
+                    && final(flow).may() == #[trigger] behind(old(flow).may(), s)
+                    && gives_order(*call, s, final(flow).cols.kept().2),
     )]
     pub(in crate::cql) fn sort_entry(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
         proof_decl! { let ghost was = flow.may(); }
@@ -70,7 +73,8 @@ impl Lowerer<'_> {
                 && staged(*final(flow))
                 && exists|s: Stage|
                     sort_means(old(self).query@, old(flow).cols.layout(), *call, old(self).depth as nat, s, final(flow).cols.layout())
-                        && final(flow).may() == #[trigger] behind(old(flow).may(), s),
+                        && final(flow).may() == #[trigger] behind(old(flow).may(), s)
+                    && gives_order(*call, s, final(flow).cols.kept().2),
     )]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
     fn sort_proved(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) -> bool {
@@ -92,6 +96,7 @@ impl Lowerer<'_> {
                         in_any_order(lost, sorted_by(by, limit)),
                     );
                 let s = in_any_order(lost, sorted_by(by, limit));
+                assert(gives_order(*call, s, lost));
                 assert(sort_means(query, before, *call, depth, s, flow.cols.layout()));
                 lemma_behind_closed(was, s);
                 assert(flow.may() == behind(was, s));
@@ -115,6 +120,7 @@ impl Lowerer<'_> {
                         in_any_order(lost, tabled_by(fields, by, limit)),
                     );
                 let s = in_any_order(lost, tabled_by(fields, by, limit));
+                assert(gives_order(*call, s, lost));
                 assert(sort_means(query, before, *call, depth, s, flow.cols.layout()));
                 lemma_behind_closed(was, s);
                 assert(flow.may() == behind(was, s));

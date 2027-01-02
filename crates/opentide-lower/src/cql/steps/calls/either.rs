@@ -47,6 +47,8 @@ use super::super::super::meaning::{Asked, args_of, field, is_number};
 #[cfg(verus_keep_ghost)]
 use super::super::super::seen::one_string;
 #[cfg(verus_keep_ghost)]
+use super::super::super::stages::read::kept_order::{gives_order, in_its_order};
+#[cfg(verus_keep_ghost)]
 use super::super::super::stages::read::orders::{
     all_dated, dated, ended, ends_asked, held_times, in_any_order, least_limit, limit_given, plain,
     sort_means,
@@ -599,7 +601,8 @@ impl Lowerer<'_> {
                 && staged(*final(flow))
                 && exists|s: Stage|
                     (sort_means(old(self).query@, old(flow).cols.layout(), *call, old(self).depth as nat, s, final(flow).cols.layout()) || is_box(s))
-                        && final(flow).may() == #[trigger] behind(old(flow).may(), s),
+                        && final(flow).may() == #[trigger] behind(old(flow).may(), s)
+                    && gives_order(*call, s, final(flow).cols.kept().2),
     )]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
     #[expect(clippy::too_many_lines, reason = "much of it is the proof")]
@@ -745,6 +748,11 @@ impl Lowerer<'_> {
         proof! {
             let newest = call.name@ == "tail"@;
             let s = in_any_order(false, ended(newest, n));
+            reveal_strlit("sort");
+            reveal_strlit("table");
+            reveal_strlit("top");
+            assert("head"@.len() == 4 && "table"@.len() == 5 && "top"@.len() == 3 && "sort"@[0] == 's' && "head"@[0] == 'h' && "tail"@[0] == 't');
+            assert(gives_order(*call, s, false));
             let made = behind(was, s);
             assert forall|g: Ground, after: Events| #[trigger] flow.may()(g, after) implies made(
                 g,

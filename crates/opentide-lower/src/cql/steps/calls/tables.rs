@@ -391,8 +391,10 @@ impl Lowerer<'_> {
                 plan: None,
                 columns: None,
                 at: self.s.place(at),
+                text: self.query.to_owned(),
                 base: self.base,
-                call: call.at,
+                call: cloned_call(call),
+                depth: self.depth,
             };
             proof_decl! { let ghost (was, one) = (*self, (name, table)); }
             self.tables.insert(name, table);
@@ -595,8 +597,10 @@ impl Lowerer<'_> {
             plan: Some(rows),
             columns: Some(include),
             at: self.s.place(at),
+            text: self.query.to_owned(),
             base: self.base,
-            call: call.at,
+            call: cloned_call(call),
+            depth: self.depth,
         };
         let name = name.clone();
         proof_decl! { let ghost (kept_as, one) = (*self, (name, table)); }

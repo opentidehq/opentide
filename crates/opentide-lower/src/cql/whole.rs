@@ -20,9 +20,9 @@
 //!   the order of may leave them in any;
 //! - that a search without an aggregate shows its newest 200 events: a filter alert takes them
 //!   all, and the module says so as a bound;
-//! - that an order is kept until a stage reads it: what is said of `sort()` and `top()` lets their
-//!   rows stand in any order, so a module that forgot an order before a stage that goes by it, as
-//!   `accumulate()` and `neighbor()` do, would meet this. `head()` and `tail()` go by the time;
+//! - that an order is kept until a stage reads it, where both are in the query of a join, in a
+//!   branch of `case` or in a function of `groupBy()`. For the stages of the query itself, and of
+//!   the saved searches it calls, it is said (`order_kept`);
 //! - two events whose values are the same under other names, where LogScale is asked of values
 //!   alone: a group of a free-text search behind a stage that changed the event, and `split()` of
 //!   an array with more elements than are read, get one answer for both;
@@ -74,6 +74,8 @@ use super::stages::read::chain::{
 };
 #[cfg(verus_keep_ghost)]
 use super::stages::read::joins::read_as;
+#[cfg(verus_keep_ghost)]
+use super::stages::read::kept_order::chain_keeps_order;
 #[cfg(verus_keep_ghost)]
 use super::stages::{Event, Events};
 #[cfg(verus_keep_ghost)]
@@ -139,7 +141,14 @@ pub open spec fn answers(m: means::Module, query: Text) -> bool {
     &&& m.plans.contains_key("main"@)
     &&& exists|stages: Seq<Stage>, cols: Layout| #[trigger]
         reads_chain(step_means(query, 0), first_layout(), read_as(query).steps@, stages, cols)
-            && gives_result(m, query, stages, cols)
+            && gives_result(m, query, stages, cols) && order_kept(query, stages)
+}
+
+/// Whether no stage reads an order that the module has forgotten: a stage that gives one
+/// gives it where a later one reads it ([`chain_keeps_order`]).
+pub open spec fn order_kept(query: Text, stages: Seq<Stage>) -> bool {
+    exists|lost: bool| #[trigger]
+        chain_keeps_order(query, 0, read_as(query).steps@, stages, false, lost)
 }
 
 // ---- That it is about something
@@ -415,6 +424,7 @@ proof fn lemma_answers(
             stages,
             s.cols,
         ),
+        order_kept(s.query, stages),
     ensures
         answers(m, s.query),
 {
@@ -479,6 +489,7 @@ impl Lowerer<'_> {
             let ghost stages = choose|said: Seq<Stage>| {
                 &&& #[trigger] reads_chain(step_means(query, 0), first_layout(), pipeline.steps@, said, flow.cols.layout())
                 &&& flow.may() == one_after_another(searched(query, first_layout()), said)
+                &&& chain_keeps_order(query, 0, pipeline.steps@, said, false, flow.cols.kept().2)
             };
             let ghost names = self.plans();
             let ghost shape = flow.shape(query);
