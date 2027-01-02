@@ -260,6 +260,9 @@ pub(super) enum Read {
 pub(super) struct Stage {
     /// Where it is.
     pub(super) at: At,
+    /// Where it starts once the macros are expanded, which no two stages of a search share. What
+    /// is open of one stage goes by it.
+    pub(super) starts: u64,
     /// Its command, in small letters. A search without the word has its first
     /// term here, and a macro its call.
     pub(super) name: String,

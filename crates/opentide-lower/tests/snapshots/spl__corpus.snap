@@ -1,27 +1,26 @@
 ---
 source: crates/opentide-lower/tests/languages/../common/mod.rs
 ---
-270 queries: 133 with neither, 129 with a box, 8 with an open value
+270 queries: 133 with neither, 132 with a box, 5 with an open value
     17  box tstats (unsupported)
     14  box `security_content_ctime` (unresolved)
     13  box `drop_dm_object_name` (unresolved)
     13  box search (unsupported)
      8  box streamstats (unsupported)
      8  box timechart (unsupported)
+     7  box lookup (unsupported)
      6  box inputlookup (unsupported)
      6  box spath (unsupported)
      6  box tojson (unsupported)
      5  box foreach (unsupported)
      4  box `sysmon` (unresolved)
      4  box eventstats (unsupported)
-     4  box lookup (unsupported)
      4  open spl:mvexpand
      3  box eval (unsupported)
      3  box fillnull (unsupported)
      3  box rename (unsupported)
      3  box stats (unsupported)
      3  box transaction (unsupported)
-     3  open spl:lookup
      2  box `powershell` (unresolved)
      2  box `probe_search` (unresolved)
      2  box addtotals (unsupported)

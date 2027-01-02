@@ -110,6 +110,7 @@ mod extracted;
 mod extracted_said;
 mod filed;
 mod filled;
+mod filled_all;
 #[cfg(verus_keep_ghost)]
 mod firsts;
 mod flattened;
@@ -134,10 +135,20 @@ mod mapped;
 #[cfg(verus_keep_ghost)]
 pub mod meaning;
 mod mixed;
+#[cfg(verus_keep_ghost)]
+mod mixed_hex;
+#[cfg(verus_keep_ghost)]
+mod mixed_keys;
+#[cfg(verus_keep_ghost)]
+mod mixed_kinds;
+#[cfg(verus_keep_ghost)]
+mod mixed_said;
+mod mixed_typed;
 mod names;
 mod nested;
 #[cfg(verus_keep_ghost)]
 mod nested_said;
+mod opened_by;
 mod paired;
 #[cfg(verus_keep_ghost)]
 mod paired_said;
@@ -191,6 +202,7 @@ mod staged;
 mod stages;
 mod started;
 mod statistics;
+mod stays;
 #[cfg(verus_keep_ghost)]
 mod stopped;
 mod table;

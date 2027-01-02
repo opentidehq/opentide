@@ -35,11 +35,23 @@ pub open spec fn place_name() -> Text {
     "$index"@
 }
 
+/// The column that says how many rows have the field before an `mvexpand`.
+pub open spec fn have_name() -> Text {
+    "$have"@
+}
+
+/// Whether a row says how many rows have the field: more than none where `some` has it.
+pub open spec fn have_said(row: Record, some: bool) -> bool {
+    at(row, have_name()) matches Value::Int(k) && k >= 0 && (k > 0) == some
+}
+
 pub proof fn lemma_names()
     ensures
         row_name() != place_name(),
         is_own(row_name()) && is_own(place_name()),
         !is_read(row_name()) && !is_read(place_name()),
+        have_name() != row_name() && have_name() != place_name(),
+        is_own(have_name()) && !is_read(have_name()),
 {
     reveal_strlit("$row");
     reveal_strlit("$index");
@@ -47,6 +59,9 @@ pub proof fn lemma_names()
     reveal_strlit("$arrived");
     assert("$row"@.len() == 4 && "$index"@.len() == 6 && "$time"@.len() == 5);
     assert("$arrived"@.len() == 8);
+    reveal_strlit("$have");
+    assert("$have"@.len() == 5);
+    assert("$have"@[1] != "$time"@[1]);
 }
 
 // ---- Rows with a number and a place
@@ -494,6 +509,7 @@ proof fn lemma_opened_row(
             &&& is_plain_row(row)
             &&& is_at(row, j, i)
             &&& is_at(out, j, i)
+            &&& at(row, have_name()) == at(t.row, have_name())
             &&& row_alike(out, put(t.row, c, x))
         }),
 {
@@ -535,6 +551,9 @@ proof fn lemma_opened_row(
     lemma_reads_itself(row, c);
     lemma_reads_itself(row, place_name());
     lemma_reads_itself(row, row_name());
+    lemma_reads_itself(row, have_name());
+    lemma_reads_itself(t.row, have_name());
+    assert(cell(row, have_name()) == cell(t.row, have_name()));
     assert(at(row, c) == x);
     let y = or_else(x, other);
     let out = filled(c, set, other)(row);
@@ -695,7 +714,8 @@ pub proof fn lemma_rows(
     assert forall|j: int| 0 <= j < rows.len() implies are_alike(#[trigger] pieces[j], said[j]) && (
     forall|i: int| 0 <= i < pieces[j].len() ==> is_at(#[trigger] pieces[j][i], 1 + j, i)) by {
         assert(opens(was[j], c));
-        lemma_numbered_opens(was[j], c, j + 1, most, other);
+        lemma_names();
+        lemma_numbered_opens(was[j], c, row_name(), j + 1, most, other);
         lemma_one_row(rows[j], c, set, other, most, j + 1);
         assert(pieces[j] == g(f(rows[j])));
         lemma_alike_follow(pieces[j], given_by(rows[j].row, c, most, other), said[j]);
@@ -705,8 +725,9 @@ pub proof fn lemma_rows(
 }
 
 /// The rows that a node opens of a table whose rows are numbered have a number and a place.
-pub proof fn lemma_opened_rows(rows: Tuples, c: Text, was: Seq<Record>)
+pub proof fn lemma_opened_rows(rows: Tuples, c: Text, was: Seq<Record>, some: bool)
     requires
+        forall|j: int| 0 <= j < was.len() ==> have_said(#[trigger] was[j], some),
         is_read(c),
         rows.len() == was.len(),
         forall|j: int| 0 <= j < was.len() ==> opens(#[trigger] was[j], c),
@@ -720,7 +741,7 @@ pub proof fn lemma_opened_rows(rows: Tuples, c: Text, was: Seq<Record>)
         forall|k: int|
             0 <= k < spread(rows, opening(c)).len() ==> has_place(
                 (#[trigger] spread(rows, opening(c))[k]).row,
-            ),
+            ) && have_said(spread(rows, opening(c))[k].row, some),
 {
     hide(opens);
     hide(filled);
@@ -728,7 +749,8 @@ pub proof fn lemma_opened_rows(rows: Tuples, c: Text, was: Seq<Record>)
     let o = opening(c);
     let out = spread(rows, o);
     lemma_spread_whence(rows, o);
-    assert forall|k: int| 0 <= k < out.len() implies has_place((#[trigger] out[k]).row) by {
+    assert forall|k: int| 0 <= k < out.len() implies has_place((#[trigger] out[k]).row)
+        && have_said(out[k].row, some) by {
         assert(from_one(rows, o, k));
         let (j, i) = choose|j: int, i: int|
             0 <= j < rows.len() && 0 <= i < count(rows[j], o) && out[k] == #[trigger] row_at(
@@ -741,7 +763,9 @@ pub proof fn lemma_opened_rows(rows: Tuples, c: Text, was: Seq<Record>)
         assert(is_flat(one(other))) by {
             assert(listed(other) =~= seq![other]);
         }
-        lemma_numbered_opens(was[j], c, j + 1, 0, other);
+        lemma_names();
+        assert(have_said(was[j], some));
+        lemma_numbered_opens(was[j], c, row_name(), j + 1, 0, other);
         lemma_how_many(rows[j], c);
         lemma_opened_row(rows[j], c, seq![(c, formal::Json::Null)], other, i, j + 1);
     }
@@ -753,7 +777,7 @@ pub open spec fn has_place(row: Record) -> bool {
 }
 
 /// Rows that are alike rows that are alike others are alike these.
-proof fn lemma_alike_follow(a: Seq<Record>, b: Seq<Record>, c: Seq<Record>)
+pub proof fn lemma_alike_follow(a: Seq<Record>, b: Seq<Record>, c: Seq<Record>)
     requires
         are_alike(a, b),
         are_alike(b, c),
@@ -765,30 +789,77 @@ proof fn lemma_alike_follow(a: Seq<Record>, b: Seq<Record>, c: Seq<Record>)
     }
 }
 
+/// Rows with a number of the lowering's own give what they give without.
+pub proof fn lemma_counted_rows(
+    was: Seq<Record>,
+    with_count: Seq<Record>,
+    c: Text,
+    most: nat,
+    other: Value,
+    some: bool,
+)
+    requires
+        is_read(c),
+        is_flat(one(other)),
+        with_count.len() == was.len(),
+        forall|j: int| 0 <= j < was.len() ==> opens(#[trigger] was[j], c),
+        forall|j: int|
+            0 <= j < was.len() ==> have_said(#[trigger] with_count[j], some) && with_count[j]
+                == with(was[j], have_name(), at(with_count[j], have_name())),
+    ensures
+        forall|j: int| 0 <= j < with_count.len() ==> opens(#[trigger] with_count[j], c),
+        are_alike(
+            with_count.map_values(|row: Record| given_by(row, c, most, other)).flatten(),
+            was.map_values(|row: Record| given_by(row, c, most, other)).flatten(),
+        ),
+{
+    hide(opens);
+    hide(given_by);
+    let h = |row: Record| given_by(row, c, most, other);
+    let (a, b) = (with_count.map_values(h), was.map_values(h));
+    assert forall|j: int| 0 <= j < was.len() implies opens(#[trigger] with_count[j], c)
+        && are_alike(a[j], b[j]) by {
+        lemma_names();
+        assert(have_said(with_count[j], some));
+        assert(opens(was[j], c));
+        let k = at(with_count[j], have_name())->Int_0;
+        lemma_numbered_opens(was[j], c, have_name(), k, most, other);
+    }
+    assert forall|j: int| 0 <= j < a.len() implies are_alike(#[trigger] a[j], b[j]) by {
+        assert(opens(with_count[j], c));
+    }
+    lemma_alike_tables(a, b);
+}
+
 /// A row with a number gives the rows that it gives without.
-proof fn lemma_numbered_opens(row: Record, c: Text, j: int, most: nat, other: Value)
+proof fn lemma_numbered_opens(row: Record, c: Text, name: Text, j: int, most: nat, other: Value)
     requires
         opens(row, c),
         is_read(c),
+        is_own(name),
+        !is_read(name),
         is_flat(one(other)),
     ensures
         ({
-            let t = with(row, row_name(), Value::Int(j));
+            let t = with(row, name, Value::Int(j));
             &&& opens(t, c)
-            &&& at(t, row_name()) == Value::Int(j)
+            &&& at(t, name) == Value::Int(j)
+            &&& name != have_name() ==> at(t, have_name()) == at(row, have_name())
             &&& are_alike(given_by(t, c, most, other), given_by(row, c, most, other))
         }),
 {
-    lemma_names();
     let v = Value::Int(j);
-    let t = with(row, row_name(), v);
+    let t = with(row, name, v);
     assert(is_flat(one(v))) by {
         assert(listed(v) =~= seq![v]);
     }
-    lemma_written(row, row_name(), v);
+    lemma_written(row, name, v);
     lemma_reads_itself(t, c);
     lemma_reads_itself(row, c);
-    lemma_reads_itself(t, row_name());
+    lemma_reads_itself(t, name);
+    lemma_names();
+    lemma_reads_itself(t, have_name());
+    lemma_reads_itself(row, have_name());
     let (a, b) = (given_by(t, c, most, other), given_by(row, c, most, other));
     assert(at(t, c) == at(row, c));
     let items = listed(at(row, c));

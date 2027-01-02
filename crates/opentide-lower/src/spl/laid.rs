@@ -40,8 +40,8 @@ use super::looked_said::{looks_of, texts_after};
 use super::meaning::stages::joined::file_cols;
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::rows::{
-    conversions, converted_layout, eval_layout, group_names, rename_items, rename_layout,
-    texts_written,
+    conversions, converted_layout, eval_layout, group_names, known_names, rename_items,
+    rename_layout, texts_written,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::shown_only;
@@ -120,7 +120,11 @@ pub(in crate::spl) open spec fn stats_layout(
 /// The columns after a `top` or a `rare` that shows the share: the values, their count and their
 /// share, which stands for a while as how many rows there are.
 pub(in crate::spl) open spec fn share_layout(cols: Layout, asks: Ranked) -> Layout {
-    stats_layout(beside_cols(cols, Seq::empty(), all_asks(asks), 1), asks.fields, part_asks(asks))
+    stats_layout(
+        beside_cols(cols, Seq::empty(), all_asks(asks), 1),
+        asks.by + asks.fields,
+        part_asks(asks),
+    )
 }
 
 /// The columns after a stage that [`lays_out`] names, where those before it are `cols`.
@@ -133,7 +137,15 @@ pub(in crate::spl) open spec fn cols_next(cols: Layout, of: Stage) -> Layout {
             minus,
             texts_of(names@),
         ),
-        Does::Fill(Some(names)) => texts_written(cols, texts_of(names@), false),
+        Does::Fill(Some(names)) => texts_written(
+            cols,
+            if names@.len() > 0 {
+                texts_of(names@)
+            } else {
+                known_names(cols)
+            },
+            false,
+        ),
         Does::Rename(Some(pairs)) => rename_layout(
             cols,
             rename_items(pairs@),

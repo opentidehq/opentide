@@ -5,9 +5,7 @@
 //! - `_time` where it is no column, and `_indextime`;
 //! - a column of times but `_time`, whose values the lowering makes texts before it;
 //! - a field that the table cannot have, as it lists its columns and this is none of them;
-//! - a row whose field holds a list within a list;
-//! - a row without the field, where the search makes it known that the table has the column, in a
-//!   run that gives it no value: the lowering gives it an empty text, as was measured.
+//! - a row whose field holds a list within a list.
 //!
 //! Only ghost code: a normal build has none of it.
 use opentide_semantics::env::Table as Tuples;
@@ -29,20 +27,20 @@ use super::flows::{
 use super::held::{Whole, is_flat};
 use super::mapped::{maps, no_names};
 use super::meaning::stages::rows::{
-    at, expanded, expanded_missing, mvexpand_command, option, options_in, put, same_row, same_rows,
-    whole,
+    at, expanded, expanded_column, expanded_missing, has_column, mvexpand_command, option,
+    options_in, put, same_row, same_rows, some_has, stays_name, whole,
 };
 use super::meaning::stages::{Flow, Searched, command, on_row};
-use super::meaning::{
-    self, Layout, can_hold, column_of, is_of, known_of, may_have, open_name, place_of,
-};
+use super::meaning::{self, Layout, can_hold, column_of, is_of, known_of, may_have, place_of};
 use super::pins::{
     field_json, is_held, is_read, lemma_alike_row, lemma_held_keys, lemma_places_read,
     lemma_set_row, row_alike, set_layout,
 };
 use super::plain::{Does, Stage};
 use super::renamed::lemma_known_held;
-use super::spread_read::{lemma_nodes_give, numbers, opener, spread_from};
+use super::spread_read::{
+    is_counted_row, left_of, lemma_nodes_give, numbers, opener, spread_from, spread_said_of,
+};
 use super::spread_said::{
     are_alike, given_by, has_place, in_line, is_early, lemma_one_way, opens, or_else, place_name,
     places, row_name, up,
@@ -54,7 +52,7 @@ use crate::made::nodes::is_node;
 use crate::made::{says, says_plan};
 use crate::tested::asking;
 use crate::told::plans::{Ground, ground, has_plans, lemma_table_less, table_of};
-use crate::told::{true_when, worth};
+use crate::told::{second, true_when, worth};
 use opentide_semantics::algebra::values::lemma_two_to;
 use opentide_semantics::test::compare;
 
@@ -80,36 +78,15 @@ pub(in crate::spl) open spec fn told_spread(cols: Layout, of: Stage, name: Text)
     &&& may_have(cols, name)
 }
 
-/// Whether the run gives an empty text to a row without the field.
-pub(in crate::spl) open spec fn gives_empty(e: opentide_semantics::env::Env) -> bool {
-    (e.opened)(open_name("mvexpand"@)).nth == 1
-}
-
 /// Whether the rows that a row gives are told of.
 #[verifier::opaque]
-pub(in crate::spl) open spec fn spread_in_reach(
-    s: Searched,
-    cols: Layout,
-    name: Text,
-    row: Record,
-) -> bool {
-    &&& opens(row, column_of(name))
-    &&& column_of(name) != "_time"@ && cols.known.contains_key(name) && at(
-        row,
-        column_of(name),
-    ) is Missing ==> gives_empty(s.env) && is_of(cols.known[name].kind, Value::Str(Seq::empty()))
+pub(in crate::spl) open spec fn spread_in_reach(name: Text, row: Record) -> bool {
+    opens(row, column_of(name))
 }
 
-// ---- The value of a row without the field
-/// What the lowering gives it: nothing where it is `_time`, an empty text where the column is
-/// known, and else what the run says.
-pub(in crate::spl) open spec fn left_with(place: Text, known: bool) -> spec_fn(Ground) -> Value {
-    |g: Ground|
-        if place != "_time"@ && (known || gives_empty(g.env)) {
-            Value::Str(Seq::empty())
-        } else {
-            Value::Missing
-        }
+/// Whether the run says that the field stays a column with no value in it.
+pub(in crate::spl) open spec fn stays_open(starts: u64, name: Text) -> spec_fn(Ground) -> bool {
+    |g: Ground| second(g.env, stays_name("mvexpand"@, starts, name))
 }
 
 // ---- The test of the limit
@@ -173,14 +150,71 @@ pub(in crate::spl) proof fn lemma_early(
     }
 }
 
+/// The test of the count is so where it is more than none.
+#[verifier::spinoff_prover]
+pub(in crate::spl) proof fn lemma_counted_test(
+    w: World,
+    here: opentide_semantics::env::Scope,
+    test: Predicate,
+    of: Term,
+    given: Term,
+    k: int,
+    name: Text,
+)
+    requires
+        asks(test.formal(), of.formal(), Op::Gt, given.formal()),
+        reads(of, name),
+        worth(w, given, here, Value::Int(0)),
+        super::cells::is_plain_row(here.row),
+        at(here.row, name) == Value::Int(k),
+    ensures
+        true_when(w, test, here, k > 0),
+{
+    let u = at(here.row, name);
+    let b = Value::Int(0);
+    lemma_reads_itself(here.row, name);
+    lemma_one_twice(cell(here.row, name));
+    assert(worth(w, of, here, u));
+    lemma_asked(test.formal(), of.formal(), Op::Gt, given.formal());
+    lemma_one_test(
+        w,
+        here,
+        test.formal(),
+        of,
+        given,
+        Op::Gt,
+        means::Op::Gt,
+        Case::Exact,
+        None,
+        false,
+        u,
+        b,
+    );
+    lemma_two_to(1074, 0);
+    let unit = opentide_semantics::value::two_to(1074);
+    assert(k * unit > 0 * unit <==> k > 0) by (nonlinear_arith)
+        requires
+            unit >= 1,
+    ;
+    assert(listed(one(u)) =~= seq![u]);
+    let said = compare(w.env, w.module.tokenizers, asking(means::Op::Gt, Case::Exact, None), u, b);
+    assert(said is True == (k > 0));
+    if k > 0 {
+        assert(compare(
+            w.env,
+            w.module.tokenizers,
+            asking(means::Op::Gt, Case::Exact, None),
+            listed(one(u))[0],
+            b,
+        ) is True);
+    }
+}
+
 // ---- Each row
 /// The columns after an `mvexpand`.
 pub(in crate::spl) open spec fn spread_cols(cols: Layout, name: Text) -> Layout {
     if cols.known.contains_key(name) {
-        Layout {
-            known: cols.known.insert(name, Column { list: false, ..known_of(cols, name) }),
-            ..cols
-        }
+        Layout { known: cols.known.insert(name, expanded_column(known_of(cols, name))), ..cols }
     } else {
         cols
     }
@@ -242,14 +276,14 @@ proof fn lemma_given_row(g: Ground, of: Whole, cols: Layout, name: Text, row: Re
         (name == "_time"@ ==> cols.clock is Column),
         name != "_indextime"@,
         may_have(cols, name),
-        is_held(Column { list: false, ..known_of(cols, name) }, x),
+        is_held(expanded_column(known_of(cols, name)), x),
     ensures
         is_row(g, of, spread_cols(cols, name), with(row, column_of(name), x)),
         row_alike(with(row, column_of(name), x), put(row, column_of(name), x)),
 {
     let c = column_of(name);
     if cols.known.contains_key(name) {
-        let column = Column { list: false, ..known_of(cols, name) };
+        let column = expanded_column(known_of(cols, name));
         lemma_set_row(g, of, cols, row, name, column, x);
         assert(set_layout(cols, name, column) =~= spread_cols(cols, name));
     } else {
@@ -271,10 +305,7 @@ proof fn lemma_each_held(g: Ground, of: Whole, cols: Layout, name: Text, row: Re
         0 <= i < listed(at(row, column_of(name))).len(),
         !(at(row, column_of(name)) is Missing),
     ensures
-        is_held(
-            Column { list: false, ..known_of(cols, name) },
-            listed(at(row, column_of(name)))[i],
-        ),
+        is_held(expanded_column(known_of(cols, name)), listed(at(row, column_of(name)))[i]),
 {
     let v = at(row, column_of(name));
     lemma_known_held(g, of, cols, row, name);
@@ -300,47 +331,40 @@ proof fn lemma_gives(
     name: Text,
     row: Record,
     most: nat,
-    known: bool,
+    some: bool,
 )
     requires
         is_row(g, of, cols, row),
         cols.elements == Map::<Text, Text>::empty(),
         (name == "_time"@ ==> cols.clock is Column),
+        name != "_time"@ ==> !(known_of(cols, name).kind is Time),
         name != "_indextime"@,
         may_have(cols, name),
-        known ==> cols.known.contains_key(name),
-        spread_in_reach(asks_of(g, of), cols, name, row),
+        spread_in_reach(name, row),
     ensures
-        given_by(row, column_of(name), most, left_with(column_of(name), known)(g)) == expanded(
-            asks_of(g, of),
+        given_by(row, column_of(name), most, expanded_missing(some, column_of(name))) == expanded(
+            some,
             column_of(name),
             most,
             row,
         ),
         forall|i: int|
-            0 <= i < given_by(
-                row,
-                column_of(name),
-                most,
-                left_with(column_of(name), known)(g),
-            ).len() ==> is_like(
+            0 <= i < expanded(some, column_of(name), most, row).len() ==> is_like(
                 g,
                 of,
                 spread_cols(cols, name),
-                #[trigger] given_by(
-                    row,
-                    column_of(name),
-                    most,
-                    left_with(column_of(name), known)(g),
-                )[i],
+                #[trigger] expanded(some, column_of(name), most, row)[i],
             ),
 {
     reveal(spread_in_reach);
-    let (c, other) = (column_of(name), left_with(column_of(name), known)(g));
+    let (c, other) = (column_of(name), expanded_missing(some, column_of(name)));
     let said = given_by(row, c, most, other);
+    assert(said =~= expanded(some, c, most, row));
     if at(row, c) is Missing {
-        assert(other == expanded_missing(asks_of(g, of), c));
-        assert(is_held(Column { list: false, ..known_of(cols, name) }, other)) by {
+        assert(is_held(expanded_column(known_of(cols, name)), other)) by {
+            reveal_strlit("_time");
+            reveal_strlit("");
+
             assert(listed(other) =~= seq![other]);
             assert(one(other) == other);
         }
@@ -359,7 +383,6 @@ proof fn lemma_gives(
             assert(said[i] == put(row, c, items[i]));
         }
     }
-    assert(said =~= expanded(asks_of(g, of), c, most, row));
 }
 
 /// Whether a row is like one that an expression may be asked of.
@@ -444,7 +467,6 @@ proof fn lemma_allowed(
     first: bool,
     name: Text,
     most: nat,
-    known: bool,
     order: Running,
     may: spec_fn(Ground, Flow) -> bool,
     g: Ground,
@@ -455,17 +477,12 @@ proof fn lemma_allowed(
         told_spread(cols, of, name),
         most_of(of) == Some(most),
         cols.elements == Map::<Text, Text>::empty(),
-        known ==> cols.known.contains_key(name),
         reached(me.whole(), cols, of, may),
         by_its_place(order),
-        spread_from(
-            me.whole(),
-            cols,
-            column_of(name),
-            most,
-            left_with(column_of(name), known),
-            may,
-        )(g, rows),
+        spread_from(me.whole(), cols, column_of(name), most, may, stays_open(of.starts, name))(
+            g,
+            rows,
+        ),
     ensures
         flowing(
             g,
@@ -482,31 +499,30 @@ proof fn lemma_allowed(
     hide(row_alike);
     hide(in_line);
     reveal(told_spread);
-    let (whole, c, other, to) = (
-        me.whole(),
-        column_of(name),
-        left_with(column_of(name), known)(g),
-        spread_cols(cols, name),
-    );
+    let (whole, c, to) = (me.whole(), column_of(name), spread_cols(cols, name));
     let s = asks_of(g, whole);
+    let stay = stays_open(of.starts, name)(g);
     let out = rows.map_values(|t: Tuple| t.row);
-    let f = |row: Record| given_by(row, c, most, left_with(column_of(name), known)(g));
     let was = choose|was: Flow| #[trigger]
         may(g, was) && was.cols == cols && rows_in(g, whole, was) && in_line(out, 1) && are_alike(
             out,
-            was.rows.map_values(f).flatten(),
+            spread_said_of(was.rows, c, most, stay),
         );
+    let some = some_has(was.rows, c) || stay;
+    assert(some == has_column(s, of, "mvexpand"@, was.rows, c, name));
+    let f = |row: Record| given_by(row, c, most, expanded_missing(some, c));
     let pieces = was.rows.map_values(f);
+    assert(spread_said_of(was.rows, c, most, stay) == pieces.flatten());
     let like = |row: Record| is_like(g, whole, to, row);
     assert forall|j: int| 0 <= j < was.rows.len() implies #[trigger] pieces[j] == expanded(
-        s,
+        some,
         c,
         most,
         was.rows[j],
     ) && forall|i: int| 0 <= i < pieces[j].len() ==> like(#[trigger] pieces[j][i]) by {
         assert(is_row(g, whole, cols, was.rows[j]));
         assert(in_reach(s, cols, of, was.rows[j]));
-        lemma_gives(g, whole, cols, name, was.rows[j], most, known);
+        lemma_gives(g, whole, cols, name, was.rows[j], most, some);
     }
     lemma_all_flat(pieces, like);
     let said = pieces.flatten();
@@ -538,7 +554,7 @@ proof fn lemma_allowed(
         let after = flow_in(to, rows, found);
         assert(after.rows == out);
         assert(place_of(cols, name) == c);
-        assert(was.rows.map_values(|row: Record| expanded(s, c, most, row)) =~= pieces);
+        assert(was.rows.map_values(|row: Record| expanded(some, c, most, row)) =~= pieces);
         assert(same_rows(to, after.rows, said));
         if let Does::Mvexpand(field) = of.does {
             assert(mvexpand_command(s, of, field, first, was, after));
@@ -574,7 +590,6 @@ pub(in crate::spl) proof fn lemma_spread(
     first: bool,
     name: Text,
     most: nat,
-    known: bool,
     a: opentide_semantics::json::Json,
     b: opentide_semantics::json::Json,
     d: opentide_semantics::json::Json,
@@ -585,9 +600,8 @@ pub(in crate::spl) proof fn lemma_spread(
         of.does matches Does::Mvexpand(Some(n)) && n@ == name,
         told_spread(cols_of(from), of, name),
         most_of(of) == Some(most),
-        known ==> cols_of(from).known.contains_key(name),
         from.order is By,
-        numbers(a, from.plan.formal(), keys_of(from.order)),
+        numbers(a, from.plan.formal(), keys_of(from.order), column_of(name)),
         is_node(b, "expand"@, opener(a, column_of(name))),
         most == 0 ==> d == b,
         most > 0 ==> forall|p: means::Plan| #[trigger]
@@ -604,13 +618,13 @@ pub(in crate::spl) proof fn lemma_spread(
             ),
         maps(to.plan.formal(), d, seq![(column_of(name), value.formal())], None, no_names()),
         forall|w: World, here: opentide_semantics::env::Scope|
-            has_plans(w, names(me)) && super::cells::is_plain_row(here.row) ==> #[trigger] worth(
+            has_plans(w, names(me)) && is_counted_row(here.row) ==> #[trigger] worth(
                 w,
                 value,
                 here,
                 or_else(
                     at(here.row, column_of(name)),
-                    left_with(column_of(name), known)(ground(w)),
+                    left_of(here.row, column_of(name), stays_open(of.starts, name)(ground(w))),
                 ),
             ),
         cols_of(to) == spread_cols(cols_of(from), name),
@@ -620,12 +634,8 @@ pub(in crate::spl) proof fn lemma_spread(
 {
     lemma_goes_on_itself(me);
     let (whole, cols, all, c) = (me.whole(), cols_of(from), names(me), column_of(name));
-    let other = left_with(c, known);
     lemma_places_read(cols);
     assert(is_read(c));
-    assert forall|g: Ground| is_flat(one(#[trigger] other(g))) by {
-        assert(listed(other(g)) =~= seq![other(g)]);
-    }
     assert forall|may: spec_fn(Ground, Flow) -> bool| #[trigger]
         flows(me, from, may) && reached(whole, cols, of, may) implies flows(
         me,
@@ -644,6 +654,7 @@ pub(in crate::spl) proof fn lemma_spread(
             may(g, f) && f.cols == cols && 0 <= i < f.rows.len() implies opens(f.rows[i], c) by {
             assert(in_reach(asks_of(g, whole), cols, of, f.rows[i]));
             reveal(spread_in_reach);
+            assert(spread_in_reach(name, f.rows[i]));
         }
         lemma_nodes_give(
             all,
@@ -661,18 +672,18 @@ pub(in crate::spl) proof fn lemma_spread(
             most,
             test,
             value,
-            other,
+            stays_open(of.starts, name),
         );
         let more = given(whole, of, first, may);
         let (one_way, next) = (
-            spread_from(whole, cols, c, most, other, may),
+            spread_from(whole, cols, c, most, may, stays_open(of.starts, name)),
             as_told(whole, cols_of(to), to.order, by_place(), more),
         );
         assert forall|g: Ground, rows: Tuples| #[trigger] one_way(g, rows) implies next(
             g,
             rows,
         ) by {
-            lemma_allowed(me, cols, of, first, name, most, known, to.order, may, g, rows);
+            lemma_allowed(me, cols, of, first, name, most, to.order, may, g, rows);
         }
         lemma_table_less(to.plan.formal(), all, one_way, next);
         lemma_place_known(me, to.order);

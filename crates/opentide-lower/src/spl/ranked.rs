@@ -1,13 +1,14 @@
 //! `top` and `rare`.
 //!
 //! What is proved: the values that are there most, or least, with how many rows each has, in an
-//! order that Splunk allows (the meaning's `ranking`), and without a `by` the share of each
-//! ([`super::ranked_share`]). With a limit and a `by`, the first of each `by`
+//! order that Splunk allows (the meaning's `ranking`), and the share of each, of the rows of its
+//! `by` ([`super::ranked_share`]). With a limit and a `by`, the first of each `by`
 //! ([`super::ranked_each`]).
 //!
 //! Left out of what is said, by name ([`told_top`]):
-//! - a stage that shows the share (`percent`), as one does without `showperc=f`, beside a `by`,
-//!   and a `percentfield` that [`super::ranked_share`] leaves out;
+//! - a stage that shows the share (`percent`), as one does without `showperc=f`, with `_time` or
+//!   `_indextime` as a field of `by` that may hold a list, and a `percentfield` that
+//!   [`super::ranked_share`] leaves out;
 //! - one that does not show the count;
 //! - a limit above 32 bits;
 //! - a field that holds a time, and a `countfield` with a `*`.
@@ -58,6 +59,12 @@ use super::meaning::stages::statistics::{
 use super::meaning::stages::{Flow, Searched, command};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{Layout, column_of, known_of, place_of};
+#[cfg(verus_keep_ghost)]
+use super::opened_by::{
+    are_openable, lemma_open_cols, lemma_opened_from, lemma_ranking_back, open_cols, opened_may,
+    opens_tables, same_counts,
+};
+use super::opened_by::{may_open, opened};
 use super::plain::{Aggregation, At, Counts, Does, Item, Stage, Word, WordKind};
 use super::ranked_each::cut_each;
 #[cfg(verus_keep_ghost)]
@@ -74,11 +81,15 @@ use super::ranked_share::{may_share, shared};
 #[cfg(verus_keep_ghost)]
 use super::ranked_share_said::shares_fit;
 #[cfg(verus_keep_ghost)]
+use super::ranked_share_said::{all_asks, part_asks};
+#[cfg(verus_keep_ghost)]
 use super::staged::{given, stage_said};
 #[cfg(verus_keep_ghost)]
 use super::stopped::{carries, has_no_element};
 #[cfg(verus_keep_ghost)]
 use super::table::reads;
+#[cfg(verus_keep_ghost)]
+use super::table::{Column, Kind};
 use super::table::{Running, Table, own, read_column};
 use super::time::{characters, lowered};
 #[cfg(verus_keep_ghost)]
@@ -99,6 +110,8 @@ use crate::told::plans::Ground;
 #[cfg(verus_keep_ghost)]
 use crate::told::rows::directions;
 use crate::words::{Dir, Place};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::text::fits;
 
 verus! {
 
@@ -690,7 +703,7 @@ pub(in crate::spl) open spec fn told_top(cols: Layout, of: Stage, words: Seq<Wor
     &&& ({
         let asks = ranked(of, words)->0;
         &&& asks.has_count
-        &&& asks.has_percent ==> asks.by.len() == 0 && is_shared(cols, asks.percent)
+        &&& asks.has_percent ==> is_shared(cols, asks.percent) && are_openable(cols, asks.by)
         &&& is_plain_name(asks.count)
         &&& forall|i: int|
             0 <= i < (asks.by + asks.fields).len() ==> !(known_of(
@@ -1225,21 +1238,21 @@ proof fn lemma_top_no_clock(cols: Layout, of: Stage, words: Seq<Word>)
     reveal(told_top);
 }
 
-/// What is read of a stage without `by` has fields, each once, and its columns are others.
+/// What is read of a stage has fields, each once, and its columns are others.
 proof fn lemma_asked_apart(of: Stage, words: Seq<Word>)
     requires
         ranked(of, words) is Some,
-        (ranked(of, words)->0).by.len() == 0,
     ensures
         ({
             let asks = ranked(of, words)->0;
-            &&& asks.fields.len() > 0 && keys_said(asks.fields)
+            let all = asks.by + asks.fields;
+            &&& asks.fields.len() > 0 && keys_said(all)
             &&& asks.count != asks.percent
-            &&& !asks.fields.contains(asks.count) && !asks.fields.contains(asks.percent)
+            &&& !all.contains(asks.count) && !all.contains(asks.percent)
         }),
 {
     let asks = ranked(of, words)->0;
-    assert(asks.fields + asks.by =~= asks.fields);
+    lemma_turned_names(asks.fields, asks.by);
 }
 
 /// What the command gives with the shares is what the stage may give.
@@ -1284,6 +1297,7 @@ proof fn lemma_share_given(
 proof fn lemma_shared_may(
     was: Lowering,
     me: Lowering,
+    start: Table,
     from: Table,
     to: Table,
     of: Stage,
@@ -1294,17 +1308,19 @@ proof fn lemma_shared_may(
 )
     requires
         of.does == Does::Top(words),
-        told_top(cols_of(from), of, words@),
+        told_top(cols_of(start), of, words@),
         ranked(of, words@) is Some,
         is_part(cols_of(from), ranked(of, words@)->0),
         cut_free(me, was),
         me.whole() == was.whole(),
         is_made_so(was, from, me, to, ranked(of, words@)->0, of.name@ == "rare"@, by),
-        flows(was, from, may),
+        is_opened(was, start, from, (ranked(of, words@)->0).by, may),
+        are_openable(cols_of(start), (ranked(of, words@)->0).by),
+        ((ranked(of, words@)->0).by + (ranked(of, words@)->0).fields).no_duplicates(),
         forall|g: Ground, f: Flow| #[trigger]
-            may(g, f) && f.cols == cols_of(from) ==> shares_fit(
+            may(g, f) && f.cols == cols_of(start) ==> shares_fit(
                 asks_of(g, was.whole()),
-                cols_of(from),
+                cols_of(start),
                 ranked(of, words@)->0,
                 f.rows,
             ),
@@ -1318,17 +1334,144 @@ proof fn lemma_shared_may(
     hide(given);
     hide(ranked_of);
     hide(is_part);
-    let (whole, cols) = (was.whole(), cols_of(from));
+    hide(opened_may);
+    hide(open_cols);
+    let (whole, cols) = (was.whole(), cols_of(start));
     let asks = ranked(of, words@)->0;
     let rare = of.name@ == "rare"@;
-    lemma_shared(was, from, me, to, asks, rare, by, may);
-    let some = ranked_of(whole, cols, asks, rare, may);
+    let under = opened_may(whole, cols, asks.by, asks.by.len(), may);
+    assert(cols.elements == Map::<Text, Text>::empty()) by {
+        reveal(cols_of);
+    }
+    assert forall|g: Ground, f: Flow| #[trigger]
+        under(g, f) && f.cols == cols_of(from) implies shares_fit(
+        asks_of(g, whole),
+        cols_of(from),
+        asks,
+        f.rows,
+    ) by {
+        lemma_opened_fits(g, whole, cols, asks, may, f);
+    }
+    lemma_shared(was, from, me, to, asks, rare, by, under);
+    let some = ranked_of(whole, cols_of(from), asks, rare, under);
     let more = given(whole, of, first, may);
     assert forall|g: Ground, f: Flow| #[trigger]
         some(g, f) && f.cols == cols_of(to) && rows_in(g, whole, f) implies more(g, f) by {
+        lemma_ranked_back(g, whole, cols, cols_of(from), asks, rare, may, f);
         lemma_share_given(whole, cols, of, first, words, may, g, f);
     }
     lemma_wider_flow(me, to, some, more);
+}
+
+/// Whether a table is the one before it with the fields of `by` opened.
+pub(in crate::spl) open spec fn is_opened(
+    was: Lowering,
+    start: Table,
+    from: Table,
+    by: Seq<Text>,
+    may: spec_fn(Ground, Flow) -> bool,
+) -> bool {
+    &&& cols_of(from) == open_cols(cols_of(start), by, by.len())
+    &&& flows(was, from, opened_may(was.whole(), cols_of(start), by, by.len(), may))
+}
+
+/// The opened tables are in reach as those before them are.
+#[verifier::spinoff_prover]
+proof fn lemma_opened_fits(
+    g: Ground,
+    whole: Whole,
+    cols: Layout,
+    asks: Ranked,
+    may: spec_fn(Ground, Flow) -> bool,
+    f: Flow,
+)
+    requires
+        cols.elements == Map::<Text, Text>::empty(),
+        (asks.by + asks.fields).no_duplicates(),
+        are_openable(cols, asks.by),
+        opened_may(whole, cols, asks.by, asks.by.len(), may)(g, f),
+        forall|g: Ground, f: Flow| #[trigger]
+            may(g, f) && f.cols == cols ==> shares_fit(asks_of(g, whole), cols, asks, f.rows),
+    ensures
+        shares_fit(asks_of(g, whole), f.cols, asks, f.rows),
+{
+    hide(opened_may);
+    hide(super::opened_by::open_all);
+    hide(super::opened_by::open_cols);
+    hide(rows_in);
+    hide(known_of);
+    hide(super::meaning::stages::statistics::members);
+    hide(super::meaning::stages::statistics::cells_of);
+    hide(super::meaning::stages::statistics::rows_with);
+    let s = asks_of(g, whole);
+    let was = lemma_opened_from(g, whole, cols, asks, may, f);
+    assert(shares_fit(s, cols, asks, was.rows));
+    assert(was.cols == cols);
+    let all = asks.by + asks.fields;
+    assert forall|k: Seq<Text>| k.len() == all.len() implies fits(
+        (#[trigger] super::meaning::stages::statistics::members(
+            f.rows,
+            super::meaning::stages::statistics::cells_of(s, f.cols, all),
+            k,
+            false,
+        ).len() * 100) as int,
+    ) by {
+        assert(super::meaning::stages::statistics::members(
+            was.rows,
+            super::meaning::stages::statistics::cells_of(s, was.cols, all),
+            k,
+            false,
+        ).len() == super::meaning::stages::statistics::members(
+            f.rows,
+            super::meaning::stages::statistics::cells_of(s, f.cols, all),
+            k,
+            false,
+        ).len());
+    }
+    super::opened_by::lemma_open_none(f.cols, asks.by, f.rows, asks.by.len());
+    assert(super::opened_by::all_open(f.cols, asks.by, f.rows));
+}
+
+/// What is ranked of an opened table is ranked of the table before it.
+#[verifier::spinoff_prover]
+proof fn lemma_ranked_back(
+    g: Ground,
+    whole: Whole,
+    cols: Layout,
+    to: Layout,
+    asks: Ranked,
+    rare: bool,
+    may: spec_fn(Ground, Flow) -> bool,
+    after: Flow,
+)
+    requires
+        cols.elements == Map::<Text, Text>::empty(),
+        (asks.by + asks.fields).no_duplicates(),
+        are_openable(cols, asks.by),
+        ranked_of(whole, to, asks, rare, opened_may(whole, cols, asks.by, asks.by.len(), may))(
+            g,
+            after,
+        ),
+    ensures
+        ranked_of(whole, cols, asks, rare, may)(g, after),
+{
+    hide(opened_may);
+    hide(super::meaning::stages::statistics::ranking);
+    hide(same_counts);
+    hide(super::opened_by::same_shape);
+    let s = asks_of(g, whole);
+    let under = opened_may(whole, cols, asks.by, asks.by.len(), may);
+    let mid = choose|mid: Flow| #[trigger]
+        under(g, mid) && mid.cols == to && super::meaning::stages::statistics::ranking(
+            s,
+            mid,
+            asks,
+            rare,
+            after,
+        );
+    let was = lemma_opened_from(g, whole, cols, asks, may, mid);
+    lemma_ranking_back(s, was, mid, asks, rare, after);
+    assert(may(g, was));
 }
 
 /// What is asked of a stage that shows the shares is what they are proved of.
@@ -1337,16 +1480,135 @@ proof fn lemma_told_part(cols: Layout, of: Stage, words: Seq<Word>)
     requires
         told_top(cols, of, words),
         (ranked(of, words)->0).has_percent,
+        cols.elements == Map::<Text, Text>::empty(),
     ensures
         ranked(of, words) is Some,
-        is_part(cols, ranked(of, words)->0),
+        ({
+            let asks = ranked(of, words)->0;
+            is_part(open_cols(cols, asks.by, asks.by.len()), asks)
+        }),
+        are_openable(cols, (ranked(of, words)->0).by),
+        (ranked(of, words)->0).by.no_duplicates(),
+        ((ranked(of, words)->0).by + (ranked(of, words)->0).fields).no_duplicates(),
 {
-    hide(known_of);
     hide(is_shared);
     reveal(told_top);
     let asks = ranked(of, words)->0;
     lemma_asked_apart(of, words);
-    assert(asks.by + asks.fields =~= asks.fields);
+    let all = asks.by + asks.fields;
+    assert(asks.by.no_duplicates()) by {
+        assert forall|x: int, y: int|
+            0 <= x < asks.by.len() && 0 <= y < asks.by.len() && x != y implies asks.by[x]
+            != asks.by[y] by {
+            assert(all[x] == asks.by[x] && all[y] == asks.by[y]);
+        }
+    }
+    lemma_part_opened(cols, asks);
+}
+
+/// What is proved of a table is so once the fields of `by` are opened.
+#[verifier::spinoff_prover]
+proof fn lemma_part_opened(cols: Layout, asks: Ranked)
+    requires
+        cols.elements == Map::<Text, Text>::empty(),
+        asks.by.no_duplicates(),
+        are_openable(cols, asks.by),
+        asks.fields.len() > 0 && keys_said(asks.by + asks.fields),
+        asks.has_count && asks.has_percent && asks.count != asks.percent,
+        !(asks.by + asks.fields).contains(asks.count),
+        !(asks.by + asks.fields).contains(asks.percent),
+        is_plain_name(asks.count) && is_shared(cols, asks.percent),
+        forall|i: int|
+            0 <= i < (asks.by + asks.fields).len() ==> !(known_of(
+                cols,
+                #[trigger] (asks.by + asks.fields)[i],
+            ).kind is Time),
+    ensures
+        is_part(open_cols(cols, asks.by, asks.by.len()), asks),
+{
+    hide(known_of);
+    hide(open_cols);
+    hide(is_plain_name);
+    let n = asks.by.len();
+    let to = open_cols(cols, asks.by, n);
+    let all = asks.by + asks.fields;
+    lemma_open_cols(cols, asks.by, n);
+    assert(super::ranked_share_by::flat(asks).fields == all);
+    assert forall|i: int| 0 <= i < all.len() implies !(known_of(
+        to,
+        #[trigger] all[i],
+    ).kind is Time) by {
+        assert(known_of(to, all[i]).kind == known_of(cols, all[i]).kind);
+        assert(!(known_of(cols, all[i]).kind is Time));
+    }
+    assert(known_of(to, asks.percent).kind == known_of(cols, asks.percent).kind);
+}
+
+/// The columns after are the same, whether the fields of `by` were opened first or not.
+#[verifier::spinoff_prover]
+proof fn lemma_same_share_layout(cols: Layout, asks: Ranked)
+    requires
+        cols.elements == Map::<Text, Text>::empty(),
+        asks.by.no_duplicates(),
+        are_openable(cols, asks.by),
+        !asks.by.contains(asks.percent),
+    ensures
+        super::laid::share_layout(open_cols(cols, asks.by, asks.by.len()), asks)
+            == super::laid::share_layout(cols, asks),
+{
+    hide(open_cols);
+    let n = asks.by.len();
+    let to = open_cols(cols, asks.by, n);
+    lemma_open_cols(cols, asks.by, n);
+    assert(asks.by.take(n as int) =~= asks.by);
+    assert(known_of(to, asks.percent) == known_of(cols, asks.percent));
+    let one = all_asks(asks);
+    let (x, y) = (
+        super::beside_rows::beside_cols(cols, Seq::empty(), one, 1),
+        super::beside_rows::beside_cols(to, Seq::empty(), one, 1),
+    );
+    assert(one.len() == 1 && one[0].name == asks.percent);
+    let c = Column { kind: Kind::Num, list: false, evaluated: false };
+    assert(x == super::pins::set_layout(cols, asks.percent, c) && y == super::pins::set_layout(
+        to,
+        asks.percent,
+        c,
+    )) by {
+        reveal(super::beside_rows::beside_column);
+        reveal_with_fuel(super::beside_rows::beside_cols, 2);
+        assert(super::beside_rows::is_always(Seq::empty(), one[0]));
+    }
+    assert forall|name: Text|
+        super::counted_said::clock_column(#[trigger] known_of(x, name))
+            == super::counted_said::clock_column(known_of(y, name)) by {
+        if name != asks.percent {
+            assert(known_of(to, name).kind == known_of(cols, name).kind);
+            assert(known_of(to, name).evaluated == known_of(cols, name).evaluated);
+            assert(known_of(x, name) == known_of(cols, name));
+            assert(known_of(y, name) == known_of(to, name));
+        }
+    }
+    let asked = part_asks(asks);
+    assert(known_of(x, asks.percent) == known_of(y, asks.percent));
+    assert forall|j: int| 0 <= j < asked.len() implies super::counted_said::ask_column(
+        x,
+        #[trigger] asked[j],
+    ) == super::counted_said::ask_column(y, asked[j]) by {
+        assert(j == 0 || j == 1);
+    }
+    let (p, q) = (super::laid::share_layout(cols, asks), super::laid::share_layout(to, asks));
+    assert(p.known =~= q.known) by {
+        assert forall|name: Text| #[trigger] p.known.contains_key(name) implies p.known[name]
+            == q.known[name] by {
+            let names = super::meaning::stages::statistics::names_of(asked);
+            let by = asks.by + asks.fields;
+            if !by.contains(name) {
+                assert(names.contains(name));
+                let j = choose|j: int| 0 <= j < names.len() && names[j] == name;
+                assert(asked[j].name == name);
+            }
+        }
+    }
 }
 
 /// So it is of the tables that are in reach.
@@ -1354,6 +1616,7 @@ proof fn lemma_told_part(cols: Layout, of: Stage, words: Seq<Word>)
 proof fn lemma_reached_may(
     was: Lowering,
     me: Lowering,
+    start: Table,
     from: Table,
     to: Table,
     of: Stage,
@@ -1364,15 +1627,32 @@ proof fn lemma_reached_may(
 )
     requires
         of.does == Does::Top(words),
-        told_top(cols_of(from), of, words@),
+        told_top(cols_of(start), of, words@),
         ranked(of, words@) is Some,
         (ranked(of, words@)->0).has_percent,
         is_part(cols_of(from), ranked(of, words@)->0),
         cut_free(me, was),
         me.whole() == was.whole(),
         is_made_so(was, from, me, to, ranked(of, words@)->0, of.name@ == "rare"@, by),
-        flows(was, from, may),
-        super::staged::reached(was.whole(), cols_of(from), of, may),
+        cols_of(from) == open_cols(
+            cols_of(start),
+            (ranked(of, words@)->0).by,
+            (ranked(of, words@)->0).by.len(),
+        ),
+        opens_tables(cols_of(start), (ranked(of, words@)->0).by, may) ==> flows(
+            was,
+            from,
+            opened_may(
+                was.whole(),
+                cols_of(start),
+                (ranked(of, words@)->0).by,
+                (ranked(of, words@)->0).by.len(),
+                may,
+            ),
+        ),
+        are_openable(cols_of(start), (ranked(of, words@)->0).by),
+        ((ranked(of, words@)->0).by + (ranked(of, words@)->0).fields).no_duplicates(),
+        super::staged::reached(was.whole(), cols_of(start), of, may),
     ensures
         flows(me, to, given(was.whole(), of, first, may)),
 {
@@ -1384,7 +1664,9 @@ proof fn lemma_reached_may(
     hide(super::filed::file_reached);
     hide(given);
     hide(is_part);
-    let (whole, cols) = (was.whole(), cols_of(from));
+    hide(opened_may);
+    hide(open_cols);
+    let (whole, cols) = (was.whole(), cols_of(start));
     assert forall|g: Ground, f: Flow| #[trigger] may(g, f) && f.cols == cols implies shares_fit(
         asks_of(g, whole),
         cols,
@@ -1394,7 +1676,19 @@ proof fn lemma_reached_may(
         assert(super::staged::table_in_reach(asks_of(g, whole), cols, of, f.rows));
         lemma_reach_fits(asks_of(g, whole), cols, of, words, f.rows);
     }
-    lemma_shared_may(was, me, from, to, of, first, words, by, may);
+    let asks = ranked(of, words@)->0;
+    assert(opens_tables(cols, asks.by, may)) by {
+        assert forall|g: Ground, f: Flow| #[trigger]
+            may(g, f) && f.cols == cols implies super::opened_by::all_open(
+            cols,
+            asks.by,
+            f.rows,
+        ) by {
+            assert(shares_fit(asks_of(g, whole), cols, asks, f.rows));
+            reveal(shares_fit);
+        }
+    }
+    lemma_shared_may(was, me, start, from, to, of, first, words, by, may);
 }
 
 /// What is said of the shares is what the stage promises.
@@ -1403,6 +1697,7 @@ proof fn lemma_reached_may(
 proof fn lemma_top_shared(
     was: Lowering,
     me: Lowering,
+    start: Table,
     from: Table,
     to: Table,
     of: Stage,
@@ -1412,12 +1707,30 @@ proof fn lemma_top_shared(
 )
     requires
         of.does == Does::Top(words),
-        told_top(cols_of(from), of, words@),
+        told_top(cols_of(start), of, words@),
         (ranked(of, words@)->0).has_percent,
         super::flows::goes_on(me, was),
         is_made_so(was, from, me, to, ranked(of, words@)->0, of.name@ == "rare"@, by),
+        cols_of(from) == open_cols(
+            cols_of(start),
+            (ranked(of, words@)->0).by,
+            (ranked(of, words@)->0).by.len(),
+        ),
+        forall|may: spec_fn(Ground, Flow) -> bool| #[trigger]
+            flows(was, start, may) && opens_tables(cols_of(start), (ranked(of, words@)->0).by, may)
+                ==> flows(
+                was,
+                from,
+                opened_may(
+                    was.whole(),
+                    cols_of(start),
+                    (ranked(of, words@)->0).by,
+                    (ranked(of, words@)->0).by.len(),
+                    may,
+                ),
+            ),
     ensures
-        stage_said(was, from, me, to, of, first),
+        stage_said(was, start, me, to, of, first),
 {
     hide(ranked);
     hide(cols_of);
@@ -1429,20 +1742,25 @@ proof fn lemma_top_shared(
     hide(given);
     hide(is_part);
     hide(super::laid::laid);
-    let (whole, cols) = (was.whole(), cols_of(from));
+    hide(opened_may);
+    hide(open_cols);
+    let (whole, cols) = (was.whole(), cols_of(start));
+    assert(cols.elements == Map::<Text, Text>::empty()) by {
+        reveal(cols_of);
+    }
     lemma_told_part(cols, of, words@);
     lemma_goes_on_same(me, was);
     if cut_free(me, was) && was.elements() == Map::<Text, Text>::empty() {
-        lemma_shared_laid(was, me, from, to, of, words, by);
+        lemma_shared_laid(was, me, start, from, to, of, words, by);
     }
     if cut_free(me, was) {
         assert forall|may: spec_fn(Ground, Flow) -> bool| #[trigger]
-            flows(was, from, may) && super::staged::reached(whole, cols, of, may) implies flows(
+            flows(was, start, may) && super::staged::reached(whole, cols, of, may) implies flows(
             me,
             to,
             given(whole, of, first, may),
         ) by {
-            lemma_reached_may(was, me, from, to, of, first, words, by, may);
+            lemma_reached_may(was, me, start, from, to, of, first, words, by, may);
         }
     }
 }
@@ -1453,6 +1771,7 @@ proof fn lemma_top_shared(
 proof fn lemma_shared_laid(
     was: Lowering,
     me: Lowering,
+    start: Table,
     from: Table,
     to: Table,
     of: Stage,
@@ -1466,14 +1785,40 @@ proof fn lemma_shared_laid(
         cut_free(me, was),
         was.elements() == Map::<Text, Text>::empty(),
         is_made_so(was, from, me, to, ranked(of, words@)->0, of.name@ == "rare"@, by),
+        cols_of(from) == open_cols(
+            cols_of(start),
+            (ranked(of, words@)->0).by,
+            (ranked(of, words@)->0).by.len(),
+        ),
+        are_openable(cols_of(start), (ranked(of, words@)->0).by),
+        ranked(of, words@) is Some,
     ensures
-        super::laid::laid(from, to, of),
+        super::laid::laid(start, to, of),
 {
     hide(ranked);
     hide(cols_of);
     hide(is_part);
     hide(super::laid::laid);
     hide(super::laid::share_layout);
+    hide(open_cols);
+    let asks = ranked(of, words@)->0;
+    assert(cols_of(start).elements == Map::<Text, Text>::empty()) by {
+        reveal(cols_of);
+    }
+    lemma_asked_apart(of, words@);
+    let all = asks.by + asks.fields;
+    assert(asks.by.no_duplicates() && !asks.by.contains(asks.percent)) by {
+        assert forall|x: int, y: int|
+            0 <= x < asks.by.len() && 0 <= y < asks.by.len() && x != y implies asks.by[x]
+            != asks.by[y] by {
+            assert(all[x] == asks.by[x] && all[y] == asks.by[y]);
+        }
+        if asks.by.contains(asks.percent) {
+            let i = choose|i: int| 0 <= i < asks.by.len() && asks.by[i] == asks.percent;
+            assert(all[i] == asks.percent);
+        }
+    }
+    lemma_same_share_layout(cols_of(start), asks);
     super::ranked_share::lemma_share_layout(
         was,
         from,
@@ -1483,7 +1828,7 @@ proof fn lemma_shared_laid(
         of.name@ == "rare"@,
         by,
     );
-    lemma_laid_share(from, to, of, words);
+    lemma_laid_share(start, to, of, words);
 }
 
 /// A table with the share has the columns that the search says.
@@ -1760,7 +2105,13 @@ pub(in crate::spl) proof fn lemma_cut_stops(
 
 /// So do the first of each `by`.
 #[verifier::spinoff_prover]
-proof fn lemma_each_stops(me: Lowering, mid: Table, to: Table, asks: Ranked, rare: bool)
+pub(in crate::spl) proof fn lemma_each_stops(
+    me: Lowering,
+    mid: Table,
+    to: Table,
+    asks: Ranked,
+    rare: bool,
+)
     requires
         is_some_each(mid, to, asks, rare),
     ensures
@@ -2019,18 +2370,27 @@ pub(super) fn topped(me: &mut Lowering, of: &Stage, table: Table) -> Result<Tabl
     }
     proof_decl! { let ghost (was, from) = (*me, table); }
     if asks.percent.1 {
-        if !asks.by.is_empty() || !may_share(&asks.percent.0, &asks.fields, &table) {
+        let names = joined(&asks.by, &asks.fields);
+        if !may_open(&asks.by, &table) || !may_share(&asks.percent.0, &names, &table) {
+            proof! {
+                if told_top(cols_of(from), *of, words@) {
+                    reveal(told_top);
+                    assert(is_read_top(*of, words@) ==> ranked(*of, words@) == Some(asks.said()));
+                    assert(texts_of(names@) =~= asks.said().by + asks.said().fields);
+                }
+            }
             return Err(table);
         }
         proof! {
-            assert(texts_of(asks.by@) =~= Seq::<Text>::empty());
+            assert(texts_of(asks.by@).len() == asks.by@.len());
+            assert(texts_of(names@) =~= asks.said().by + asks.said().fields);
             assert(texts_of(asks.fields@).len() == asks.fields@.len());
             assert(is_read_top(*of, words@) ==> ranked(*of, words@) == Some(asks.said()));
         }
-        if !are_different(&asks.fields)
+        if !are_different(&names)
             || asks.fields.is_empty()
-            || among(&asks.fields, &asks.count.0)
-            || among(&asks.fields, &asks.percent.0)
+            || among(&names, &asks.count.0)
+            || among(&names, &asks.percent.0)
             || asks.count.0 == asks.percent.0
         {
             proof! {
@@ -2040,15 +2400,37 @@ pub(super) fn topped(me: &mut Lowering, of: &Stage, table: Table) -> Result<Tabl
             }
             return Err(table);
         }
-        let to = shared(me, of, &asks, top, table);
+        proof! {
+            let said = asks.said();
+            let all = said.by + said.fields;
+            assert(texts_of(names@) =~= all);
+            assert(texts_of(asks.by@).len() == asks.by@.len());
+            assert(said.by.no_duplicates()) by {
+                assert forall|x: int, y: int|
+                    0 <= x < said.by.len() && 0 <= y < said.by.len() && x != y implies said.by[x]
+                    != said.by[y] by {
+                    assert(all[x] == said.by[x] && all[y] == said.by[y]);
+                }
+            }
+            assert(cols_of(from).elements == Map::<Text, Text>::empty());
+            lemma_part_opened(cols_of(from), said);
+        }
+        let open = opened(asks.by.as_slice(), table);
+        proof_decl! { let ghost under = open; }
+        let to = shared(me, of, &asks, top, open);
         proof! {
             letters!["top" "rare"];
             let (said, rare) = (asks.said(), !top);
-            let by = choose|by: Way| #[trigger] is_made_so(was, from, *me, to, said, rare, by);
+            let by = choose|by: Way| #[trigger] is_made_so(was, under, *me, to, said, rare, by);
             assert forall|first: bool| #[trigger] stage_said(was, from, *me, to, *of, first) by {
                 if told_top(cols_of(from), *of, words@) {
-                    lemma_top_shared(was, *me, from, to, *of, first, *words, by);
+                    lemma_top_shared(was, *me, from, under, to, *of, first, *words, by);
                 }
+            }
+            if has_no_element(was) && cut_free(*me, was) {
+                assert(carries(was, from, was, under));
+                assert(carries(was, under, *me, to));
+                assert(carries(was, from, *me, to));
             }
         }
         return Ok(to);
@@ -2056,6 +2438,7 @@ pub(super) fn topped(me: &mut Lowering, of: &Stage, table: Table) -> Result<Tabl
     let counts = counting(&asks, &of.at);
     let stats = Stage {
         at: of.at.clone(),
+        starts: of.starts,
         name: "stats".to_owned(),
         given: Vec::new(),
         options: Vec::new(),

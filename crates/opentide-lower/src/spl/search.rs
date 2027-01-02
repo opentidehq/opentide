@@ -927,6 +927,18 @@ impl Lowering<'_> {
 }
 
 /// No order: whoever reads it takes any.
+#[verus_spec(r =>
+    ensures
+        r.formal() == opentide_semantics::json::Json::List(Seq::empty()),
+        super::table::runs_by(opentide_semantics::json::Json::List(Seq::empty()), Seq::empty()),
+)]
 pub(super) fn any_order() -> Choice<Order> {
-    Choice::of(Order::default())
+    let none = Order(Vec::new());
+    proof_decl! { let ghost of = none; }
+    let r = Choice::of(none);
+    proof! {
+        assert(of.formal()->List_0 =~= Seq::empty());
+        assert(of.formal() == opentide_semantics::json::Json::List(Seq::empty()));
+    }
+    r
 }

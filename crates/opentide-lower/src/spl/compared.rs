@@ -1275,7 +1275,7 @@ pub open spec fn one_holds(
 }
 
 /// What [`passes`] is of one given value.
-proof fn lemma_passes_one(
+pub(super) proof fn lemma_passes_one(
     e: Env,
     own: Map<Text, Text>,
     op: means::Op,

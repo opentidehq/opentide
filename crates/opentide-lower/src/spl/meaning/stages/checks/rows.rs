@@ -1481,41 +1481,46 @@ pub(in crate::spl) proof fn check_makemv_of_several()
 
 /// `mvexpand a` of a, b gives a row for each, in order ("mvexpand: a row for each
 /// value").
-pub(in crate::spl) proof fn check_mvexpand_each(s: Searched, row: Record)
+pub(in crate::spl) proof fn check_mvexpand_each(some: bool, row: Record)
     requires
         at(row, "a"@) == Value::List(seq![Value::Str("p"@), Value::Str("q"@)]),
     ensures
-        expanded(s, "a"@, 0, row) =~= seq![
+        expanded(some, "a"@, 0, row) =~= seq![
             put(row, "a"@, Value::Str("p"@)),
             put(row, "a"@, Value::Str("q"@)),
         ],
-        expanded(s, "a"@, 1, row) =~= seq![put(row, "a"@, Value::Str("p"@))],
+        expanded(some, "a"@, 1, row) =~= seq![put(row, "a"@, Value::Str("p"@))],
 {
     reveal_strlit("a");
     reveal_strlit("p");
     reveal_strlit("q");
 }
 
-/// A row without the field stays, with `""` or nothing there, as the environment says
-/// (profile, `[[open]] mvexpand`; Splunk: "mvexpand: a row without the field").
-pub(in crate::spl) proof fn check_mvexpand_missing(s: Searched, row: Record)
+/// A row without the field stays: with `""` where another has it, and with nothing where none has
+/// (Splunk: "mvexpand: two fields, one that no row has a value in").
+pub(in crate::spl) proof fn check_mvexpand_missing(one: Record, other: Record)
     requires
-        at(row, "a"@) is Missing,
-        (s.env.opened)(super::super::super::open_name("mvexpand"@)).nth == 1,
+        at(one, "a"@) is Missing,
+        at(other, "a"@) == Value::Str(Seq::empty()),
     ensures
-        expanded(s, "a"@, 0, row) =~= seq![put(row, "a"@, Value::Str(Seq::empty()))],
+        expanded(some_has(seq![one, other], "a"@), "a"@, 0, one) =~= seq![
+            put(one, "a"@, Value::Str(Seq::empty())),
+        ],
+        expanded(some_has(seq![one, one], "a"@), "a"@, 0, one) =~= seq![
+            put(one, "a"@, Value::Missing),
+        ],
 {
     reveal_strlit("a");
-    reveal_strlit("mvexpand");
+    assert(seq![one, other][1] == other);
 }
 
 /// A field with no value gives no row ("mvexpand: a makemv that leaves no value":
 /// `stats count` is 0).
-pub(in crate::spl) proof fn check_mvexpand_no_value(s: Searched, row: Record)
+pub(in crate::spl) proof fn check_mvexpand_no_value(some: bool, row: Record)
     requires
         at(row, "a"@) == Value::List(Seq::empty()),
     ensures
-        expanded(s, "a"@, 0, row).len() == 0,
+        expanded(some, "a"@, 0, row).len() == 0,
 {
     reveal_strlit("a");
 }

@@ -5,6 +5,8 @@
 #[cfg(verus_keep_ghost)]
 use super::assigned::told_eval;
 #[cfg(verus_keep_ghost)]
+use super::cells::{cell, is_plain_row, lemma_column_of, lemma_reads_itself};
+#[cfg(verus_keep_ghost)]
 use super::columns::texts_of;
 #[cfg(verus_keep_ghost)]
 use super::expression::{told_condition, told_covered};
@@ -15,11 +17,15 @@ use super::filled::{is_filled, told_fill};
 #[cfg(verus_keep_ghost)]
 use super::kept::told_columns;
 #[cfg(verus_keep_ghost)]
-use super::meaning::Layout;
+use super::meaning::stages::Searched;
+#[cfg(verus_keep_ghost)]
+use super::meaning::stages::rows::{at, columns_filled, some_has, stays_name};
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::rows::{
     eval_layout, eval_refused, eval_said, group_names, rename_items, unslashed,
 };
+#[cfg(verus_keep_ghost)]
+use super::meaning::{Layout, column_of, place_of};
 #[cfg(verus_keep_ghost)]
 use super::plain::{Assigned, Does, Expr, Says, Stage, Tested};
 #[cfg(verus_keep_ghost)]
@@ -27,11 +33,11 @@ use super::regexed::told_regex;
 #[cfg(verus_keep_ghost)]
 use super::renamed::told_rename;
 #[cfg(verus_keep_ghost)]
-use super::staged::{stands, told_stage};
+use super::staged::{in_reach, stands, told_stage};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{find, starts};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::Text;
+use opentide_semantics::value::{Record, Text, Value};
 use vstd::prelude::*;
 
 verus! {
@@ -155,6 +161,76 @@ proof fn check_fill(cols: Layout, of: Stage)
     reveal_strlit("_indextime");
     assert("a"@.len() == 1 && "_time"@.len() == 5 && "_indextime"@.len() == 10);
     assert("a"@[0] == 'a');
+}
+
+/// `fillnull`, where the search says that `a` and `b` are all there are: `b`, which no row
+/// has a value in, is filled only where the run says it is still a column, and the row without `a`
+/// gets its 0.
+#[verifier::spinoff_prover]
+proof fn check_fill_every(s: Searched, cols: Layout, of: Stage, row: Record, bare: Record)
+    requires
+        of.does matches Does::Fill(Some(names)) && names@.len() == 0,
+        of.options@.len() == 0,
+        cols.closed && !cols.arrival,
+        cols.known.dom() == set!["a"@, "b"@],
+        !(cols.known["a"@].kind is Time) && !(cols.known["b"@].kind is Time),
+        cols.elements == Map::<Text, Text>::empty(),
+        is_plain_row(row) && is_plain_row(bare),
+        cell(row, column_of("a"@)) == Value::Str("x"@),
+        cell(row, column_of("b"@)) is Missing,
+        cell(bare, column_of("a"@)) is Missing,
+        cell(bare, column_of("b"@)) is Missing,
+    ensures
+        told_stage(cols, of),
+        in_reach(s, cols, of, row),
+        in_reach(s, cols, of, bare),
+        columns_filled(s, of, cols, seq!["a"@, "b"@], false, seq![row, bare]) == if (s.env.opened)(
+            stays_name("fillnull"@, of.starts, "b"@),
+        ).nth == 1 {
+            seq!["a"@, "b"@]
+        } else {
+            seq!["a"@]
+        },
+{
+    reveal(told_fill);
+    reveal_strlit("a");
+    reveal_strlit("b");
+    reveal_strlit("_time");
+    reveal_strlit("_indextime");
+    assert("a"@.len() == 1 && "b"@.len() == 1 && "_time"@.len() == 5 && "_indextime"@.len() == 10);
+    assert("a"@[0] == 'a' && "b"@[0] == 'b');
+    assert(cols.known.contains_key("a"@));
+    assert(is_filled(cols, "a"@) && is_filled(cols, "b"@));
+    assert forall|name: Text| #[trigger] cols.known.contains_key(name) implies is_filled(cols, name)
+        && (cell(row, column_of(name)) is Missing <==> at(row, column_of(name)) is Missing) && (
+    cell(bare, column_of(name)) is Missing <==> at(bare, column_of(name)) is Missing) by {
+        assert(name == "a"@ || name == "b"@);
+        lemma_column_of(name, name);
+        lemma_reads_itself(row, column_of(name));
+        lemma_reads_itself(bare, column_of(name));
+    }
+    let rows = seq![row, bare];
+    assert(some_has(rows, place_of(cols, "a"@))) by {
+        lemma_column_of("a"@, "a"@);
+        lemma_reads_itself(row, column_of("a"@));
+        assert(rows[0] == row);
+    }
+    assert(!some_has(rows, place_of(cols, "b"@))) by {
+        lemma_column_of("b"@, "b"@);
+        lemma_reads_itself(row, column_of("b"@));
+        lemma_reads_itself(bare, column_of("b"@));
+    }
+    let listed = seq!["a"@, "b"@];
+    let only = (s.env.opened)(stays_name("fillnull"@, of.starts, "b"@)).nth != 1;
+    assert(columns_filled(s, of, cols, listed, false, rows) =~= if only {
+        seq!["a"@]
+    } else {
+        listed
+    }) by {
+        reveal_with_fuel(Seq::filter, 3);
+        assert(listed.drop_last() =~= seq!["a"@]);
+        assert(seq!["a"@].drop_last() =~= Seq::<Text>::empty());
+    }
 }
 
 /// `regex a=b`, whatever is known of the columns.

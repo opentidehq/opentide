@@ -17,6 +17,8 @@ use super::filed::filed_so;
 use super::flows::{cols_of, lemma_aside_goes_on};
 #[cfg(verus_keep_ghost)]
 use super::flows::{flows, lemma_goes_on_itself};
+#[cfg(verus_keep_ghost)]
+use super::mixed_said::part_value;
 use super::pins::put;
 use super::plain::{Cut, Does, Opt, Pipeline, Stage, Word, WordKind};
 use super::read::unescaped;
@@ -31,11 +33,21 @@ use super::table::{Clock, Column, Kind, Running, Table, own};
 use super::tallied::{spanned_so, tallied_so};
 use super::unioned::union;
 use super::{Lowering, Made, plan};
-use crate::form::{
-    Agg, Aggregate, Argument, Constant, From as Who, Json, Keys, Limit, Plan, Predicate, Term,
-};
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
+use crate::form::{Argument, From as Who, Json, Keys, Limit, Plan, Predicate, Term};
+#[cfg(verus_keep_ghost)]
+use crate::made::plainly;
 use crate::profile::Lowers;
-use crate::words::{BoxRows, Case, Dialect, OnEmpty, Truth};
+#[cfg(verus_keep_ghost)]
+use crate::told::worth;
+use crate::words::{BoxRows, Truth};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Scope;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Value;
 use vstd::prelude::*;
 
 /// `limits.conf`, `[subsearch] maxout`.
@@ -43,17 +55,6 @@ use vstd::prelude::*;
 pub(super) const MOST_OF_A_SUBSEARCH: u32 = 10_000;
 /// `limits.conf`, `[join] subsearch_maxout`, and `append`'s `maxout`.
 const MOST_OF_A_JOIN: u32 = 50_000;
-
-/// Whether a lookup names a table, keys and outputs, and no output twice. A
-/// text without a character is no name. One
-/// without them takes every column of a table that the search does not list.
-// unproved(pending #5244)
-fn fits(name: &str, keys: &[(String, String)], outputs: &[(String, String)]) -> bool {
-    let twice = (outputs.iter().enumerate())
-        .any(|(i, (_, alias))| outputs[..i].iter().any(|(_, other)| other == alias));
-    let unnamed = (keys.iter().chain(outputs)).any(|(of, alias)| of.is_empty() || alias.is_empty());
-    !name.is_empty() && !keys.is_empty() && !outputs.is_empty() && !twice && !unnamed
-}
 
 /// The commands that write the rows somewhere and pass them on.
 const WRITES: [&str; 7] = [
@@ -103,7 +104,7 @@ impl Lowering<'_> {
                 Ok(made) => return made,
                 Err(table) => Err(table),
             },
-            Does::Fill(Some(names)) => super::filled::filled(of, names.as_slice(), table),
+            Does::Fill(Some(names)) => super::filled::filled(self, of, names.as_slice(), table),
             Does::Rename(Some(pairs)) => super::renamed::renamed(self, pairs.as_slice(), table),
             Does::Regex(Some(what)) => super::regexed::regexed(self, what, table),
             Does::Rex(Some(inside)) => {
@@ -443,7 +444,8 @@ impl Lowering<'_> {
                 after.clock = Clock::Column;
             }
         }
-        if name != "spath" && name != "iplocation" {
+        // These keep the order of the rows (Splunk 10.6.1).
+        if !matches!(name, "spath" | "iplocation" | "lookup") {
             after.order = Running::Unknown;
         }
         after
@@ -475,6 +477,15 @@ impl Lowering<'_> {
                 });
                 option("output").or(path).map(|n| vec![n])
             }
+            "lookup" => match &of.does {
+                Does::Lookup(Some(asks)) if !asks.outputs.is_empty() => Some(
+                    asks.outputs
+                        .iter()
+                        .map(|(_, field)| field.clone())
+                        .collect(),
+                ),
+                _ => None,
+            },
             "makemv" => match &of.does {
                 Does::Makemv(makemv) => makemv.field.clone().map(|n| vec![n]),
                 _ => None,
@@ -555,7 +566,6 @@ impl Lowering<'_> {
                 let table = put(table, field, seconds, Column::one(Kind::Text));
                 super::spread::spread(self, of, field, table)?
             }
-            "lookup" => self.lookup(of, table)?,
             "inputlookup" if first => self.inputlookup(of, table)?,
             "makeresults" if first => {
                 let count = match option("count").map(str::parse::<usize>) {
@@ -696,38 +706,13 @@ impl Lowering<'_> {
         Ok(put(table, &field, term, column))
     }
 
-    /// `fillnull` without names: every column, where the search says which there are.
-    // unproved(pending #5244): only a `fillnull` that `filled::filled` does not take comes here:
-    // one without names, with an option but one `value`, or of an empty name, a `*`, `_time` or a
-    // column of times
+    /// `fillnull` without names and with an option but one `value`.
+    // unproved(pending #5244): only a `fillnull` that `filled::filled` does not take comes here
     fn fillnull(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
-        let with = option(of, "value").unwrap_or("0").to_owned();
         if !matches!(&of.does, Does::Fill(Some(names)) if names.is_empty()) {
             return Err(table);
         }
-        let mut table = table.all_known();
-        let names = table.columns.names().to_vec();
-        if !table.closed || names.is_empty() || names.iter().any(|n| n.is_empty()) {
-            return Err(table);
-        }
-        let mut set = Vec::new();
-        for name in &names {
-            // A column that no row has a value in is none to Splunk, and is not filled.
-            let mut why = self.session.profile.unknown("fillnull");
-            why.id = format!("{}:{name}", why.id);
-            let text = Term::text(&with);
-            let filled = Term::open(&why, Term::constant(Constant::Missing), text);
-            let of = self.field(name, &table).plain();
-            set.push((own(name), Term::call("coalesce", vec![of, filled])));
-        }
-        for name in &names {
-            let column = Column {
-                kind: Kind::Text,
-                ..table.column(name)
-            };
-            table.set(name, column);
-        }
-        Ok(table.with(|plan| plan.map(set)))
+        super::filled_all::every(self, of, option(of, "value").unwrap_or("0"), table)
     }
 
     /// `head` and `tail` of a number that the meaning leaves open: 0, and `+5`.
@@ -810,87 +795,6 @@ impl Lowering<'_> {
         let inner = self.pipeline(pipeline, true);
         self.slow();
         Ok(self.partnered(table, inner, names, later, how))
-    }
-
-    // unproved(vendor): what `transforms.conf` says of a lookup by its name is unknown
-    fn lookup(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
-        let Does::Lookup(Some(lookup)) = &of.does else {
-            return Err(table);
-        };
-        let (keys, outputs, only_new) = (&lookup.keys, &lookup.outputs, lookup.only_new);
-        let name = lookup.name.as_ref();
-        let Some(name) = name.filter(|name| fits(name, keys, outputs)) else {
-            return Err(table);
-        };
-        if super::filed::names_file(name) {
-            // What of a file is not proved is a box.
-            return Err(table);
-        }
-        let mut read: Vec<String> = keys.iter().chain(outputs).map(|(c, _)| own(c)).collect();
-        read.sort();
-        read.dedup();
-        let unknown = self.session.profile.unknown("lookup");
-        let mut params = Vec::new();
-        let mut tests = Vec::new();
-        for (i, (_, field)) in keys.iter().enumerate() {
-            // `transforms.conf` may match by wildcard, network or without letter case, and may
-            // give a value where nothing matches.
-            tests.push(Predicate::from_json(crate::form::Value::json(Term::any(
-                &unknown,
-            ))));
-            let param = format!("k{i}");
-            params.push((param, self.field(field, &table).plain()));
-        }
-        let test = if tests.len() == 1 {
-            tests.remove(0)
-        } else {
-            Predicate::all(tests)
-        };
-        let hidden = |i: usize| format!("$l{i}");
-        let aggs = outputs
-            .iter()
-            .enumerate()
-            .map(|(i, (column, _))| {
-                Aggregate::new(&hidden(i), Agg::List(Term::field(&own(column), None)))
-                    .with("elements", "each")
-                    .with("order", super::search::any_order())
-                    .with("empty", "missing")
-            })
-            .collect();
-        let rows = Plan::reference(name, read)
-            .filter(test)
-            .group(Keys::None, aggs, OnEmpty::Row);
-        let there = Predicate::all(
-            keys.iter()
-                .map(|(_, field)| Predicate::present(self.field(field, &table).plain()))
-                .collect(),
-        );
-        let mut set = Vec::new();
-        for (i, (_, field)) in outputs.iter().enumerate() {
-            let found = Term::field(&hidden(i), None);
-            let old = table
-                .may_have(field)
-                .then(|| self.field(field, &table).plain());
-            let term = match (old, only_new) {
-                (None, _) => found,
-                (Some(old), true) => Term::call("coalesce", vec![old, found]),
-                // Without a match the field is taken away; without a key the
-                // row is left as it is.
-                (Some(old), false) => Term::choose(vec![(there.again(), found)], Some(old)),
-            };
-            set.push((own(field), term));
-        }
-        let gone = (0..outputs.len()).map(hidden).collect::<Vec<_>>();
-        let mut table = table.with(|plan| {
-            plan.apply(params, rows, true).map(set).with(
-                "drop",
-                crate::form::list(gone.iter().map(|n| crate::form::text(n)).collect()),
-            )
-        });
-        for (_, field) in outputs {
-            table.set(field, Column::TEXT);
-        }
-        Ok(table)
     }
 
     // unproved(pending #5244): only an `inputlookup` at the start of a search that
@@ -999,12 +903,14 @@ pub(super) fn says(of: &Word, word: &str) -> bool {
 pub(in crate::spl) const NUMBER: &str = r"^[\t-\r ]*([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)";
 
 /// The part of a text that [`NUMBER`] finds, or its group.
+#[verus_spec(r =>
+    ensures
+        plainly(r.formal()),
+        forall|w: World, at: Scope, v: Value| #[trigger] worth(w, of, at, v) && (v is Str || v is Missing)
+            ==> worth(w, r, at, part_value(NUMBER@, group as nat, v)),
+)]
 pub(super) fn numbered(of: Term, group: u32) -> Term {
-    Term::call("capture", vec![of])
-        .with("pattern", NUMBER)
-        .with("dialect", Dialect::Pcre)
-        .with("case", Case::Exact)
-        .with("group", group)
+    super::mixed::part_of(of, NUMBER, group)
 }
 
 /// `num` of `convert`: of each value the number it starts with, as it is written.

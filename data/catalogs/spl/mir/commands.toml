@@ -146,7 +146,7 @@ source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Er
 of = "command"
 names = ["fillnull"]
 gives = "each"
-code = "`coalesce` of the fields named, or of all where the search says which there are; without names, whether a column that a row lacks is there at all is open"
+code = "`coalesce` of the fields named, or of all where the search says which there are; without names, a column that some row has a value in is filled, and one that no row has one in now is open"
 status = "measured"
 source = 'Splunk 10.6.1: `fillnull value=0 u`: `""` stays; `eval a="", b=null() | fillnull` gives no `b`, and `fillnull a b` gives it'
 
@@ -208,9 +208,9 @@ source = 'Splunk 10.6.1: `nomv a` of a, b → `a\nb`'
 [[row]]
 of = "command"
 names = ["mvexpand"]
-code = "`expand`; a row without the field stays. With a limit, a box"
+code = "`expand`; a row without the field stays, with `\"\"` where another row has a value in it, and open where none has. Splunk takes the rows a batch at a time, and opentide all at once"
 status = "measured"
-source = 'Splunk 10.6.1: a row without the field stays, with `""` where another row has it'
+source = 'Splunk 10.6.1: a row without the field stays, with `""` where another row has it; with one value at row 30,000 of 230,086 events, the rows up to 29,297 stay without and all after them get `""`'
 
 [[row]]
 of = "command"
@@ -237,7 +237,7 @@ source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Mu
 of = "command"
 names = ["lookup"]
 gives = "each"
-code = "an `apply` that gives each output column as a list. A file compares in exact case; how a definition matches is in transforms.conf, and open. Without output fields, a box"
+code = "an `apply` that gives each output column as a list. A file compares in exact case. A definition is a box: how it matches is in transforms.conf, which the search does not say. Without output fields, a box too"
 status = "measured"
 source = "Splunk 10.6.1: `lookup lab.csv k as u OUTPUT v`: bob matches bob and not Bob, both rows give a list; without a match v is taken away"
 
