@@ -73,6 +73,7 @@ pub mod columns;
 #[cfg(verus_keep_ghost)]
 pub mod correlate;
 #[cfg(verus_keep_ghost)]
+pub mod csv_stage;
 pub mod csv_text;
 #[cfg(verus_keep_ghost)]
 pub mod drops;

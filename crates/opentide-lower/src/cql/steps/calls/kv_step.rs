@@ -237,12 +237,12 @@ spec fn column_says(from: Text, column: Text, key: Text, over: bool) -> Says {
     |q: Asked| column_value(q.env, key, field(q, from), field(q, column), over)
 }
 
-spec fn text_worth(w: World, at: Scope, text: Term, of: Option<Text>) -> bool {
+pub(super) spec fn text_worth(w: World, at: Scope, text: Term, of: Option<Text>) -> bool {
     worth(w, text, at, held(of))
 }
 
 /// Whether a term is the text of the field that is read, wherever it is seen.
-spec fn text_is(
+pub(super) spec fn text_is(
     names: crate::told::plans::Names,
     query: Text,
     cols: crate::cql::meaning::Layout,
@@ -1477,7 +1477,7 @@ impl Lowerer<'_> {
         ensures
             text_is(self.plans(), self.query@, cols.layout(), r, from@),
     )]
-    fn kv_text(&self, from: &str, cols: &Columns, at: ByteSpan) -> Term {
+    pub(super) fn kv_text(&self, from: &str, cols: &Columns, at: ByteSpan) -> Term {
         let read = self.read(from, cols, at).0;
         let text = self.text_of(read, at);
         proof! {

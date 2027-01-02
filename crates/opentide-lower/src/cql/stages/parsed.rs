@@ -39,6 +39,8 @@ use crate::told::answer;
 #[cfg(verus_keep_ghost)]
 use crate::told::plans::Ground;
 #[cfg(verus_keep_ghost)]
+use crate::told::second;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::value::one;
 
 #[cfg(verus_keep_ghost)]
@@ -322,7 +324,6 @@ pub open spec fn csv_gives(
     delimiter: char,
     exclude_empty: bool,
     trim: bool,
-    quoted: bool,
 ) -> spec_fn(Ground, Event, Option<Event>) -> bool {
     |g: Ground, x: Event, y: Option<Event>|
         {
@@ -334,7 +335,7 @@ pub open spec fn csv_gives(
                     rows::columns_set(
                         x,
                         columns,
-                        csv_parts(csv_read(s, delimiter, trim)->0, quoted),
+                        csv_parts(csv_read(s, delimiter, trim)->0, csv_quoted(g)),
                         exclude_empty,
                     ),
                 )
@@ -344,14 +345,16 @@ pub open spec fn csv_gives(
         }
 }
 
+/// Whether the reading of a run is that a column holds a value in quotes with its
+/// quotes (the profile's `csv_quoted`).
+pub open spec fn csv_quoted(g: Ground) -> bool {
+    second(g.env, open_name("csv_quoted"@))
+}
+
 /// `parseCsv()`: "Parse a CSV-encoded field into known columns" (functions-parsecsv).
 pub open spec fn csv_means(call: Call, stage: Stage) -> bool {
-    csv_args(call) matches Some((field, columns, delimiter, exclude_empty, trim)) && exists|
-        quoted: bool,
-    |
-        stage == #[trigger] each_zero_or_one(
-            csv_gives(field, columns, delimiter, exclude_empty, trim, quoted),
-        )
+    csv_args(call) matches Some((field, columns, delimiter, exclude_empty, trim)) && stage
+        == each_zero_or_one(csv_gives(field, columns, delimiter, exclude_empty, trim))
 }
 
 // ---- kvParse()
