@@ -345,7 +345,7 @@ pub(super) open spec fn given_type(cols: Columns, c: Call) -> Ty {
 }
 
 /// Whether an aggregate may read an expression: a column, or anything that is computed of the
-/// columns of a row and is proved. Of a constant it waits.
+/// columns of a row and is proved. Of a constant see [`fixes`]; one that is computed waits.
 pub(super) open spec fn arg_proved(of: Expr) -> bool {
     &&& proved(of) && !written_only(of)
     &&& of.has_name && !row_free(of)
@@ -394,7 +394,7 @@ pub(super) open spec fn reads_one(c: Call) -> bool {
 }
 
 /// The aggregates that are proved. The others wait: `COUNT_DISTINCT` with a precision that is
-/// no whole number, `TOP` but of a number of values that the query writes, `PERCENTILE` but by a whole number from 0 to 100,
+/// no whole number, `TOP` but of a number of values that the query writes, `PERCENTILE` but by a number from 0 to 100,
 /// `FIRST` and `LAST` but of a column by a column, `EARLIEST` and `LATEST` but of a column
 /// and with no condition of the field, `WEIGHTED_AVG` but by a constant, those that only the engine computes,
 /// and each of an expression that waits or that names no column.

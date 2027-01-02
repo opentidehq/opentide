@@ -487,7 +487,12 @@ pub(super) fn fixed_column(function: &str, args: &[Expr], of: Val, counted: Term
         return Val::one(of.term, of.ty);
     }
     if function == "count_distinct" {
-        return constant(Constant::Int(if none { 0 } else { 1 }), Ty::Long);
+        let many = if none {
+            Constant::Int(0)
+        } else {
+            Constant::Int(1)
+        };
+        return constant(many, Ty::Long);
     }
     if function == "sum" {
         let ty = if whole { Ty::Long } else { Ty::Double };

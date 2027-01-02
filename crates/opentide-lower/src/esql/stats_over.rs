@@ -766,7 +766,6 @@ impl Found<'_> {
 
 /// Whether each aggregate reads rows, or counts them. One of a constant that is not written out,
 /// as `1 + 1`, is worked out before a row is read, and is not lowered as a column.
-#[expect(clippy::collapsible_if, reason = "Verus takes no chain of `let`")]
 #[verus_verify]
 #[verus_spec(r =>
     ensures
@@ -781,13 +780,12 @@ fn all_read_rows(of: &[Field]) -> bool {
     ))]
     while i < of.len() {
         if let Says::Call(call) = &of[i].value.says {
+            let counts = call.name.as_str() == "count" && call.args.len() == 1;
             if !call.args.is_empty()
                 && !matches!(call.args[0].says, Says::Star)
                 && !call.args[0].has_name
                 && fixed_of(&call.name, &call.args).is_none()
-                && !(call.name.as_str() == "count"
-                    && call.args.len() == 1
-                    && is_fixed(&call.args[0]))
+                && (!counts || !is_fixed(&call.args[0]))
             {
                 proof! {
                     assert(!fixes(*call) && !is_there(call.args@[0]) || call.args@.len() != 1

@@ -393,6 +393,7 @@ opentide-lower = [
     "esql::several_proof",
     "esql::sources",
     "esql::sources_proof",
+    "esql::stats_fixed",
     "esql::stats_made",
     "esql::stats_named",
     "esql::stats_over",

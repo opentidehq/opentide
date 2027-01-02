@@ -396,8 +396,9 @@ impl Lower<'_> {
         }
     }
 
-    /// An aggregate of a constant, which the engine works out before it reads a
-    /// row: it is the same over no rows. `None` where it is no such.
+    /// An aggregate of a constant that is computed (`1 + 1`, a cast), which the engine works
+    /// out before it reads a row: it is the same over no rows. One that is written out is
+    /// proved (`stats_fixed`). `None` where it is no such.
     // unproved(pending #5242)
     fn of_constant(
         &mut self,
