@@ -75,7 +75,9 @@ use crate::told::{
 };
 #[cfg(verus_keep_ghost)]
 use crate::words::Fraction;
-use crate::words::{Case, Dialect, Kind, Truth};
+#[cfg(verus_keep_ghost)]
+use crate::words::Kind;
+use crate::words::{Case, Dialect, Truth};
 
 #[cfg(verus_keep_ghost)]
 verus! {
@@ -1009,9 +1011,9 @@ fn where_some(of: Term) -> Term {
     proof_decl! { let ghost each_one = element; }
     let is_there = Predicate::present(element);
     proof_decl! { let ghost inner = is_there; }
-    let some = Predicate::some(same, EACH, is_there);
-    proof_decl! { let ghost test = some; }
-    let cases = vec![(some, of)];
+    let any = Predicate::some(same, EACH, is_there);
+    proof_decl! { let ghost test = any; }
+    let cases = vec![(any, of)];
     proof! { assert(cases@ =~= seq![(test, given)]); }
     let r = Term::choose(cases, None);
     proof! {

@@ -32,13 +32,13 @@ use super::fits::{
     cols_of, covered, fits, gives_expr, proved, said_single, singles_hold, steady, written_only,
 };
 use super::grok_terms::{answers_numbers, column_of, held, lemma_column_held, lemma_held_flat};
-use super::grokked::{Named, Reading};
+use super::grokked::{Named, Reading, columns_apart};
 use super::meaning::{Column, Columns, read, single, stored, value};
 use super::sorted_proof::{Turns, turned, unsorted};
 use super::staged::{How, gives, gives_so, is_read, singles, then};
 use super::stages::{
-    Flow, Told, as_record, asked, filled, grok_command_so, grok_pattern, grokked, group_columns,
-    group_type, of_events, on, with_groups,
+    Flow, Told, as_record, asked, filled, grok_command, grok_pattern, grokked, group_columns,
+    group_type, is_single, of_events, on, with_groups,
 };
 use super::value::{Val, doubled};
 use crate::form::{Plan, Term, Value as _};
@@ -69,7 +69,7 @@ pub(super) open spec fn groups_cols(cols: Columns, groups: Seq<Named>, single: b
 }
 
 /// What the two know of a column after it.
-proof fn lemma_fills(cols: Columns, groups: Seq<Named>, single: bool, name: Text)
+pub(super) proof fn lemma_fills(cols: Columns, groups: Seq<Named>, single: bool, name: Text)
     ensures
         fills_at(
             cols,
@@ -102,19 +102,8 @@ proof fn lemma_fills(cols: Columns, groups: Seq<Named>, single: bool, name: Text
     }
 }
 
-/// No two groups set one column.
-pub(super) open spec fn columns_apart(groups: Seq<Named>) -> bool {
-    forall|i: int, j: int|
-        0 <= i < j < groups.len() ==> (#[trigger] groups[i]).column != (#[trigger] groups[j]).column
-}
-
 // Whether a column holds a list -----------------------------------------------------------------
-/// Whether the value of a `GROK` is a column that is known to hold no list.
-pub(super) open spec fn is_single(cols: Columns, e: Expr) -> bool {
-    (e.says matches Says::Name(Some(_))) && single(cols, e)
-}
-
-/// Such a column has no list, also in a row read without the keys of a `SORT`.
+/// A column that is known to hold no list holds none in a row read without the keys of a `SORT`.
 proof fn lemma_single(t: Told, cols: Columns, e: Expr, row: Record)
     requires
         apart(cols),
@@ -471,9 +460,8 @@ proof fn lemma_row_set(
 }
 
 /// `GROK` with a pattern that is read, as `stages` says it.
-pub(super) open spec fn groks_step(t: Told, of: Grok, single: bool) -> spec_fn(Flow, Flow) -> bool {
-    |before: Flow, after: Flow|
-        grok_command_so(t, of.of, grok_pattern(of)->0, single, before, after)
+pub(super) open spec fn groks_step(t: Told, of: Grok) -> spec_fn(Flow, Flow) -> bool {
+    |before: Flow, after: Flow| grok_command(t, of.of, grok_pattern(of)->0, before, after)
 }
 
 /// The `map` of a `GROK` gives what the command gives.
@@ -500,7 +488,8 @@ pub(super) proof fn lemma_gives_grok(
         !written_only(grok.of),
         columns_apart(grok_pattern(grok)->0.groups),
         sets_groups(set, of.term, lone, grok_pattern(grok)->0),
-        lone ==> of.one && is_single(cols_of(l.env), grok.of),
+        lone == is_single(cols_of(l.env), grok.of),
+        lone ==> of.one,
         grok_ready(l, input, h, grok),
         more.t == h.t,
         h.named.is_prefix_of(more.named),
@@ -515,7 +504,7 @@ pub(super) proof fn lemma_gives_grok(
                 more,
                 after,
                 series,
-                turned(by, then(may, standing(groks_step(h.t, grok, lone)))),
+                turned(by, then(may, standing(groks_step(h.t, grok)))),
             )
             &&& tidy(node, more, after)
         }),
@@ -529,7 +518,7 @@ pub(super) proof fn lemma_gives_grok(
         groups_cols(cols, read.groups, lone),
     );
     let (said, had) = (said_all(h.t, cols, e, read), wrote_all(h.t, cols, e, read, lone));
-    let step = groks_step(h.t, grok, lone);
+    let step = groks_step(h.t, grok);
     assert(apart(cols)) by {
         reveal(tidy);
     }

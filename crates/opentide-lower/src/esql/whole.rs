@@ -56,7 +56,7 @@ use super::Context;
 #[cfg(verus_keep_ghost)]
 use super::among_proof::tests_casing;
 #[cfg(verus_keep_ghost)]
-use super::asked_proof::{filled_columns, readable};
+use super::asked_proof::{filled_columns, grok_parts, grok_step, readable};
 #[cfg(verus_keep_ghost)]
 use super::asked_proof::{other_step, sample_step, sets_columns};
 #[cfg(verus_keep_ghost)]
@@ -101,6 +101,8 @@ use super::forked::{
 #[cfg(verus_keep_ghost)]
 use super::forked_proof::{fork_step, leaves_fork, outs_of};
 #[cfg(verus_keep_ghost)]
+use super::grok_proof::groks_step;
+#[cfg(verus_keep_ghost)]
 use super::limited_proof::limit_by_step;
 #[cfg(verus_keep_ghost)]
 use super::looked::{is_one_name, names_of};
@@ -108,6 +110,8 @@ use super::looked::{is_one_name, names_of};
 use super::meaning::kept;
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Columns, column_name};
+#[cfg(verus_keep_ghost)]
+use super::others::is_read_here;
 #[cfg(verus_keep_ghost)]
 use super::renamed_proof::now_names;
 #[cfg(verus_keep_ghost)]
@@ -143,8 +147,8 @@ use super::stages::asked;
 use super::stages::{Flow, Told, limited_by, picks, renamed_by};
 #[cfg(verus_keep_ghost)]
 use super::stages::{
-    all_named, all_read, closed, given_columns, given_fields, key_columns, last_named, matched_by,
-    piece_texts, title,
+    all_named, all_read, closed, given_columns, given_fields, grok_pattern, group_columns,
+    key_columns, last_named, matched_by, piece_texts, title,
 };
 #[cfg(verus_keep_ghost)]
 use super::stages::{
@@ -476,6 +480,18 @@ proof fn lemma_most_led(
                     }
                     lemma_then_most(may, sample_step(), m);
                 }
+            },
+            Does::Grok(o) => {
+                let made = if is_read_here(o) {
+                    groks_step(t, o)
+                } else {
+                    grok_step(t, step.at, o)
+                };
+                assert(no_more(made)) by {
+                    reveal(no_more);
+                }
+                lemma_standing_most(made);
+                lemma_then_most(may, standing(made), m);
             },
             Does::Dedup => {
                 assert(no_more(dedup_step())) by {
@@ -1575,6 +1591,11 @@ spec fn ignored_after(text: Seq<char>, names: Seq<Text>, of: Pipeline, k: nat) -
                 of.steps@.skip(k as int),
             ).contains(name) && !texts_in(join.lookup->0.on@).contains(name),
             Does::Other(o) => had || sets_columns(o) && texts_in(o.sets->0@).contains(name),
+            Does::Grok(o) => had || (if is_read_here(o) {
+                group_columns(grok_pattern(o)->0.groups).contains(name)
+            } else {
+                texts_in(o.sets->0@).contains(name)
+            }),
             Does::Stats(stats) => stats.is_inline && had || titled(t, stats.by@, name) || titled(
                 t,
                 stats.gives@,
@@ -1624,6 +1645,11 @@ spec fn sayable_by(text: Seq<char>, names: Seq<Text>, of: Pipeline, i: nat) -> b
             && stats_named::all_named(text, stats),
         Does::Join(join) => join.lookup is Some,
         Does::Dedup => !open,
+        Does::Grok(o) => if is_read_here(o) {
+            grok_pattern(o) is Some && proved(o.of) && !written_only(o.of)
+        } else {
+            o.sets is Some && readable(grok_parts(o))
+        },
         _ => false,
     }
 }
@@ -1966,6 +1992,18 @@ proof fn lemma_columns_said(first: Lower<'_>, of: Pipeline, been: Seq<Been<'_>>,
             },
             Does::Other(o) => {
                 if sets_columns(o) {
+                    lemma_filled_known(had, texts_in(o.sets->0@), name);
+                }
+            },
+            Does::Grok(o) => {
+                if is_read_here(o) {
+                    super::grok_proof::lemma_fills(
+                        had,
+                        grok_pattern(o)->0.groups,
+                        super::stages::is_single(had, o.of),
+                        name,
+                    );
+                } else {
                     lemma_filled_known(had, texts_in(o.sets->0@), name);
                 }
             },

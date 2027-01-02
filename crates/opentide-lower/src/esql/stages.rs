@@ -1255,25 +1255,16 @@ pub open spec fn grokked(t: Told, read: Reading, v: Value) -> Value {
     )
 }
 
-/// `GROK` with a pattern that is read: each row, in its order, with the columns of the
-/// pattern's groups. "The pattern matches a string"; a group that has nothing makes its column
-/// null. That a column holds no list may be known where the value is a column that holds none.
-pub open spec fn grok_command(t: Told, of: Expr, read: Reading, before: Flow, after: Flow) -> bool {
-    exists|one: bool|
-        (one ==> (of.says matches Says::Name(Some(_))) && single(before.cols, of))
-            && #[trigger] grok_command_so(t, of, read, one, before, after)
+/// Whether an expression is the name of a column that is known to hold no list.
+pub open spec fn is_single(cols: Columns, e: Expr) -> bool {
+    (e.says matches Says::Name(Some(_))) && single(cols, e)
 }
 
-/// The same, where that is known or not.
-pub open spec fn grok_command_so(
-    t: Told,
-    of: Expr,
-    read: Reading,
-    one: bool,
-    before: Flow,
-    after: Flow,
-) -> bool {
-    &&& after.cols == with_groups(before.cols, read.groups, one)
+/// `GROK` with a pattern that is read: each row, in its order, with the columns of the
+/// pattern's groups. "The pattern matches a string"; a group that has nothing makes its column
+/// null. Its columns are known to hold no list where the value is a column that is.
+pub open spec fn grok_command(t: Told, of: Expr, read: Reading, before: Flow, after: Flow) -> bool {
+    &&& after.cols == with_groups(before.cols, read.groups, is_single(before.cols, of))
     &&& after.series == before.series
     &&& after.rows == before.rows.map_values(
         |r: Tuple|

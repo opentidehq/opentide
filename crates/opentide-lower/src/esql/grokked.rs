@@ -296,6 +296,91 @@ pub open spec fn grok_read(pattern: Text) -> Option<Reading> {
     read_on(pattern, unread())
 }
 
+/// No two groups set one column.
+pub open spec fn columns_apart(groups: Seq<Named>) -> bool {
+    forall|i: int, j: int|
+        0 <= i < j < groups.len() ==> (#[trigger] groups[i]).column != (#[trigger] groups[j]).column
+}
+
+/// No group is called `named`, by which a `capture` gives all of them.
+pub open spec fn none_named(groups: Seq<Named>) -> bool {
+    forall|i: int| 0 <= i < groups.len() ==> (#[trigger] groups[i]).inner != "named"@
+}
+
+/// One more group keeps both.
+proof fn lemma_one_more(s: Reading, column: Text, to: Option<Number>, text: Text)
+    requires
+        columns_apart(s.groups),
+        none_named(s.groups),
+        is_new(s.groups, column),
+    ensures
+        columns_apart(with_group(s, column, to, text).groups),
+        none_named(with_group(s, column, to, text).groups),
+{
+    let inner = group_name(s.groups.len());
+    reveal_strlit("named");
+    assert(inner[0] == 'g');
+    assert("named"@[0] == 'n');
+}
+
+/// What is read of a pattern keeps both.
+proof fn lemma_read_on(p: Text, s: Reading)
+    requires
+        columns_apart(s.groups),
+        none_named(s.groups),
+        read_on(p, s) is Some,
+    ensures
+        columns_apart(read_on(p, s)->0.groups),
+        none_named(read_on(p, s)->0.groups),
+    decreases p.len(),
+{
+    if p.len() == 0 {
+    } else if begins(p, '%', '{') {
+        let body = p.skip(2);
+        let end = first_of(body, '}') as int;
+        if let Some((text, column, to)) = reference(body.take(end)) {
+            match column {
+                None => lemma_read_on(
+                    body.skip(end + 1),
+                    Reading { pattern: s.pattern + "(?:"@ + text + ")"@, ..s },
+                ),
+                Some(column) => {
+                    lemma_one_more(s, column, to, text + ")"@);
+                    lemma_read_on(body.skip(end + 1), with_group(s, column, to, text + ")"@));
+                },
+            }
+        }
+    } else if s.inside == 0 && begins_group(p) {
+        let body = p.skip(3);
+        let end = first_of(body, '>') as int;
+        lemma_one_more(s, body.take(end), None, Seq::empty());
+        lemma_read_on(body.skip(end + 1), with_group(s, body.take(end), None, Seq::empty()));
+    } else if p[0] == '\\' {
+        let text = escaped(p[1], s.inside > 0)->0;
+        lemma_read_on(p.skip(2), Reading { pattern: s.pattern + text, ..s });
+    } else {
+        lemma_read_on(
+            p.skip(1),
+            Reading {
+                pattern: s.pattern.push(p[0]),
+                groups: s.groups,
+                inside: opened(p[0], s.inside),
+            },
+        );
+    }
+}
+
+/// The groups of a pattern that is read set a column each, and none is called `named`.
+pub(super) proof fn lemma_groups_apart(pattern: Text)
+    requires
+        grok_read(pattern) is Some,
+    ensures
+        columns_apart(grok_read(pattern)->0.groups),
+        none_named(grok_read(pattern)->0.groups),
+{
+    lemma_read_on(pattern, unread());
+}
+
 } // verus!
 
 /// A name that a `GROK` pattern sets, the group that has it, and its type.

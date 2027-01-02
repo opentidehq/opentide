@@ -597,15 +597,6 @@ pub fn is_bare(expr: &Expr) -> bool {
     expr.at.start == expr.outer.start && expr.at.end == expr.outer.end
 }
 
-/// The range that two whole numbers of 32 bits are the ends of.
-pub fn in_32_bits(of: &Term) -> Predicate {
-    let least = vec![whole(i64::from(i32::MIN))];
-    let least = Predicate::test(of.again(), Op::Ge, least, Truth::False);
-    let most = vec![whole(i64::from(i32::MAX))];
-    let most = Predicate::test(of.again(), Op::Le, most, Truth::False);
-    Predicate::all(vec![least, most])
-}
-
 #[verus_verify]
 impl Lower<'_> {
     /// The text of a part of the query.

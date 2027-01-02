@@ -81,8 +81,8 @@ use vstd::slice::slice_subrange;
 use super::among_proof::tests_casing;
 #[cfg(verus_keep_ghost)]
 use super::asked_proof::{
-    answers_some, covers_parts, filled_columns, is_told, other_step, readable, sample_step,
-    sets_columns, told_of,
+    answers_some, covers_parts, filled_columns, grok_parts, grok_step, grok_told, is_told,
+    other_step, readable, sample_step, sets_columns, told_of,
 };
 #[cfg(verus_keep_ghost)]
 use super::chained_proof::{
@@ -105,7 +105,7 @@ use super::expanded_proof::{covers_expand, expand_step, expanded_columns};
 use super::expr::{Env, Lower};
 #[cfg(verus_keep_ghost)]
 use super::fits::{
-    cols_of, extends, lemma_extends_refl, lemma_extends_trans, proved, whole_literal,
+    cols_of, extends, lemma_extends_refl, lemma_extends_trans, proved, whole_literal, written_only,
 };
 #[cfg(verus_keep_ghost)]
 use super::flags_proof::{
@@ -115,6 +115,8 @@ use super::flags_proof::{
 use super::forked::{
     Before, Branch, fork_ready, fork_rel, is_forked, is_unordered, kept_behind, lemma_forked_eased,
 };
+#[cfg(verus_keep_ghost)]
+use super::grok_proof::{grok_ready, groks_step, groups_cols};
 #[cfg(verus_keep_ghost)]
 use super::inline_proof::{inline_step, window_ready, window_said};
 #[cfg(verus_keep_ghost)]
@@ -128,9 +130,9 @@ use super::looked_proof::{
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, upper};
-#[cfg(verus_keep_ghost)]
-use super::others::asks_whole;
 use super::others::places_of_fields;
+#[cfg(verus_keep_ghost)]
+use super::others::{asks_whole, is_read_here};
 #[cfg(verus_keep_ghost)]
 use super::renamed_proof::{all_there, rename_step};
 use super::sorted::Pipe;
@@ -150,8 +152,8 @@ use super::sources_proof::{
 use super::staged::{How, covers, gives, gives_so, is_read, then, where_step};
 #[cfg(verus_keep_ghost)]
 use super::stages::{
-    Flow, Told, all_named, all_read, closed, is_aggregate_call, piece_texts, projected_columns,
-    single_keys,
+    Flow, Told, all_named, all_read, closed, grok_pattern, is_aggregate_call, is_single,
+    piece_texts, projected_columns, single_keys,
 };
 #[cfg(verus_keep_ghost)]
 use super::stats_named;
@@ -251,9 +253,8 @@ pub(super) open spec fn knows_ignored(l: Lower<'_>) -> bool {
 ///   of `None`).
 /// - `DISSECT` and `ENRICH` whose columns the query does not name: `stages` opens the columns,
 ///   and the lowering knows of no new one.
-/// - `GROK`: `stages` asks the engine for the columns. The lowering computes them from the
-///   captures of a regular expression, and that those are the engine's answer would be a
-///   premise on the whole of Grok. One that stays a box is proved (`others::grok_boxed`).
+/// - `GROK` whose pattern the lowering reads and the definition of modules does not: `stages`
+///   asks the engine for the columns. So is one of a value whose own proof waits.
 /// - `COMPLETION`: `stages` says of the column that it is a text and no list, and the lowering
 ///   knows nothing of it. Its options after `WITH` are not among the parts that are asked
 ///   with, so two that differ there alone ask the same.
@@ -285,6 +286,11 @@ pub(super) open spec fn is_sayable(l: Lower<'_>, does: Does) -> bool {
         ),
         Does::Join(join) => join.lookup is Some,
         Does::Dedup => !l.env.open,
+        Does::Grok(of) => if is_read_here(of) {
+            grok_pattern(of) is Some && proved(of.of) && !written_only(of.of)
+        } else {
+            of.sets is Some && readable(grok_parts(of))
+        },
         _ => false,
     }
 }
@@ -342,6 +348,19 @@ pub(super) open spec fn is_ready(l: Lower<'_>, step: Step, input: Json, h: How, 
             )
         } else {
             covers_parts(input, h, cols, o.parts@) && answers_some(h.t, upper(o.name@))
+        },
+        Does::Grok(of) => if is_read_here(of) {
+            grok_ready(l, input, h, of)
+        } else {
+            is_told(
+                l,
+                input,
+                h,
+                upper("grok"@),
+                grok_parts(of),
+                texts_in(of.sets->0@),
+                grok_told(h.t, cols, step.at, of),
+            )
         },
         // Of the table as the plan has it, with the keys of a `SORT` still in it.
         Does::Stats(of) => if of.is_inline {
@@ -409,6 +428,11 @@ pub(super) open spec fn cols_go(
         } else {
             after == before
         },
+        Does::Grok(of) => if is_read_here(of) {
+            after == groups_cols(before, grok_pattern(of)->0.groups, is_single(before, of.of))
+        } else {
+            after == filled_columns(before, texts_in(of.sets->0@))
+        },
         Does::Stats(of) => if of.is_inline {
             after == inline_cols(t, before, way.kept)
         } else if computes(way.kept) {
@@ -455,6 +479,11 @@ pub(super) open spec fn led(may: spec_fn(Flow) -> bool, t: Told, step: Step, way
             then(may, standing(other_step(t, step.at, o)))
         } else {
             then(may, sample_step())
+        },
+        Does::Grok(of) => if is_read_here(of) {
+            then(may, standing(groks_step(t, of)))
+        } else {
+            then(may, standing(grok_step(t, step.at, of)))
         },
         // Each row stays, in the order of the last `SORT`.
         Does::Stats(of) => if of.is_inline {
@@ -2440,6 +2469,16 @@ impl Lower<'_> {
                 }
                 r
             }
+            Does::Grok(of) => {
+                let r = self.grok(plan, step.at, of);
+                proof! {
+                    if is_sayable(before, step.does) && is_steady(before, old(pipe).turns()) {
+                        assert(named_turns(turns));
+                        assert(leads(before, turns, input, *step, way, *self, pipe.turns(), r.formal()));
+                    }
+                }
+                r
+            }
             Does::Dedup if !self.env.open => {
                 let r = self.dedup(plan, step.at, pipe);
                 proof! {
@@ -2664,12 +2703,10 @@ impl Lower<'_> {
         )
     }
 
-    /// The commands that are not proved here yet: [`is_sayable`] says why of each.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
+    /// The commands of which nothing is claimed: [`is_sayable`] says why of each. The engine is
+    /// asked of both.
     fn command_open(&mut self, plan: Plan, step: &Step, pipe: &mut Pipe) -> Plan {
         match &step.does {
-            Does::Grok(of) => self.grok(plan, step.at, of),
             Does::Dedup => {
                 let set = Some(Vec::new());
                 self.boxed_stage(step.at, "dedup", Vec::new(), BoxRows::Some, vec![plan], set)

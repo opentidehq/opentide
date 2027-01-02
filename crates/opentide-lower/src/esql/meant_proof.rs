@@ -111,7 +111,7 @@ pub(super) open spec fn inlined_like(meant: Flow, got: Flow) -> bool {
 /// what the theorem of a whole query gives up of each command.
 ///
 /// - `WHERE`, `SORT`, `LIMIT`, `DEDUP` and `SAMPLE`: nothing.
-/// - `FROM`, `KEEP`, `DROP`, `RENAME`, `MV_EXPAND`, `DISSECT` and `ENRICH`: [`looks_like`].
+/// - `FROM`, `KEEP`, `DROP`, `RENAME`, `MV_EXPAND`, `GROK`, `DISSECT` and `ENRICH`: [`looks_like`].
 /// - `STATS`: the order of its groups ([`grouped_like`]).
 /// - `INLINE STATS`: where in the row a column stands ([`inlined_like`]).
 /// - `LOOKUP JOIN`: the columns of the index that no later command names
@@ -951,6 +951,21 @@ proof fn lemma_led_step(
             assert(step(t, of, i as int, before, got));
             before
         },
+        Does::Grok(o) => {
+            let one = if super::others::is_read_here(o) {
+                super::grok_proof::groks_step(t, o)
+            } else {
+                super::asked_proof::grok_step(t, now.at, o)
+            };
+            assert forall|a: Flow, b: Flow| #[trigger] one(a, b) implies step(
+                t,
+                of,
+                i as int,
+                a,
+                b,
+            ) by {}
+            lemma_standing_step(known, one, t, names, of, since, i, most, got)
+        },
         _ => got,
     }
 }
@@ -970,7 +985,7 @@ proof fn lemma_standing_step(
     requires
         ({
             let does = of.steps@[i as int].does;
-            does is Keep || does is Drop || does is Rename || does is Expand || (
+            does is Keep || does is Drop || does is Rename || does is Expand || does is Grok || (
             does matches Does::Other(o) && !(o.kind is Sample))
         }),
         forall|a: Flow, b: Flow| #[trigger] one(a, b) ==> step(t, of, i as int, a, b),
