@@ -36,7 +36,7 @@ use opentide_semantics::aggregate::{Item, values_in_turn, when_empty};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Scope, Site, Stop, Table, Tuple, is_order, picked, taken};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{each, each_row};
+use opentide_semantics::env::{as_map, each, each_row};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::function::present;
 #[cfg(verus_keep_ghost)]
@@ -474,6 +474,145 @@ pub(in crate::cql) proof fn lemma_scalar_row(
     }
     assert(order[0] == 0);
     assert(opentide_semantics::env::shuffled(w.env, site, got)[0] == got[0]);
+}
+
+/// The subquery, where it is passed a list, is worth the values of the elements in the order
+/// of its aggregate: one item for each element, none after a later one.
+#[verifier::spinoff_prover]
+pub(in crate::cql) proof fn lemma_sorted_term(
+    w: World,
+    x: means::Term,
+    at: Scope,
+    given: Record,
+    each: Text,
+    list: Text,
+    items: Seq<Value>,
+    value: spec_fn(Record) -> Value,
+    by: spec_fn(Record) -> Seq<Value>,
+    good: spec_fn(Record) -> bool,
+)
+    requires
+        x is Scalar,
+        keys::set(Seq::empty(), sets(w, x->Scalar_2), at.part(0)) == Ok::<Record, Stop>(given),
+        *x->Scalar_0 matches means::Plan::Group {
+            input,
+            names,
+            keys: group_keys,
+            aggs,
+            max_groups,
+            on_empty,
+            ..
+        } && {
+            &&& names.len() == 0 && group_keys.terms.len() == 0 && max_groups is None
+            &&& (on_empty matches Some(e) && taken(w.env, e) is Row)
+            &&& aggs.len() == 1
+            &&& aggs[0].agg is List && !aggs[0].each && aggs[0].condition is None
+            &&& aggs[0].max is None && aggs[0].estimate is None
+            &&& (aggs[0].of matches Some(v) && forall|there: Scope|
+                #![trigger gives(w, v, there, value(there.row))]
+                good(there.row) ==> gives(w, v, there, value(there.row)))
+            &&& (aggs[0].order matches Some(means::Choice::Set(order)) && forall|here: Scope|
+             #[trigger]
+                orders_by(w, order, here, by, good))
+            &&& *input is Expand
+        },
+        x->Scalar_0->Group_input matches means::Plan::Expand {
+            input: mapped,
+            columns,
+            index,
+            missing,
+            empty,
+            ..
+        } && {
+            &&& columns == seq![(each, each)] && index is None
+            &&& taken(w.env, missing) is Drop && taken(w.env, empty) is Drop
+            &&& *mapped is Map
+        },
+        x->Scalar_0->Group_input->Expand_input matches means::Plan::Map {
+            input: one_row,
+            set,
+            keep,
+            drop,
+        } && {
+            &&& keep is None && drop.names.len() == 0 && drop.like.len() == 0 && set.len() == 1
+            &&& set[0].0 == each && set[0].1 == means::Term::Param(list)
+            &&& (*one_row matches means::Plan::Values { columns: named, rows } && named.len() == 1
+                && rows.len() == 1 && rows[0].len() == 1 && rows[0][0] is Const)
+        },
+        as_map(given).contains_key(list) && as_map(given)[list] == Value::List(items),
+        own(each) && forall|i: int| 0 <= i < each.len() ==> each[i] != '.',
+        forall|row: Record, i: int|
+            0 <= i < items.len() && value_at(row, each) == one(#[trigger] items[i])
+                ==> #[trigger] good(row),
+    ensures
+        x->Scalar_0->Group_aggs[0].order matches Some(means::Choice::Set(order)) && exists|
+            rows: Table,
+            out: Seq<Item>,
+        |
+            {
+                &&& rows.len() == items.len()
+                &&& forall|i: int|
+                    0 <= i < items.len() ==> value_at((#[trigger] rows[i]).row, each) == one(
+                        items[i],
+                    )
+                &&& #[trigger] are_sorted(
+                    opentide_semantics::meaning::by(w, order),
+                    rows,
+                    every(rows.len()),
+                    value,
+                    by,
+                    out,
+                )
+                &&& term(w, x, at) == Ok::<Value, Stop>(
+                    one(
+                        column(
+                            Value::Map(
+                                row_said(
+                                    x->Scalar_0->Group_aggs,
+                                    seq![
+                                        listed_said(
+                                            opentide_semantics::meaning::agg(
+                                                w,
+                                                x->Scalar_0->Group_aggs[0],
+                                            ).agg,
+                                            out.map_values(|i: Item| i.value),
+                                        ),
+                                    ],
+                                ),
+                            ),
+                            x->Scalar_1,
+                        ),
+                    ),
+                )
+            },
+{
+    hide(are_sorted);
+    hide(orders_by);
+    hide(listed_said);
+    hide(row_said);
+    if let means::Term::Scalar(p, c, params) = x {
+        let here = Scope { row: Seq::empty(), ..at.part(1).given(given) };
+        if let means::Plan::Group { input, .. } = *p {
+            if let means::Plan::Expand { input: mapped, .. } = *input {
+                let below = here.part(0);
+                let bottom = below.part(0);
+                assert(bottom.params.contains_key(list) && bottom.params[list] == Value::List(
+                    items,
+                ));
+                lemma_sorted_input(w, *mapped, bottom, each, list, Value::List(items));
+                let first = table(w, *mapped, bottom)->Ok_0;
+                assert(first =~= seq![first[0]]);
+                lemma_elements_table(w, *input, below, first[0], each, items);
+                let rows = table(w, *input, below)->Ok_0;
+                assert forall|k: int| 0 <= k < rows.len() implies good(#[trigger] rows[k].row) by {
+                    assert(value_at(rows[k].row, each) == one(items[k]));
+                }
+                lemma_sorted_group(w, *p, here, rows, value, by, good);
+                let got = table(w, *p, here)->Ok_0;
+                lemma_scalar_row(w, x, at, given, got);
+            }
+        }
+    }
 }
 
 } // verus!
