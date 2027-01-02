@@ -1,7 +1,7 @@
 ---
 source: crates/opentide-lower/tests/languages/../common/mod.rs
 ---
-465 queries: 166 with neither, 299 with a box, 44 with an open value
+465 queries: 166 with neither, 299 with a box, 47 with an open value
    199  box _version (closed)
     39  box TO_STRING (unsupported)
     30  box DISSECT (unsupported)
@@ -27,6 +27,7 @@ source: crates/opentide-lower/tests/languages/../common/mod.rs
      4  box FROM_BASE64 (unsupported)
      4  box URI_PARTS (unsupported)
      4  box order of the field's type (unsupported)
+     4  open esql:union
      3  box IP_LOCATION (closed)
      3  box TO_DATETIME (unsupported)
      3  box TO_IP (unsupported)
