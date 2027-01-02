@@ -225,12 +225,16 @@ pub(in crate::cql) proof fn lemma_sort_list_aggregate(
         get(j, "elements"@) is None,
         get(j, "max"@) is None,
         get(j, "estimate"@) is None,
+        get(j, "empty"@) is None,
+        get(j, "name"@) == Some(formal::Json::Str("$sorted"@)),
     ensures
+        a.name == "$sorted"@ && a.empty is None,
         a.agg is List && !a.each && a.condition is None && a.max is None && a.estimate is None,
         a.of matches Some(x) && says_term(of, x),
         a.order matches Some(keys) && says_order(order, keys),
 {
     reveal_strlit("list");
+    reveal_strlit("empty");
     lemma_aggregate_says(j, a);
     reveal(form::agg);
 }
@@ -247,6 +251,7 @@ pub(in crate::cql) open spec fn sorted_plan(
         &&& names.len() == 0 && keys.terms.len() == 0 && max_groups is None
         &&& on_empty == Some(means::Choice::Set(OnEmpty::Row))
         &&& aggs.len() == 1
+        &&& aggs[0].name == "$sorted"@ && aggs[0].empty is None
         &&& aggs[0].agg is List && !aggs[0].each && aggs[0].condition is None
         &&& aggs[0].max is None && aggs[0].estimate is None
         &&& aggs[0].of == Some(means::Term::Field(each, None))
