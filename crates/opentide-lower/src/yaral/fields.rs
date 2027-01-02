@@ -2,7 +2,9 @@
 //! field has the zero value of that type, and each event variable's input,
 //! the source with those values and its repeated fields unnested.
 //!
-//! Verus: proved in #5246, but for the value that a place or a key of a path picks (`picks`)
+//! Verus: proved in #5246
+//!
+//! Of a place and a key of a path it is proved that they pick some value, not which (`picks`).
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;

@@ -1,7 +1,9 @@
 //! What is known of a value's type before it is lowered, and which letter case
 //! a comparison of it ignores.
 //!
-//! Verus: proved in #5246, but for what a pattern finds ([`pattern_cased`])
+//! Verus: proved in #5246
+//!
+//! What a pattern finds is taken on trust ([`pattern_cased`]).
 use opentide_core::ByteSpan;
 use opentide_mir::Kind;
 #[cfg(verus_keep_ghost)]

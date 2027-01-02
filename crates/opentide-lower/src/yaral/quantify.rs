@@ -1,8 +1,9 @@
 //! `any` and `all` of a path: the test that reads it, around every repeated
 //! level of the path.
 //!
-//! Verus: proved here. What `any` and `all` of a field in `=` or `!=` with a
-//! literal give is said by the meaning; of another test they are said to be
+//! Verus: proved in #5246
+//!
+//! What `any` and `all` of a field in `=` or `!=` with a literal give is said by the meaning; of another test they are said to be
 //! `some` or `every` element of the list, as what makes that test says nothing of
 //! it at one element.
 #[cfg(verus_keep_ghost)]
