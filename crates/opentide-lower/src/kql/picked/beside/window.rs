@@ -4,6 +4,8 @@
 //! Only ghost code: a normal build has none of it.
 //!
 //! Verus: proved in #6100
+use crate::kql::grouped::what_asks;
+use crate::kql::grouped::{lemma_asked_may_say, lemma_calls_asked, lemma_said_asked, saids_of};
 use opentide_semantics::canonical::get;
 use opentide_semantics::env::{Scope, Stop, Table as Tuples, Tuple};
 use opentide_semantics::form::{self, readers};
@@ -209,29 +211,35 @@ proof fn lemma_window_reads(
     requires
         covers_beside(q, t, keys, aggs),
         walks_terms(k0, row0, mid, row1, values_in(ends(keys, the_pick(aggs))), made),
-        walks_calls(mid, rowb, after, row2, values_in(others_of(aggs)), calls),
+        walks_calls(mid, rowb, after, row2, saids_of(values_in(others_of(aggs))), calls),
         reads_table(k0, row0, q, t),
         same_table(row0, rowb),
         had_room(k0, after),
         had_room(k0, mid),
         made.len() == ends(keys, the_pick(aggs)).len(),
-        are_aggs(said_as, other_names(aggs), values_in(others_of(aggs)), calls),
+        are_aggs(said_as, other_names(aggs), saids_of(values_in(others_of(aggs))), calls),
         sees(q, w),
         crate::kql::frame::plans_said(after.s.named(), w),
         bare(at),
         own.len() == said_as.len(),
         forall|k: int| 0 <= k < said_as.len() ==> says_aggregate(said_as[k], #[trigger] own[k]),
-        read == Seq::new(own.len(), |k: int| reads_what(q, t, item_value(others_of(aggs)[k]))),
-        whole == Seq::new(own.len(), |k: int| reads_where(q, t, item_value(others_of(aggs)[k]))),
+        read == Seq::new(
+            own.len(),
+            |k: int| reads_what(q, t, what_asks(item_value(others_of(aggs)[k]))),
+        ),
+        whole == Seq::new(
+            own.len(),
+            |k: int| reads_where(q, t, what_asks(item_value(others_of(aggs)[k]))),
+        ),
     ensures
         read_given(w, own, at, read, whole, window_good(q, t, keys, aggs)),
         forall|k: int| 0 <= k < own.len() ==> reads_frame(#[trigger] own[k]),
         forall|k: int|
             0 <= k < own.len() ==> (#[trigger] own[k]).name == other_names(aggs)[k] && is_read(
                 own[k],
-                item_value(others_of(aggs)[k]),
+                what_asks(item_value(others_of(aggs)[k])),
                 calls[k],
-            ) && is_whole(calls[k], item_value(others_of(aggs)[k])),
+            ) && is_whole(calls[k], what_asks(item_value(others_of(aggs)[k]))),
 {
     let others = others_of(aggs);
     let names = other_names(aggs);
@@ -239,19 +247,20 @@ proof fn lemma_window_reads(
     super::told::lemma_beside_seen(q, t, keys, aggs);
     lemma_window_mid(k0, row0, mid, row1, rowb, after, q, t, keys, aggs, made, w);
     assert forall|k: int| 0 <= k < own.len() implies (#[trigger] own[k]).name == names[k]
-        && is_read(own[k], item_value(others[k]), calls[k]) && is_whole(
+        && is_read(own[k], what_asks(item_value(others[k])), calls[k]) && is_whole(
         calls[k],
-        item_value(others[k]),
+        what_asks(item_value(others[k])),
     ) && crate::told::groups::is_bare(own[k]) && reads_frame(own[k]) && (own[k].condition is None
         <==> whole[k] is None) && (own[k].of is None <==> read[k] is None) && (own[k].of is None
         ==> own[k].agg is Count) by {
         assert(says_aggregate(said_as[k], own[k]));
         assert(values_in(others)[k] == item_value(others[k]));
-        assert(is_whole(calls[k], values_in(others)[k]));
-        assert(is_agg(said_as[k], names[k], values_in(others)[k], calls[k]));
+        assert(is_whole(calls[k], what_asks(values_in(others)[k])));
+        assert(is_agg(said_as[k], names[k], what_asks(values_in(others)[k]), calls[k]));
         assert(aggregate_name(others[k]) is Some);
         lemma_covered_said(others[k]);
-        lemma_agg_read(said_as[k], names[k], item_value(others[k]), calls[k], own[k]);
+        lemma_said_asked(item_value(others[k]));
+        lemma_agg_read(said_as[k], names[k], what_asks(item_value(others[k])), calls[k], own[k]);
     }
     assert forall|here: Scope, k: int|
         #![trigger within(here, at), own[k]]
@@ -268,20 +277,39 @@ proof fn lemma_window_reads(
         (read[k]->Some_0)(here.row),
     )) by {
         let e = item_value(others[k]);
-        assert(is_read(own[k], e, calls[k]));
-        lemma_calls_mean(mid, rowb, after, row2, others, calls, q, t, here.row, w, here);
+        assert(is_read(own[k], what_asks(e), calls[k]));
+        lemma_calls_asked(on_row(q, t, here.row), on_row(q, t, Seq::empty()), values_in(others));
+        lemma_calls_mean(
+            mid,
+            rowb,
+            after,
+            row2,
+            saids_of(values_in(others)),
+            calls,
+            q,
+            t,
+            here.row,
+            w,
+            here,
+        );
         assert(values_in(others)[k] == e);
         assert(covers_call(
             on_row(q, t, here.row),
             on_row(q, t, Seq::empty()),
             values_in(others)[k],
         ));
-        assert(means_call(calls[k], on_row(q, t, here.row), w, here, values_in(others)[k]));
+        assert(means_call(
+            calls[k],
+            on_row(q, t, here.row),
+            w,
+            here,
+            what_asks(values_in(others)[k]),
+        ));
         if let Some(c) = own[k].condition {
-            lemma_test_tells(q, t, e, calls[k], w, here, c);
+            lemma_test_tells(q, t, what_asks(e), calls[k], w, here, c);
         }
         if let Some(x) = own[k].of {
-            lemma_value_given(q, t, e, calls[k], w, here, x);
+            lemma_value_given(q, t, what_asks(e), calls[k], w, here, x);
         }
     }
 }
@@ -304,7 +332,7 @@ proof fn lemma_window_own(
     n: int,
 )
     requires
-        walks_calls(mid, rowb, after, row2, values_in(others_of(aggs)), calls),
+        walks_calls(mid, rowb, after, row2, saids_of(values_in(others_of(aggs))), calls),
         reads_table(mid, rowb, q, t),
         had_room(mid, after),
         sees(q, w),
@@ -313,8 +341,8 @@ proof fn lemma_window_own(
         0 <= n < others_of(aggs).len(),
         calls.len() == others_of(aggs).len(),
         own.len() == others_of(aggs).len(),
-        is_read(own[n], item_value(others_of(aggs)[n]), calls[n]),
-        is_whole(calls[n], item_value(others_of(aggs)[n])),
+        is_read(own[n], what_asks(item_value(others_of(aggs)[n])), calls[n]),
+        is_whole(calls[n], what_asks(item_value(others_of(aggs)[n]))),
         forall|i: int|
             0 <= i < rows.len() ==> window_good(q, t, keys, aggs)(#[trigger] rows[i].row),
     ensures
@@ -322,7 +350,7 @@ proof fn lemma_window_own(
             0 <= i < rows.len() ==> has_its_own(
                 q,
                 t,
-                item_value(others_of(aggs)[n]),
+                what_asks(item_value(others_of(aggs)[n])),
                 (#[trigger] rows[i]).row,
             ),
 {
@@ -331,24 +359,43 @@ proof fn lemma_window_own(
     assert forall|i: int| 0 <= i < rows.len() implies has_its_own(
         q,
         t,
-        e,
+        what_asks(e),
         (#[trigger] rows[i]).row,
     ) by {
         let here = at.on(i as nat, rows[i].row);
         assert(window_good(q, t, keys, aggs)(rows[i].row));
-        lemma_calls_mean(mid, rowb, after, row2, others, calls, q, t, here.row, w, here);
+        lemma_calls_asked(on_row(q, t, here.row), on_row(q, t, Seq::empty()), values_in(others));
+        lemma_calls_mean(
+            mid,
+            rowb,
+            after,
+            row2,
+            saids_of(values_in(others)),
+            calls,
+            q,
+            t,
+            here.row,
+            w,
+            here,
+        );
         assert(values_in(others)[n] == e);
         assert(covers_call(
             on_row(q, t, here.row),
             on_row(q, t, Seq::empty()),
             values_in(others)[n],
         ));
-        assert(means_call(calls[n], on_row(q, t, here.row), w, here, values_in(others)[n]));
+        assert(means_call(
+            calls[n],
+            on_row(q, t, here.row),
+            w,
+            here,
+            what_asks(values_in(others)[n]),
+        ));
         if let Some(c) = own[n].condition {
-            lemma_test_tells(q, t, e, calls[n], w, here, c);
+            lemma_test_tells(q, t, what_asks(e), calls[n], w, here, c);
         }
         if let Some(x) = own[n].of {
-            lemma_value_given(q, t, e, calls[n], w, here, x);
+            lemma_value_given(q, t, what_asks(e), calls[n], w, here, x);
         }
     }
 }
@@ -363,11 +410,11 @@ proof fn lemma_window_suited(q: Asked, t: Tabled, keys: Seq<Item>, aggs: Seq<Ite
         item_type(on_row(q, t, Seq::empty()), others_of(aggs)[n]) == Type::Str ==> reads_ty(
             q,
             t,
-            item_value(others_of(aggs)[n]),
-        ) == Type::Str && gives_read(said(item_value(others_of(aggs)[n]))->0.which),
+            what_asks(item_value(others_of(aggs)[n])),
+        ) == Type::Str && gives_read(what_asks(item_value(others_of(aggs)[n])).which),
         fits_type(
-            said(item_value(others_of(aggs)[n]))->0.which,
-            read_type(on_row(q, t, Seq::empty()), item_value(others_of(aggs)[n])),
+            what_asks(item_value(others_of(aggs)[n])).which,
+            read_type(on_row(q, t, Seq::empty()), what_asks(item_value(others_of(aggs)[n]))),
         ),
 {
     let others = others_of(aggs);
@@ -389,7 +436,7 @@ proof fn lemma_window_suited(q: Asked, t: Tabled, keys: Seq<Item>, aggs: Seq<Ite
     assert(aggregate_name(others[n]) is Some);
     lemma_covered_said(others[n]);
     if let Some(x) = read_of(e) {
-        assert(covers_read(on_row(q, t, row), shape, said(e)->0.which, x));
+        assert(covers_read(on_row(q, t, row), shape, what_asks(e).which, x));
     }
 }
 
@@ -411,24 +458,24 @@ proof fn lemma_window_one(
         covers_beside(q, t, keys, aggs),
         sees(q, w),
         0 <= n < others_of(aggs).len(),
-        is_read(a, item_value(others_of(aggs)[n]), made),
-        made_ty(made) == reads_ty(q, t, item_value(others_of(aggs)[n])),
-        is_whole(made, item_value(others_of(aggs)[n])),
+        is_read(a, what_asks(item_value(others_of(aggs)[n])), made),
+        made_ty(made) == reads_ty(q, t, what_asks(item_value(others_of(aggs)[n]))),
+        is_whole(made, what_asks(item_value(others_of(aggs)[n]))),
         members.len() > 0,
         forall|i: int| 0 <= i < members.len() ==> 0 <= #[trigger] members[i] < rows.len(),
         forall|i: int|
             0 <= i < rows.len() ==> has_its_own(
                 q,
                 t,
-                item_value(others_of(aggs)[n]),
+                what_asks(item_value(others_of(aggs)[n])),
                 (#[trigger] rows[i]).row,
             ),
         is_given(
             w.env,
             a,
             rows,
-            counted(rows, members, reads_where(q, t, item_value(others_of(aggs)[n]))),
-            reads_what(q, t, item_value(others_of(aggs)[n])),
+            counted(rows, members, reads_where(q, t, what_asks(item_value(others_of(aggs)[n])))),
+            reads_what(q, t, what_asks(item_value(others_of(aggs)[n]))),
             v,
         ),
     ensures
@@ -437,25 +484,34 @@ proof fn lemma_window_one(
             t,
             others_of(aggs)[n],
             rows_at(bare_rows(rows), members),
-            finish_of(q, t, item_value(others_of(aggs)[n]), v),
+            finish_of(q, t, what_asks(item_value(others_of(aggs)[n])), v),
         ),
         item_type(on_row(q, t, Seq::empty()), others_of(aggs)[n]) == Type::Str ==> !(one(
-            finish_of(q, t, item_value(others_of(aggs)[n]), v),
+            finish_of(q, t, what_asks(item_value(others_of(aggs)[n])), v),
         ) is Missing),
         is_ready(
-            said(item_value(others_of(aggs)[n]))->0.which,
-            reads_ty(q, t, item_value(others_of(aggs)[n])),
+            what_asks(item_value(others_of(aggs)[n])).which,
+            reads_ty(q, t, what_asks(item_value(others_of(aggs)[n]))),
             v,
         ),
 {
     let others = others_of(aggs);
     let it = others[n];
     lemma_window_suited(q, t, keys, aggs, n);
-    assert(has_values(on_row(q, t, Seq::empty()), keys, item_value(others[n])));
+    assert(has_values(on_row(q, t, Seq::empty()), keys, what_asks(item_value(others[n]))));
     assert(read_of(item_value(others[n])) is Some ==> any_order(t));
     assert(w.env == q.env);
     assert(picks_beside(keys, aggs));
-    lemma_said_of(q, t, it, a, made, rows, members, v);
+    lemma_covered_said(it);
+    lemma_said_asked(item_value(it));
+    lemma_said_of(q, t, what_asks(item_value(it)), a, made, rows, members, v);
+    lemma_asked_may_say(
+        q,
+        t,
+        it,
+        rows_at(bare_rows(rows), members),
+        finish_of(q, t, what_asks(item_value(it)), v),
+    );
 }
 
 /// A row that the `window` gives is the row in with what is said of its group.
@@ -480,25 +536,31 @@ proof fn lemma_window_row(
         sees(q, w),
         own.len() == others_of(aggs).len(),
         calls.len() == others_of(aggs).len(),
-        read == Seq::new(own.len(), |k: int| reads_what(q, t, item_value(others_of(aggs)[k]))),
-        whole == Seq::new(own.len(), |k: int| reads_where(q, t, item_value(others_of(aggs)[k]))),
+        read == Seq::new(
+            own.len(),
+            |k: int| reads_what(q, t, what_asks(item_value(others_of(aggs)[k]))),
+        ),
+        whole == Seq::new(
+            own.len(),
+            |k: int| reads_where(q, t, what_asks(item_value(others_of(aggs)[k]))),
+        ),
         forall|k: int|
             0 <= k < own.len() ==> (#[trigger] own[k]).name == other_names(aggs)[k] && is_read(
                 own[k],
-                item_value(others_of(aggs)[k]),
+                what_asks(item_value(others_of(aggs)[k])),
                 calls[k],
-            ) && is_whole(calls[k], item_value(others_of(aggs)[k])),
+            ) && is_whole(calls[k], what_asks(item_value(others_of(aggs)[k]))),
         forall|k: int|
             0 <= k < calls.len() ==> made_ty(#[trigger] calls[k]) == reads_ty(
                 q,
                 t,
-                item_value(others_of(aggs)[k]),
+                what_asks(item_value(others_of(aggs)[k])),
             ),
         forall|n: int, j: int|
             0 <= n < others_of(aggs).len() && 0 <= j < rows.len() ==> has_its_own(
                 q,
                 t,
-                item_value(#[trigger] others_of(aggs)[n]),
+                what_asks(item_value(#[trigger] others_of(aggs)[n])),
                 (#[trigger] rows[j]).row,
             ),
         forall|g: int, m: int|
@@ -552,14 +614,14 @@ proof fn lemma_window_row(
         done[j],
     ) is Missing)) && is_ready_of(q, t, aggs, j, said[j]) by {
         assert(own[j].name == other_names(aggs)[j]);
-        assert(made_ty(calls[j]) == reads_ty(q, t, item_value(others[j])));
+        assert(made_ty(calls[j]) == reads_ty(q, t, what_asks(item_value(others[j]))));
         assert forall|m: int| 0 <= m < of.len() implies 0 <= #[trigger] of[m] < rows.len() by {
             assert(0 <= groups[g].rows[m] < rows.len());
         }
         assert forall|x: int| 0 <= x < rows.len() implies has_its_own(
             q,
             t,
-            item_value(others[j]),
+            what_asks(item_value(others[j])),
             (#[trigger] rows[x]).row,
         ) by {}
         lemma_window_one(q, t, keys, aggs, w, own[j], calls[j], rows, of, said[j], j);
@@ -663,7 +725,7 @@ proof fn lemma_window_given(
 )
     requires
         covers_beside(q, t, keys, aggs),
-        walks_calls(mid, rowb, after, row2, values_in(others_of(aggs)), calls),
+        walks_calls(mid, rowb, after, row2, saids_of(values_in(others_of(aggs))), calls),
         reads_table(mid, rowb, q, t),
         had_room(mid, after),
         sees(q, w),
@@ -671,19 +733,25 @@ proof fn lemma_window_given(
         bare(at),
         calls.len() == others_of(aggs).len(),
         own.len() == others_of(aggs).len(),
-        read == Seq::new(own.len(), |k: int| reads_what(q, t, item_value(others_of(aggs)[k]))),
-        whole == Seq::new(own.len(), |k: int| reads_where(q, t, item_value(others_of(aggs)[k]))),
+        read == Seq::new(
+            own.len(),
+            |k: int| reads_what(q, t, what_asks(item_value(others_of(aggs)[k]))),
+        ),
+        whole == Seq::new(
+            own.len(),
+            |k: int| reads_where(q, t, what_asks(item_value(others_of(aggs)[k]))),
+        ),
         forall|k: int|
             0 <= k < own.len() ==> (#[trigger] own[k]).name == other_names(aggs)[k] && is_read(
                 own[k],
-                item_value(others_of(aggs)[k]),
+                what_asks(item_value(others_of(aggs)[k])),
                 calls[k],
-            ) && is_whole(calls[k], item_value(others_of(aggs)[k])),
+            ) && is_whole(calls[k], what_asks(item_value(others_of(aggs)[k]))),
         forall|k: int|
             0 <= k < calls.len() ==> made_ty(#[trigger] calls[k]) == reads_ty(
                 q,
                 t,
-                item_value(others_of(aggs)[k]),
+                what_asks(item_value(others_of(aggs)[k])),
             ),
         partition.missing == Some(means_as::Choice::Set(MissingKey::Same)),
         partition.list == means_as::Choice::Set(ListKey::Whole),
@@ -731,7 +799,7 @@ proof fn lemma_window_given(
     assert forall|n: int, j: int| 0 <= n < others.len() && 0 <= j < rows.len() implies has_its_own(
         q,
         t,
-        item_value(#[trigger] others[n]),
+        what_asks(item_value(#[trigger] others[n])),
         (#[trigger] rows[j]).row,
     ) by {
         assert(own[n].name == other_names(aggs)[n]);
@@ -841,7 +909,7 @@ pub(super) proof fn lemma_beside_window(
         covers_beside(q, t, keys_of(s), aggregates_of(s)),
         is_walked_beside(k, from, after, to, keys_of(s), aggregates_of(s), walked),
         at_work(k, from, q, t),
-        all_suit(walked.calls, others_of(aggregates_of(s))),
+        all_suit(walked.calls, saids_of(values_in(others_of(aggregates_of(s))))),
         had_room(k, after),
         gives(from.plan.formal(), after.s.named(), q, t),
         is_window_of(
@@ -899,12 +967,15 @@ pub(super) proof fn lemma_beside_window(
         w,
     );
     assert(from.copies.keeps_none() && from.order@.len() == 0);
-    assert(are_aggs(walked.aggs, other_names(aggs), values_in(others), walked.calls));
+    assert(are_aggs(walked.aggs, other_names(aggs), saids_of(values_in(others)), walked.calls));
     lemma_window_node(node, from.plan.formal(), per, walked.aggs, p);
     if let means_as::Plan::Window { input, partition, aggs: own, .. } = p {
         let values = picked_keys(q, t, e, ordered);
-        let read = Seq::new(own.len(), |k: int| reads_what(q, t, item_value(others[k])));
-        let whole = Seq::new(own.len(), |k: int| reads_where(q, t, item_value(others[k])));
+        let read = Seq::new(own.len(), |k: int| reads_what(q, t, what_asks(item_value(others[k]))));
+        let whole = Seq::new(
+            own.len(),
+            |k: int| reads_where(q, t, what_asks(item_value(others[k]))),
+        );
         let good = window_good(q, t, keys, aggs);
         lemma_window_reads(
             k,

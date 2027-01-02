@@ -4,6 +4,8 @@
 //! Only ghost code: a normal build has none of it.
 //!
 //! Verus: proved in #6100
+use crate::kql::grouped::saids_of;
+use crate::kql::grouped::what_asks;
 use opentide_semantics::demand::read_from;
 use opentide_semantics::json as formal;
 use opentide_semantics::meaning::World;
@@ -130,7 +132,8 @@ pub(in crate::kql) open spec fn beside_columns(
 pub(in crate::kql) open spec fn typed_of(aggs: Seq<Item>, calls: Seq<Made>) -> Seq<(Text, Type)> {
     Seq::new(
         others_of(aggs).len(),
-        |k: int| (other_names(aggs)[k], made_type(calls[k], others_of(aggs)[k])),
+        |k: int|
+            (other_names(aggs)[k], made_type(calls[k], what_asks(item_value(others_of(aggs)[k])))),
     )
 }
 
@@ -252,10 +255,13 @@ pub(in crate::kql) open spec fn is_walked_beside(
     &&& is_row_of(w.row0, from)
     &&& is_row_of(w.rowb, from)
     &&& walks_terms(k, w.row0, w.mid, w.row1, picked_values(keys, pick), w.made)
-    &&& walks_calls(w.mid, w.rowb, after, w.row2, values_in(others), w.calls)
-    &&& from.copies.keeps_none() && from.order@.len() == 0 && all_suit(w.calls, others) ==> {
-        &&& ends_so(w.set, w.ends, other_names(aggs), w.calls, others)
-        &&& are_aggs(w.aggs, other_names(aggs), values_in(others), w.calls)
+    &&& walks_calls(w.mid, w.rowb, after, w.row2, saids_of(values_in(others)), w.calls)
+    &&& from.copies.keeps_none() && from.order@.len() == 0 && all_suit(
+        w.calls,
+        saids_of(values_in(others)),
+    ) ==> {
+        &&& ends_so(w.set, w.ends, other_names(aggs), w.calls, saids_of(values_in(others)))
+        &&& are_aggs(w.aggs, other_names(aggs), saids_of(values_in(others)), w.calls)
         &&& walk_makes(from, to, keys, aggs, w)
     }
 }
@@ -306,7 +312,11 @@ pub(in crate::kql) open spec fn covers_beside(
     &&& forall|i: int|
         0 <= i < others.len() && read_of(item_value(#[trigger] others[i])) is Some ==> any_order(t)
     &&& forall|i: int|
-        0 <= i < others.len() ==> has_values(shape, keys, item_value(#[trigger] others[i]))
+        0 <= i < others.len() ==> has_values(
+            shape,
+            keys,
+            what_asks(item_value(#[trigger] others[i])),
+        )
     &&& exists|row: Record|
         {
             &&& fits_row(q, t, row)
@@ -484,6 +494,36 @@ proof fn lemma_same_columns(q: Asked, was: Tabled, before: Tabled, s: Stage)
     assert(summary_names(was, s) == summary_names(before, s));
 }
 
+/// What a `summarize` makes has the columns of its shape.
+#[verifier::spinoff_prover]
+pub(in crate::kql) proof fn lemma_same_summary(q: Asked, was: Tabled, before: Tabled, s: Stage)
+    requires
+        s.is is Summarize,
+        keyed_plainly(s),
+        was.columns == before.columns,
+        was.open == before.open,
+        was.stored == before.stored,
+        was.given == before.given,
+    ensures
+        ({
+            let (is, made) = (shape_step(q, was, s), after_stage(q, before, s));
+            is.columns == made.columns && is.open == made.open && is.stored == made.stored
+                && is.given == made.given
+        }),
+{
+    hide(after_stage);
+    hide(shape_step);
+    hide(summary_columns);
+    hide(on_row);
+    let (keys, aggs) = (keys_of(s), aggregates_of(s));
+    lemma_shape_is(q, was, s);
+    lemma_after_is(q, before, s);
+    lemma_same_agg_names(was, before, keys, aggs, aggs.len());
+    lemma_same_agg_types(q, was, before, s, aggs.len());
+    lemma_same_key_types(q, was, before, s, keys.len());
+    lemma_same_columns(q, was, before, s);
+}
+
 /// What such a stage makes has the columns of its shape.
 #[verifier::spinoff_prover]
 pub(in crate::kql) proof fn lemma_same_beside(q: Asked, was: Tabled, before: Tabled, s: Stage)
@@ -501,11 +541,6 @@ pub(in crate::kql) proof fn lemma_same_beside(q: Asked, was: Tabled, before: Tab
                 && is.given == made.given
         }),
 {
-    hide(after_stage);
-    hide(shape_step);
-    hide(summary_columns);
-    hide(on_row);
-    let keys = keys_of(s);
     assert(keyed_plainly(s)) by {
         assert forall|j: int| 0 <= j < keys_of(s).len() implies !((#[trigger] keys_of(
             s,
@@ -513,13 +548,7 @@ pub(in crate::kql) proof fn lemma_same_beside(q: Asked, was: Tabled, before: Tab
             assert(key_column(keys_of(s)[j]) is Some);
         }
     }
-    lemma_shape_is(q, was, s);
-    lemma_after_is(q, before, s);
-    let aggs = aggregates_of(s);
-    lemma_same_agg_names(was, before, keys, aggs, aggs.len());
-    lemma_same_agg_types(q, was, before, s, aggs.len());
-    lemma_same_key_types(q, was, before, s, keys.len());
-    lemma_same_columns(q, was, before, s);
+    lemma_same_summary(q, was, before, s);
 }
 
 /// What the lowering of such a `summarize` makes is what the query means.
@@ -552,6 +581,9 @@ pub(in crate::kql) proof fn lemma_beside(
         t,
         after_stage(q, t, s),
     ) by {
+        if crate::kql::around::rounds::covers_around(q, t, keys, aggs) {
+            crate::kql::around::walked::lemma_around_alone(keys, aggs);
+        }
         assert(covers_beside(q, t, keys, aggs));
         lemma_beside_carry(k, from, after, s, walked, to, q, w, t);
     }

@@ -12,7 +12,7 @@
 use std::rc::Rc;
 
 use opentide_semantics::canonical::get;
-use opentide_semantics::env::{Env, Event, Fate, Scope, Stop};
+use opentide_semantics::env::{Env, Event, Fate, Scope, Stop, as_map};
 use opentide_semantics::form;
 use opentide_semantics::json as formal;
 use opentide_semantics::meaning::{World, term};
@@ -44,6 +44,7 @@ use super::listed::{
 };
 use super::meaning::Tabled;
 use super::meaning::calls::{all_values, typed_by, typeof_of};
+use super::meaning::tables::grouped::is_aggregate;
 use super::meaning::tables::unbound;
 use super::meaning::texts::{among, listed_members, matches_regex, on_text, text_operator};
 use super::meaning::values::{
@@ -70,6 +71,7 @@ use super::searched::{lemma_row_says, row_says};
 use super::sourced::piped;
 use super::sourced::{at_hand, hand};
 use super::staged::{all_apart, all_fit, in_window, sees};
+use super::stands::{stand_name, stands_so};
 use super::starred::{is_row, is_told_row, is_word, of_plain};
 use super::texts::reads::lemma_text_worth;
 use super::told_calls::{
@@ -142,7 +144,14 @@ pub(in crate::kql) open spec fn asked(k: Kql, row: Row, q: Asked) -> bool {
     &&& row.side is None
     &&& row.search is None
     &&& row.aggregates is None
-    &&& has_its_strings(q)
+    &&& stands_so(
+        match row.stands {
+            Some(list) => Some(list@),
+            None => None,
+        },
+        q,
+    )
+    &&& q.group is None ==> has_its_strings(q)
     &&& given_values(k.given@, q.given)
     &&& at_hand(hand(k), unbound(q))
 }
@@ -700,9 +709,9 @@ pub(in crate::kql) open spec fn covered(q: Asked, e: Expr) -> bool
             &&& compares(q, "<="@, *of, *high)
         },
         Says::Name(name) => match found(q.columns, name.text@) {
-            Some(ty) => doubled(name.text@) == name.text@ && (ty == Type::Str ==> q.names.contains(
-                name.text@,
-            )),
+            // Kusto refuses a column outside an aggregate, a key's too.
+            Some(ty) => q.group is None && doubled(name.text@) == name.text@ && (ty == Type::Str
+                ==> q.names.contains(name.text@)),
             None => match name.stands {
                 Stands::Let(one) => match one.of {
                     Of::Value(value) => covered(inside(q), value) && !is_test(value)
@@ -744,8 +753,17 @@ pub(in crate::kql) open spec fn covered(q: Asked, e: Expr) -> bool
             &&& constant(q, *of) is None || writes_minus(*of)
         },
         Says::Call(c) if meaning::own_function(c) is Some => covers_own(q, e),
+        // An aggregate of a grouped row is the column that it stands as, which the row
+        // holds with the one value that the meaning gives it.
+        Says::Call(c) if q.group is Some && is_aggregate(c.name@) => {
+            let name = stand_name(type_of(q, e), c.at.start as nat);
+            let v = column(Value::Map(q.row), name);
+            &&& as_map(q.row).dom().contains(name)
+            &&& one(v) == v
+            &&& meaning::value(q, e)(Ok::<Value, Stop>(v))
+            &&& type_of(q, e) == Type::Str ==> !(v is Missing)
+        },
         Says::Call(c) => {
-            &&& q.group is None
             &&& forall|i: int|
                 0 <= i < c.args@.len() && !(i == 3 && asks_type(c)) ==> (
                 #[trigger] c.args@[i] matches Argument::Of(a) && covered(q, a))
@@ -1322,7 +1340,7 @@ pub(in crate::kql) open spec fn walks(
 /// Whether a row has no column and is of nothing: what a `let` reads.
 pub(in crate::kql) open spec fn is_nothing(row: Row) -> bool {
     row.columns@.len() == 0 && !row.open && row.side is None && row.search is None
-        && row.aggregates is None
+        && row.aggregates is None && row.stands is None
 }
 
 /// What the walk of a `let`'s value promises: what [`walks`] does, of a row of nothing.
@@ -1330,15 +1348,12 @@ pub(in crate::kql) open spec fn walks_let(before: Kql, after: Kql, of: Expr, r: 
     forall|q: Asked, w: World, at: Scope|
         #![trigger asks(q, w, at), covered(q, of)]
         q.rows == before.s.follows().says().rows && q.columns.len() == 0 && !q.open && q.stored
-            == Map::<Text, Text>::empty() && given_values(before.given@, q.given) && at_hand(
-            hand(before),
+            == Map::<Text, Text>::empty() && q.group is None && given_values(before.given@, q.given)
+            && at_hand(hand(before), unbound(q)) && asks(q, w, at) && covered(q, of) ==> goes_with(
             unbound(q),
-        ) && asks(q, w, at) && covered(q, of) ==> goes_with(unbound(q), before, after) && (ready(
-            q,
-            w,
             before,
             after,
-        ) ==> means(r, q, w, at, of))
+        ) && (ready(q, w, before, after) ==> means(r, q, w, at, of))
 }
 
 /// Whether a term is one that no other step takes for the whole row.
@@ -2936,12 +2951,15 @@ pub(in crate::kql) proof fn lemma_let_value(
         q.rows == k.s.follows().says().rows && q.columns.len() == 0 && !q.open && q.stored == Map::<
             Text,
             Text,
-        >::empty() && given_values(k.given@, q.given) && at_hand(hand(k), unbound(q)) && asks(
-            q,
-            w,
-            at,
-        ) && covered(q, of) implies goes_with(unbound(q), k, after) && (ready(q, w, k, after)
-        ==> means(r, q, w, at, of)) by {
+        >::empty() && q.group is None && given_values(k.given@, q.given) && at_hand(
+            hand(k),
+            unbound(q),
+        ) && asks(q, w, at) && covered(q, of) implies goes_with(unbound(q), k, after) && (ready(
+        q,
+        w,
+        k,
+        after,
+    ) ==> means(r, q, w, at, of)) by {
         assert(q.columns =~= known(row0.columns@));
         assert(asked(entered, row0, q));
         assert(goes_with(unbound(q), entered, done));
@@ -3511,6 +3529,7 @@ proof fn check_in_a_list(q: Asked, e: Expr, left: Expr, set: Set, one: Expr, c: 
             && *l == left && s == set,
         left.says matches Says::Name(name) && name.text@ == "User"@ && found(q.columns, "User"@)
             == Some(Type::Str) && q.names.contains("User"@),
+        q.group is None,
         has_its_strings(q),
         no_list(meaning::value(q, left), false),
         texts_only(meaning::value(q, left)),
@@ -3777,6 +3796,75 @@ pub(in crate::kql) open spec fn values_of(args: Seq<Argument>) -> Seq<Expr> {
     )
 }
 
+/// An aggregate of a grouped row is what the row has in the column that it stands as; of one
+/// that is not listed nothing is claimed.
+pub(in crate::kql) proof fn lemma_a_standing(
+    k: Kql,
+    row: Row,
+    after: Kql,
+    of: Expr,
+    c: Call,
+    r: Expressed,
+)
+    requires
+        of.says matches Says::Call(one) && one == c,
+        meaning::own_function(c) is None,
+        is_aggregate(c.name@),
+        row.stands matches Some(list) && ((after == k && (r matches Expressed::Value(t, ty)
+            && list@.contains((c.at.start, ty)) && is_column(
+            t,
+            stand_name(ty, c.at.start as nat),
+            None,
+        ))) || (forall|i: int| 0 <= i < list@.len() ==> (#[trigger] list@[i]).0 != c.at.start)),
+    ensures
+        walks(k, row, after, row, of, r),
+{
+    let list = row.stands->0@;
+    assert forall|q: Asked, w: World, at: Scope|
+        #![trigger asked(k, row, q), asks(q, w, at)]
+        asked(k, row, q) && asks(q, w, at) && covered(q, of) implies goes_with(unbound(q), k, after)
+        && (ready(q, w, k, after) ==> means(r, q, w, at, of)) by {
+        let ty = type_of(q, of);
+        let name = stand_name(ty, c.at.start as nat);
+        assert(as_map(q.row).dom().contains(name));
+        let i = choose|i: int|
+            0 <= i < list.len() && (#[trigger] list[i]).0 as nat == c.at.start as nat && list[i].1
+                == ty;
+        assert(list[i].0 == c.at.start);
+        let got = match r {
+            Expressed::Value(_, got) => got,
+            _ => arbitrary(),
+        };
+        assert(list.contains((c.at.start, got)));
+        let j = choose|j: int| 0 <= j < list.len() && list[j] == (c.at.start, got);
+        assert(i == j);
+        let t = term_in(r);
+        let held = column(Value::Map(q.row), name);
+        let may = meaning::value(q, of);
+        lemma_not_settled(q, of, c);
+        assert forall|x: means_as::Term| #[trigger] says_term(t.formal(), x) implies comes(
+            w,
+            x,
+            at,
+            may,
+        ) by {
+            assert(x == means_as::Term::Field(name, None));
+            lemma_plain_comes(w, x, at);
+            lemma_wider_worth(w, x, at, just(one(held)), may);
+        }
+    }
+}
+
+/// A call of a function that the query does not define is no constant.
+proof fn lemma_not_settled(q: Asked, of: Expr, c: Call)
+    requires
+        of.says matches Says::Call(one) && one == c,
+        meaning::own_function(c) is None,
+    ensures
+        constant(q, of) is None,
+{
+}
+
 /// Of a call that is not told nothing is claimed.
 pub(in crate::kql) proof fn lemma_untold_call(
     k: Kql,
@@ -3790,6 +3878,7 @@ pub(in crate::kql) proof fn lemma_untold_call(
     requires
         of.says matches Says::Call(one) && one == c,
         meaning::own_function(c) is None,
+        row0.stands is None || !is_aggregate(c.name@),
         row0.aggregates is Some || !all_values(c.args@) || (is_way(
             None,
             k.s.follows().says().rows,
@@ -3951,11 +4040,12 @@ proof fn lemma_extract_ways(q: Asked, of: Expr, c: Call)
         meaning::own_function(c) is None,
         asks_type(c),
     ensures
-        q.group is None,
+        q.group is None || !is_aggregate(c.name@),
         forall|i: int|
             0 <= i < 3 ==> (#[trigger] c.args@[i] matches Argument::Of(a) && covered(q, a)),
         extract_ways(q, of, c),
 {
+    super::stands::lemma_are_of_a_row();
 }
 
 /// Of these it is the last.
@@ -3998,7 +4088,7 @@ proof fn lemma_extract_apart(q: Asked, of: Expr, c: Call)
         all_values(c.args@),
         asks_type(c),
     ensures
-        q.group is None,
+        q.group is None || !is_aggregate(c.name@),
         forall|i: int| 0 <= i < 3 ==> covered(q, #[trigger] values_of(c.args@)[i]),
         fits_word(
             q,
@@ -4068,7 +4158,7 @@ proof fn lemma_typed_means(q: Asked, of: Expr, c: Call, to: Type)
         all_values(c.args@),
         asks_type(c),
         bare_typeof(c.args@[3]) == Some(to),
-        q.group is None,
+        q.group is None || !is_aggregate(c.name@),
         fits_word(
             q,
             Wording::Extract,
@@ -4147,6 +4237,7 @@ proof fn lemma_extract_of_a_type(
 proof fn lemma_call_covered(q: Asked, of: Expr, c: Call)
     requires
         covered(q, of),
+        q.group is None || !is_aggregate(c.name@),
         of.says matches Says::Call(one) && one == c,
         choice_named(c.name@, c.args@.len()) is None,
         meaning::own_function(c) is None,
@@ -4163,7 +4254,6 @@ proof fn lemma_call_covered(q: Asked, of: Expr, c: Call)
             meaning::argument_types(q, of),
             meaning::constants(q, c),
         ),
-        q.group is None,
 {
     if is_chosen(q, c.name@, values_of(c.args@)) {
         lemma_chosen_apart(q, c.name@, values_of(c.args@));
@@ -4204,6 +4294,7 @@ pub(in crate::kql) proof fn lemma_builtin_type(q: Asked, of: Expr, c: Call)
     requires
         of.says matches Says::Call(one) && one == c,
         meaning::own_function(c) is None,
+        q.group is None || !is_aggregate(c.name@),
     ensures
         type_of(q, of) == meaning::calls::builtin_type(
             q.rows,
@@ -4224,7 +4315,7 @@ proof fn lemma_builtin(q: Asked, of: Expr, c: Call)
         of.says matches Says::Call(one) && one == c,
         all_values(c.args@),
         meaning::own_function(c) is None,
-        q.group is None,
+        q.group is None || !is_aggregate(c.name@),
         !meaning::calls::is_window(c.name@),
         !meaning::calls::is_parse_json(c.name@),
     ensures
@@ -4250,7 +4341,7 @@ proof fn lemma_call_means(q: Asked, of: Expr, c: Call)
         all_values(c.args@),
         is_told_so(q.rows, c.name@, meaning::argument_types(q, of), meaning::constants(q, c)),
         meaning::own_function(c) is None,
-        q.group is None,
+        q.group is None || !is_aggregate(c.name@),
     ensures
         type_of(q, of) == told_type(q.rows, c.name@, meaning::argument_types(q, of)),
         constant(q, of) is None,
@@ -4287,7 +4378,7 @@ pub(in crate::kql) proof fn lemma_timed_means(q: Asked, of: Expr, c: Call, timed
         timed_by(c.name@, c.args@) == Some(timed),
         times_told(timed, meaning::argument_types(q, of), meaning::constants(q, c)),
         meaning::own_function(c) is None,
-        q.group is None,
+        q.group is None || !is_aggregate(c.name@),
     ensures
         type_of(q, of) == times_type(timed, meaning::argument_types(q, of)),
         constant(q, of) is None,
@@ -4331,6 +4422,7 @@ pub(in crate::kql) proof fn lemma_a_call(
     r: (Term, Type),
 )
     requires
+        row0.stands is None || !is_aggregate(c.name@),
         of.says matches Says::Call(one) && one == c,
         all_values(c.args@),
         choice_named(c.name@, c.args@.len()) is None,
@@ -4389,6 +4481,7 @@ pub(in crate::kql) proof fn lemma_a_timed_call(
     r: (Term, Type),
 )
     requires
+        row0.stands is None || !is_aggregate(c.name@),
         of.says matches Says::Call(one) && one == c,
         all_values(c.args@),
         choice_named(c.name@, c.args@.len()) is None,
@@ -4450,6 +4543,7 @@ pub(in crate::kql) proof fn lemma_a_json_call(
     r: (Term, Type),
 )
     requires
+        row0.stands is None || !is_aggregate(c.name@),
         of.says matches Says::Call(one) && one == c,
         meaning::own_function(c) is None,
         reads_one(c),
@@ -4458,8 +4552,9 @@ pub(in crate::kql) proof fn lemma_a_json_call(
     ensures
         walks(k, row0, after, row1, of, Expressed::Value(r.0, r.1)),
 {
-    assert forall|q: Asked| #[trigger] covered(q, of) implies covered(q, a) && is_read(q, a)
-        && meaning::own_function(c) is None && q.group is None by {
+    assert forall|q: Asked| #[trigger]
+        covered(q, of) && (q.group is None || !is_aggregate(c.name@)) implies covered(q, a)
+        && is_read(q, a) && meaning::own_function(c) is None by {
         lemma_json_covered(q, of, c);
         assert(c.args@[0] is Of);
     }
@@ -4470,6 +4565,7 @@ pub(in crate::kql) proof fn lemma_a_json_call(
 proof fn lemma_json_covered(q: Asked, of: Expr, c: Call)
     requires
         covered(q, of),
+        q.group is None || !is_aggregate(c.name@),
         of.says matches Says::Call(one) && one == c,
         meaning::own_function(c) is None,
         reads_one(c),
@@ -4513,6 +4609,7 @@ pub(in crate::kql) proof fn lemma_a_word(
     r: Expressed,
 )
     requires
+        row0.stands is None || !is_aggregate(c.name@),
         of.says matches Says::Call(one) && one == c,
         meaning::own_function(c) is None,
         all_values(c.args@),
@@ -4549,6 +4646,7 @@ pub(in crate::kql) proof fn lemma_a_word(
 proof fn lemma_word_covered(q: Asked, of: Expr, c: Call, word: Wording)
     requires
         covered(q, of),
+        q.group is None || !is_aggregate(c.name@),
         of.says matches Says::Call(one) && one == c,
         meaning::own_function(c) is None,
         all_values(c.args@),
@@ -4617,6 +4715,7 @@ pub(in crate::kql) proof fn lemma_a_choice(
     r: Expressed,
 )
     requires
+        row0.stands is None || !is_aggregate(c.name@),
         of.says matches Says::Call(one) && one == c,
         all_values(c.args@),
         choice_named(c.name@, c.args@.len()) == Some(choice),
@@ -4655,7 +4754,7 @@ proof fn lemma_choice_made(
         all_values(c.args@),
         choice_named(c.name@, c.args@.len()) == Some(choice),
         meaning::own_function(c) is None,
-        q.group is None,
+        q.group is None || !is_aggregate(c.name@),
         made_choice(r, q, w, at, choice, values_of(c.args@)),
     ensures
         means(r, q, w, at, of),
@@ -4688,7 +4787,7 @@ pub(in crate::kql) proof fn lemma_value_chosen(q: Asked, of: Expr, c: Call, choi
         choice_named(c.name@, c.args@.len()) == Some(choice),
         !is_asking(choice),
         meaning::own_function(c) is None,
-        q.group is None,
+        q.group is None || !is_aggregate(c.name@),
     ensures
         type_of(q, of) == choice_type(q, choice, values_of(c.args@)),
         constant(q, of) is None,
@@ -4709,13 +4808,13 @@ pub(in crate::kql) proof fn lemma_value_chosen(q: Asked, of: Expr, c: Call, choi
 proof fn lemma_choice_covered(q: Asked, of: Expr, c: Call, choice: Choice)
     requires
         covered(q, of),
+        q.group is None || !is_aggregate(c.name@),
         of.says matches Says::Call(one) && one == c,
         choice_named(c.name@, c.args@.len()) == Some(choice),
         meaning::own_function(c) is None,
     ensures
         forall|i: int| 0 <= i < c.args@.len() ==> covered(q, #[trigger] values_of(c.args@)[i]),
         fits_choice(q, choice, values_of(c.args@)),
-        q.group is None,
 {
     let parts = values_of(c.args@);
     assert forall|i: int| 0 <= i < c.args@.len() implies covered(q, #[trigger] parts[i]) by {
@@ -4742,7 +4841,7 @@ pub(in crate::kql) proof fn lemma_choice_means(q: Asked, of: Expr, c: Call, choi
         choice_named(c.name@, c.args@.len()) == Some(choice),
         is_asking(choice),
         meaning::own_function(c) is None,
-        q.group is None,
+        q.group is None || !is_aggregate(c.name@),
     ensures
         type_of(q, of) == Type::Bool,
         constant(q, of) is None,
@@ -5056,6 +5155,7 @@ pub(in crate::kql) proof fn lemma_long_sum(
 /// What is covered is met: `N == 5`, `N` a column of type `long` whose value is no list, is.
 proof fn lemma_a_number_is_covered(q: Asked, e: Expr, left: Expr, right: Expr)
     requires
+        q.group is None,
         e.says matches Says::Compare(op, l, h) && op@ == "=="@ && *l == left && *h == right,
         left.says matches Says::Name(name) && found(q.columns, name.text@) == Some(Type::Long)
             && doubled(name.text@) == name.text@,

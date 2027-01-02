@@ -36,7 +36,7 @@ use super::super::meaning::tables::{
     in_keys_order, in_sorted_order, is_of_one, keyed, on_row, projected, same_in, sorted_of,
     sorts_of, source, step, taken, ways_of,
 };
-use super::super::meaning::{Asked, Tabled, call, found, own_function, plain, value};
+use super::super::meaning::{Asked, Members, Tabled, call, found, own_function, plain, value};
 use super::super::tree::{Does, Expr, Gives, Item, Join, Says, Sort, Stage};
 use super::super::types::Type;
 use super::{
@@ -1140,10 +1140,10 @@ pub(super) proof fn lemma_join_along(q: Asked, has: Tabled, may: Tabled, s: Stag
 /// `count()` of a group is how many rows it has.
 proof fn lemma_count_is(here: Asked, e: Expr)
     requires
-        here.group is Some,
+        here.group matches Some(rows) && !rows.free,
         is_count(e),
     ensures
-        value(here, e) == just(Value::Int(here.group->0.len() as int)),
+        value(here, e) == just(Value::Int(here.group->0.of.len() as int)),
         !gives_several(e),
         e.says matches Says::Call(c) && is_aggregate(c.name@),
 {
@@ -1157,7 +1157,7 @@ proof fn lemma_count_is(here: Asked, e: Expr)
     assert(value(here, e) == plain(here, e));
     assert(plain(here, e) == call(here, e));
     assert(call(here, e) == aggregate(here, e));
-    assert(aggregate(here, e) =~= just(Value::Int(here.group->0.len() as int)));
+    assert(aggregate(here, e) =~= just(Value::Int(here.group->0.of.len() as int)));
 }
 
 /// The names of such counts are by the columns alone.
@@ -1179,7 +1179,8 @@ proof fn lemma_count_names(a: Tabled, b: Tabled, keys: Seq<Item>, aggs: Seq<Item
             Gives::Named(_, Some(e)) => e,
             _ => arbitrary(),
         };
-        lemma_count_is(Asked { group: Some(Seq::empty()), ..arbitrary() }, e);
+        let none = Members { of: Seq::empty(), free: false };
+        lemma_count_is(Asked { group: Some(none), ..arbitrary() }, e);
         if let Says::Call(c) = e.says {
             assert(one_name(a, c) == one_name(b, c));
         }

@@ -4,6 +4,8 @@
 //! Only ghost code: a normal build has none of it.
 //!
 //! Verus: proved in #6100
+use crate::kql::grouped::saids_of;
+use crate::kql::grouped::what_asks;
 use opentide_semantics::env::{Scope, Stop, Table as Tuples, as_map};
 use opentide_semantics::meaning::{World, table};
 use opentide_semantics::module as means_as;
@@ -46,7 +48,7 @@ verus! {
 pub(super) open spec fn ended_said(q: Asked, t: Tabled, aggs: Seq<Item>, raw: Seq<Value>) -> Seq<
     Value,
 > {
-    Seq::new(raw.len(), |j: int| finish_of(q, t, item_value(others_of(aggs)[j]), raw[j]))
+    Seq::new(raw.len(), |j: int| finish_of(q, t, what_asks(item_value(others_of(aggs)[j])), raw[j]))
 }
 
 /// Whether the column made after the `window` can read what one of the others gives.
@@ -58,7 +60,7 @@ pub(super) open spec fn is_ready_of(
     v: Value,
 ) -> bool {
     let e = item_value(others_of(aggs)[j]);
-    is_ready(said(e)->0.which, reads_ty(q, t, e), v)
+    is_ready(what_asks(e).which, reads_ty(q, t, what_asks(e)), v)
 }
 
 /// Whether these are what the `window` adds of some rows.
@@ -137,7 +139,7 @@ spec fn ends_at(q: Asked, t: Tabled, aggs: Seq<Item>, from: Seq<int>, row: Recor
                 finish_of(
                     q,
                     t,
-                    item_value(others_of(aggs)[from[j]]),
+                    what_asks(item_value(others_of(aggs)[from[j]])),
                     one(column(Value::Map(row), other_names(aggs)[from[j]])),
                 ),
             ),
@@ -161,14 +163,14 @@ spec fn can_end(q: Asked, t: Tabled, aggs: Seq<Item>, from: Seq<int>) -> spec_fn
 spec fn ends_picked(q: Asked, t: Tabled, aggs: Seq<Item>, from: Seq<int>) -> bool {
     &&& forall|j: int|
         0 <= j < from.len() ==> 0 <= #[trigger] from[j] < others_of(aggs).len() && rest_of(
-            said(item_value(others_of(aggs)[from[j]]))->0.which,
-            reads_ty(q, t, item_value(others_of(aggs)[from[j]])),
+            what_asks(item_value(others_of(aggs)[from[j]])).which,
+            reads_ty(q, t, what_asks(item_value(others_of(aggs)[from[j]]))),
         ) is Some
     &&& forall|i: int, j: int| 0 <= i < j < from.len() ==> #[trigger] from[i] < #[trigger] from[j]
     &&& forall|k: int|
         0 <= k < others_of(aggs).len() && rest_of(
-            said(item_value(others_of(aggs)[k]))->0.which,
-            reads_ty(q, t, item_value(#[trigger] others_of(aggs)[k])),
+            what_asks(item_value(others_of(aggs)[k])).which,
+            reads_ty(q, t, what_asks(item_value(#[trigger] others_of(aggs)[k]))),
         ) is Some ==> from.contains(k)
 }
 
@@ -321,13 +323,13 @@ proof fn lemma_beside_mapped(
     requires
         picks_beside(keys, aggs),
         ends_picked(q, t, aggs, from),
-        ends_so(set, from, other_names(aggs), calls, others_of(aggs)),
+        ends_so(set, from, other_names(aggs), calls, saids_of(values_in(others_of(aggs)))),
         calls.len() == others_of(aggs).len(),
         forall|k: int|
             0 <= k < calls.len() ==> made_ty(#[trigger] calls[k]) == reads_ty(
                 q,
                 t,
-                item_value(others_of(aggs)[k]),
+                what_asks(item_value(others_of(aggs)[k])),
             ),
         p matches means_as::Plan::Map { input, set: made, keep, drop } && {
             &&& keep is None && drop.names.len() == 0 && drop.like.len() == 0
@@ -368,7 +370,7 @@ proof fn lemma_beside_mapped(
                 finish_of(
                     q,
                     t,
-                    item_value(others_of(aggs)[from[j]]),
+                    what_asks(item_value(others_of(aggs)[from[j]])),
                     one(column(Value::Map(row), names[from[j]])),
                 ),
         );
@@ -402,9 +404,12 @@ proof fn lemma_beside_mapped(
             let name = names[m];
             let v = one(column(Value::Map(here.row), name));
             assert(is_ready_of(q, t, aggs, from[k], v));
-            assert(ends_one(set[k], names[m], calls[m], others_of(aggs)[m]));
-            assert(made_ty(calls[m]) == reads_ty(q, t, item_value(others_of(aggs)[m])));
-            let rest = rest_of(said(item_value(others_of(aggs)[m]))->0.which, made_ty(calls[m]))->0;
+            assert(ends_one(set[k], names[m], calls[m], what_asks(item_value(others_of(aggs)[m]))));
+            assert(made_ty(calls[m]) == reads_ty(q, t, what_asks(item_value(others_of(aggs)[m]))));
+            let rest = rest_of(
+                what_asks(item_value(others_of(aggs)[m])).which,
+                made_ty(calls[m]),
+            )->0;
             assert(has_there(w, here, name, v) && rest.takes(v));
             lemma_gives_one(w, set[k].1, made[k].1, here, rest.made(v));
         }
@@ -452,7 +457,7 @@ proof fn lemma_beside_mapped(
                             set[k],
                             names[from[k]],
                             calls[from[k]],
-                            others_of(aggs)[from[k]],
+                            what_asks(item_value(others_of(aggs)[from[k]])),
                         ));
                     }
                 }
@@ -507,8 +512,8 @@ proof fn lemma_beside_unmapped(
             let others = others_of(aggs);
             assert(!Seq::<int>::empty().contains(j));
             assert(rest_of(
-                said(item_value(others[j]))->0.which,
-                reads_ty(q, t, item_value(others[j])),
+                what_asks(item_value(others[j])).which,
+                reads_ty(q, t, what_asks(item_value(others[j]))),
             ) is None);
         }
         assert(ended_said(q, t, aggs, raw) =~= raw);
@@ -526,13 +531,13 @@ proof fn lemma_beside_picked(
     calls: Seq<Made>,
 )
     requires
-        ends_so(set, from, other_names(aggs), calls, others_of(aggs)),
+        ends_so(set, from, other_names(aggs), calls, saids_of(values_in(others_of(aggs)))),
         calls.len() == others_of(aggs).len(),
         forall|k: int|
             0 <= k < calls.len() ==> made_ty(#[trigger] calls[k]) == reads_ty(
                 q,
                 t,
-                item_value(others_of(aggs)[k]),
+                what_asks(item_value(others_of(aggs)[k])),
             ),
     ensures
         ends_picked(q, t, aggs, from),
@@ -540,19 +545,24 @@ proof fn lemma_beside_picked(
     assert forall|j: int| 0 <= j < from.len() implies 0 <= #[trigger] from[j] < others_of(
         aggs,
     ).len() && rest_of(
-        said(item_value(others_of(aggs)[from[j]]))->0.which,
-        reads_ty(q, t, item_value(others_of(aggs)[from[j]])),
+        what_asks(item_value(others_of(aggs)[from[j]])).which,
+        reads_ty(q, t, what_asks(item_value(others_of(aggs)[from[j]]))),
     ) is Some by {
         let m = from[j];
-        assert(ends_one(set[j], other_names(aggs)[m], calls[m], others_of(aggs)[m]));
-        assert(made_ty(calls[m]) == reads_ty(q, t, item_value(others_of(aggs)[m])));
+        assert(ends_one(
+            set[j],
+            other_names(aggs)[m],
+            calls[m],
+            what_asks(item_value(others_of(aggs)[m])),
+        ));
+        assert(made_ty(calls[m]) == reads_ty(q, t, what_asks(item_value(others_of(aggs)[m]))));
     }
     assert forall|k: int|
         0 <= k < others_of(aggs).len() && rest_of(
-            said(item_value(others_of(aggs)[k]))->0.which,
-            reads_ty(q, t, item_value(#[trigger] others_of(aggs)[k])),
+            what_asks(item_value(others_of(aggs)[k])).which,
+            reads_ty(q, t, what_asks(item_value(#[trigger] others_of(aggs)[k]))),
         ) is Some implies from.contains(k) by {
-        assert(made_ty(calls[k]) == reads_ty(q, t, item_value(others_of(aggs)[k])));
+        assert(made_ty(calls[k]) == reads_ty(q, t, what_asks(item_value(others_of(aggs)[k]))));
     }
 }
 
@@ -578,7 +588,7 @@ pub(super) proof fn lemma_beside_completed(
         covers_beside(q, t, keys_of(s), aggregates_of(s)),
         is_walked_beside(k, from, after, to, keys_of(s), aggregates_of(s), walked),
         at_work(k, from, q, t),
-        all_suit(walked.calls, others_of(aggregates_of(s))),
+        all_suit(walked.calls, saids_of(values_in(others_of(aggregates_of(s))))),
         had_room(k, after),
         gives(from.plan.formal(), after.s.named(), q, t),
         is_window_of(
@@ -613,7 +623,13 @@ pub(super) proof fn lemma_beside_completed(
     super::told::lemma_beside_seen(q, t, keys, aggs);
     lemma_beside_typed(k, from, after, s, walked, to, q, t, w);
     assert(from.copies.keeps_none() && from.order@.len() == 0);
-    assert(ends_so(set, walked.ends, other_names(aggs), walked.calls, others_of(aggs)));
+    assert(ends_so(
+        set,
+        walked.ends,
+        other_names(aggs),
+        walked.calls,
+        saids_of(values_in(others_of(aggs))),
+    ));
     lemma_beside_picked(q, t, aggs, set, walked.ends, walked.calls);
     if set.len() > 0 {
         lemma_map_read(node, window, set, p);

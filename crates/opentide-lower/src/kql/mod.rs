@@ -44,6 +44,8 @@ mod applied_term;
 #[cfg(verus_keep_ghost)]
 mod applied_where;
 mod arithmetic;
+#[cfg(verus_keep_ghost)]
+mod around;
 mod as_list;
 #[cfg(verus_keep_ghost)]
 mod beside;
@@ -153,6 +155,7 @@ mod sourced;
 mod spread;
 #[cfg(verus_keep_ghost)]
 mod staged;
+mod stands;
 #[cfg(verus_keep_ghost)]
 mod starred;
 #[cfg(verus_keep_ghost)]

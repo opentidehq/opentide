@@ -79,6 +79,7 @@ spec fn bin_comes(here: Asked, f: Expr, step: Expr, k: int, c: Option<Value>) ->
 /// What the two arguments of the call are at a row, or at none.
 proof fn lemma_arguments_of_bin(q: Asked, f: Expr, step: Expr, k: int)
     requires
+        q.group is None,
         found(q.columns, "f"@) == Some(Type::Time),
         is_f(f),
         is_width(step, k),
@@ -96,6 +97,7 @@ proof fn lemma_arguments_of_bin(q: Asked, f: Expr, step: Expr, k: int)
 /// The types of the two arguments of the call, which the walk of the meaning reads.
 proof fn lemma_bin_types(q: Asked, e: Expr, f: Expr, step: Expr, k: int)
     requires
+        q.group is None,
         found(q.columns, "f"@) == Some(Type::Time),
         is_f(f),
         is_width(step, k),
@@ -110,6 +112,7 @@ proof fn lemma_bin_types(q: Asked, e: Expr, f: Expr, step: Expr, k: int)
 /// Their constants.
 proof fn lemma_bin_constants(q: Asked, e: Expr, f: Expr, step: Expr, k: int, c: Call)
     requires
+        q.group is None,
         found(q.columns, "f"@) == Some(Type::Time),
         is_f(f),
         is_width(step, k),
