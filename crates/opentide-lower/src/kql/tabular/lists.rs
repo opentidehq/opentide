@@ -41,7 +41,7 @@ use crate::kql::rows::{given, made};
 use crate::kql::sourced::names_of_query;
 #[cfg(verus_keep_ghost)]
 use crate::kql::spread::{
-    are_pairs, are_plain_lists, index_of, is_filter, is_list, is_planned, is_spread,
+    are_lists, are_pairs, are_plain_lists, index_of, is_filter, is_list, is_planned, is_spread,
     is_spread_plan, lemma_lists_alone, lemma_spread_columns_alone, list_of as meant_list, makes,
     members, name_of, some_lists, spread_columns, spreads, spreads_all, text_of, with_number,
 };
@@ -95,13 +95,14 @@ fn column_by_name(of: &Expr) -> Option<&String> {
 }
 
 /// Each list with the column that it is, as a module has its name, and the name of its
-/// elements, where each is a `dynamic` column of the table by its name.
+/// elements, where each is a `dynamic` column of the table by its name, whatever type its
+/// elements are asked as.
 #[verus_spec(r =>
     ensures
-        r is Some == are_plain_lists(known(table.columns@), *of),
+        r is Some == are_lists(known(table.columns@), *of),
         r matches Some(pairs) ==> are_pairs(pairs@, *of),
 )]
-pub(super) fn lists_by_name(table: &Table, of: &Expand) -> Option<Vec<(String, String)>> {
+pub(super) fn columns_by_name(table: &Table, of: &Expand) -> Option<Vec<(String, String)>> {
     if of.copied || of.as_arrays || of.lists.is_empty() {
         return None;
     }
@@ -119,14 +120,12 @@ pub(super) fn lists_by_name(table: &Table, of: &Expand) -> Option<Vec<(String, S
             i <= of.lists@.len(),
             pairs@.len() == i,
             some_lists(known(table.columns@), *of, i as nat),
-            forall|k: int| 0 <= k < i ==> !is_cast(#[trigger] of.lists@[k]),
             forall|k: int| 0 <= k < i ==> makes(#[trigger] pairs@[k], of.lists@[k].0),
         decreases of.lists@.len() - i,
     ))]
     while i < of.lists.len() {
         let one = &of.lists[i];
-        // The list of elements that are asked as a type is kept beside them (#6022).
-        let is_plain = matches!(one.1, None | Some(Type::Dyn));
+        let is_known = !matches!(one.1, Some(Type::Unknown));
         #[expect(
             clippy::question_mark,
             reason = "the proof has a word to say before it returns"
@@ -136,8 +135,8 @@ pub(super) fn lists_by_name(table: &Table, of: &Expand) -> Option<Vec<(String, S
             return None;
         };
         let is_there = matches!(table.find(column), Some(Type::Dyn));
-        if !is_plain || !is_there {
-            proof! { assert(!is_list(known(table.columns@), of.lists@[i as int]) || is_cast(of.lists@[i as int])); }
+        if !is_known || !is_there {
+            proof! { assert(!is_list(known(table.columns@), of.lists@[i as int])); }
             return None;
         }
         let mut j = 0;
@@ -166,6 +165,34 @@ pub(super) fn lists_by_name(table: &Table, of: &Expand) -> Option<Vec<(String, S
                 }
             }
         }
+        i += 1;
+    }
+    Some(pairs)
+}
+
+/// [`columns_by_name`] where no element is asked as a type.
+#[verus_spec(r =>
+    ensures
+        r is Some == are_plain_lists(known(table.columns@), *of),
+        r matches Some(pairs) ==> are_pairs(pairs@, *of),
+)]
+pub(super) fn lists_by_name(table: &Table, of: &Expand) -> Option<Vec<(String, String)>> {
+    let pairs = columns_by_name(table, of)?;
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of.lists@.len(),
+            are_lists(known(table.columns@), *of),
+            forall|k: int| 0 <= k < i ==> !is_cast(#[trigger] of.lists@[k]),
+        decreases of.lists@.len() - i,
+    ))]
+    while i < of.lists.len() {
+        // The list of elements that are asked as a type is kept beside them (#6022).
+        if matches!(of.lists[i].1, Some(to) if !to.is_loose()) {
+            proof! { assert(is_cast(of.lists@[i as int])); }
+            return None;
+        }
+        proof! { assert(is_list(known(table.columns@), of.lists@[i as int])); }
         i += 1;
     }
     Some(pairs)
@@ -365,7 +392,7 @@ fn before(index: &str, most: u32) -> Predicate {
     ensures
         r == exists|k: int| 0 <= k < pairs@.len() && (#[trigger] pairs@[k]).1@ == name@,
 )]
-fn is_a_list(pairs: &[(String, String)], name: &str) -> bool {
+pub(super) fn is_a_list(pairs: &[(String, String)], name: &str) -> bool {
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant

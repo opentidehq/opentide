@@ -9,6 +9,17 @@ use std::collections::BTreeSet;
 
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
+#[cfg(verus_keep_ghost)]
+use crate::kql::kept::{asks_list, is_element_term};
+#[cfg(verus_keep_ghost)]
+use crate::made::{Reads as _, each as each_written, lemma_usual, says, says_term};
+#[cfg(verus_keep_ghost)]
+use crate::told::{lemma_get_named, lemma_known};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
+
 use crate::form::{Json, Op, Plan, Predicate, Term, boolean, copy, int, list, object, text, under};
 use crate::kql::convert::as_text;
 use crate::kql::copies::{Copies, Wanted, element_names};
@@ -328,18 +339,75 @@ pub(super) fn elements_back(column: &str) -> Term {
 /// expansion: by its number out of the list, which is kept beside it in `kept`,
 /// so a list of one stays one. What is no list gave the element itself, a key of
 /// a bag or the value.
-// unproved(pending #5243): what `mv-expand` reads, and no stage that is covered
-#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r.0@ == name@,
+        forall|y: means::Term| #[trigger] says_term(r.1.formal(), y) ==> is_element_term(
+            y,
+            kept@,
+            index@,
+            name@,
+        ),
+)]
 pub(super) fn element(name: &str, kept: &str, index: &str) -> (String, Term) {
     let list = Term::held(kept, None);
-    let is_list = Predicate::test(
-        Term::call("type_of", vec![list.again()]),
-        Op::Eq(None),
-        vec![Term::text("list")],
-        Truth::False,
-    );
-    let get = Term::call("get", vec![list, Term::field(index, None)]);
-    let made = Term::choose(vec![(is_list, get)], Some(Term::held(name, None)));
+    let asked = vec![list.again()];
+    proof_decl! { let ghost looked = asked@; }
+    let kind = Term::call("type_of", asked);
+    let values = vec![Term::text("list")];
+    proof_decl! {
+        let ghost kinded = kind;
+        let ghost compared = values@;
+    }
+    let is_list = Predicate::test(kind, Op::Eq(None), values, Truth::False);
+    let args = vec![list, Term::field(index, None)];
+    proof_decl! { let ghost given = args@; }
+    let get = Term::call("get", args);
+    let cases = vec![(is_list, get)];
+    proof_decl! { let ghost taken = cases@; }
+    let other = Term::held(name, None);
+    proof_decl! { let ghost rest = other; }
+    let made = Term::choose(cases, Some(other));
+    proof! {
+        assert forall|y: means::Term| #[trigger] says_term(made.formal(), y) implies is_element_term(
+            y,
+            kept@,
+            index@,
+            name@,
+        ) by {
+            if let means::Term::Choose(ps, Some(otherwise)) = y {
+                assert(says_term(rest.formal(), *otherwise));
+                assert(says(taken[0].0.formal(), ps[0].0));
+                assert(says_term(taken[0].1.formal(), ps[0].1));
+                lemma_usual(
+                    taken[0].0.formal(),
+                    kinded.formal(),
+                    Op::Eq(None),
+                    each_written(compared),
+                    Truth::False.formal(),
+                    ps[0].0,
+                );
+                Truth::False.lemma_reads();
+                let asks = ps[0].0->Test_0;
+                assert(says_term(kinded.formal(), asks.test));
+                if let means::Term::Call(f, xs, _) = asks.test {
+                    lemma_known("type_of"@, each_written(looked), f);
+                    assert(says_term(each_written(looked)->List_0[0], xs[0]));
+                    assert(each_written(looked)->List_0[0] == looked[0].formal());
+                }
+                assert(says_term(each_written(compared)->List_0[0], asks.values[0]));
+                assert(each_written(compared)->List_0[0] == compared[0].formal());
+                assert(asks_list(asks, kept@));
+                if let means::Term::Call(g, xs, _) = ps[0].1 {
+                    lemma_get_named(each_written(given), g);
+                    let all = each_written(given)->List_0;
+                    assert(all[0] == given[0].formal() && all[1] == given[1].formal());
+                    assert(says_term(all[0], xs[0]));
+                    assert(says_term(all[1], xs[1]));
+                }
+            }
+        }
+    }
     (name.to_owned(), made)
 }
 

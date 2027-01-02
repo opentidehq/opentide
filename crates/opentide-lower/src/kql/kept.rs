@@ -12,6 +12,7 @@
 //! Only ghost code: a normal build has none of it.
 //!
 //! Verus: pending #5243
+use opentide_semantics::canonical::member;
 use opentide_semantics::env::{Fate, Scope, Stop, Table as Tuples, Tuple, as_map, each_row};
 use opentide_semantics::function::{call, function, some_missing, type_name as kind_of};
 use opentide_semantics::json as formal;
@@ -26,31 +27,40 @@ use opentide_semantics::value::{
 use opentide_semantics::words::{DropKeep, Maps};
 use vstd::prelude::*;
 
+use super::Kql;
 use super::cast::{
     are_casts, cast_names, cast_row, casts_in, index_apart, is_cast, lemma_listed_map,
     lemma_values, lemma_which, named as with_names, names_apart, which,
 };
+use super::computed::covers_computed;
 use super::computed::{as_list, hides_as};
+use super::frame::known;
 use super::hidden::{dropped_all, hidden, lemma_dropped, lemma_dropped_each, lemma_hidden_plain};
 use super::limited::{asks_before, lemma_limit_tells};
 use super::meaning::tables::expanded::{elements, expanded_columns};
+use super::meaning::tables::expanded::{expanded, placed};
 use super::meaning::tables::rows::has_column;
 use super::meaning::{Asked, Tabled, found};
 use super::spread::{
     are_lists, casts_here, cells_held, column_held, column_stands, held, held_table, index_of,
-    is_filter, lemma_apart, lemma_casts_here, lemma_cells, lemma_each_alone, lemma_fit_alike,
-    lemma_one_list, lemma_read_node, lemma_stand_rows, limit_of, list_of, made_at, meant_element,
-    meant_lists, members, name_of, names_well, none_cast, opening, sets_casts, spread_columns,
-    stand_row, standing, texts_there, with_number,
+    is_filter, is_list, lemma_apart, lemma_casts_here, lemma_cells, lemma_columns,
+    lemma_each_alone, lemma_fit_alike, lemma_held_meant, lemma_is, lemma_one_list, lemma_read_node,
+    lemma_stand_rows, limit_of, list_of, made_at, meant_element, meant_lists, members, name_of,
+    names_well, none_cast, opening, sets_casts, spread_columns, stand_row, standing, texts_there,
+    with_number,
 };
-use super::staged::{all_fit, bare, bare_rows, fits_row, gives, gives_so, runs, sees};
+use super::staged::{
+    after_stage, all_fit, at_work, bare, bare_rows, carries, covers_stage, fits_row, gives,
+    gives_so, runs, sees, stands, walks_stage,
+};
 use super::tree::Expand;
+use super::tree::{Does, Gives, Says, Stage};
 use super::types::{Table, Type};
 use crate::cql::flow::maps::{lemma_replaces, lemma_sets, says_map};
 use crate::esql::value::doubled;
 use crate::form::{Predicate, Term, Value as _};
-use crate::made::nodes::{is_node, lemma_map_says};
-use crate::made::{each, each_pair, says, says_plan, says_term};
+use crate::made::nodes::{is_node, lemma_adds_one, lemma_map_says};
+use crate::made::{each, each_pair, put_in, says, says_plan, says_term};
 use crate::profile::RowsSay;
 use crate::told::alike;
 use crate::told::applied::{
@@ -77,7 +87,16 @@ pub(in crate::kql) open spec fn are_kept(columns: Seq<(Text, Type)>, x: Expand) 
     &&& forall|k: int| 0 <= k < x.lists@.len() ==> !has_column(columns, #[trigger] hides_as(x, k))
     &&& forall|j: int, k: int|
         0 <= j < x.lists@.len() && 0 <= k < x.lists@.len() ==> name_of((#[trigger] x.lists@[j]).0)
-            != #[trigger] hides_as(x, k)
+            != #[trigger] hides_as(
+            x,
+            k,
+        )
+    // An element that a later stage makes rows of has its list kept too, which is no part of
+    // this plan.
+    &&& forall|k: int|
+        0 <= k < x.lists@.len() && !is_cast(#[trigger] x.lists@[k]) ==> !x.later@.map_values(
+            |n: String| n@,
+        ).contains(name_of(x.lists@[k].0))
 }
 
 /// Whether a name is not one that a hidden column's name starts.
@@ -131,7 +150,7 @@ pub(in crate::kql) open spec fn of_casts<A>(x: Expand, k: nat, f: spec_fn(int) -
 }
 
 /// There is one for each such list, at its place.
-proof fn lemma_of_casts<A>(x: Expand, k: nat, f: spec_fn(int) -> A)
+pub(in crate::kql) proof fn lemma_of_casts<A>(x: Expand, k: nat, f: spec_fn(int) -> A)
     ensures
         of_casts(x, k, f).len() == casts_in(x, k),
         forall|i: int|
@@ -2197,7 +2216,7 @@ proof fn lemma_dropped_end(
 }
 
 /// The hidden names are the same whatever the stage says of its number.
-proof fn lemma_same_hidden(x: Expand, y: Expand, k: nat)
+pub(in crate::kql) proof fn lemma_same_hidden(x: Expand, y: Expand, k: nat)
     requires
         x.lists == y.lists,
     ensures
@@ -2468,6 +2487,229 @@ proof fn lemma_numbered_stage(q: Asked, t: Tabled, x: Expand, y: Expand)
             assert(x.lists@[k] == y.lists@[k]);
         }
     }
+}
+
+} // verus!
+
+verus! {
+
+// ------------------------------------------------------------------ for the code
+/// The number's name put on the node is the node with that member, wherever it stands.
+pub(in crate::kql) proof fn lemma_index_member(
+    j: formal::Json,
+    r: formal::Json,
+    from: formal::Json,
+    pairs: Seq<(String, String)>,
+    place: Text,
+)
+    requires
+        put_in(j, "index"@, formal::Json::Str(place), r),
+        is_node(j, "expand"@, members(from, pairs, None)),
+    ensures
+        is_node(r, "expand"@, members(from, pairs, Some(place))),
+{
+    letters!["node" "input" "columns" "index" "missing" "empty" "maps"];
+    let index = ("index"@, formal::Json::Str(place));
+    let (last, ordered) = (
+        members(from, pairs, None).push(index),
+        members(from, pairs, Some(place)),
+    );
+    lemma_adds_one(j, index.0, index.1, r);
+    assert(members(from, pairs, None) + seq![index] =~= last);
+    assert(is_node(r, "expand"@, last));
+    let node = seq![("node"@, formal::Json::Str("expand"@))];
+    assert forall|k: Text| #[trigger] member(node + last, k) == member(node + ordered, k) by {
+        reveal_with_fuel(member, 9);
+        let (a, b) = (node + last, node + ordered);
+        assert(a.len() == 7 && b.len() == 7);
+        assert(a =~= seq![a[0], a[1], a[2], a[3], a[4], a[5], a[6]]);
+        assert(b =~= seq![a[0], a[1], a[2], a[6], a[3], a[4], a[5]]);
+    }
+}
+
+/// What says of the lists says nothing else of the stage.
+pub(in crate::kql) proof fn lemma_kept_alone(
+    x: Expand,
+    y: Expand,
+    set: Seq<(String, Term)>,
+    pairs: Seq<(String, String)>,
+    made: Seq<(String, Term)>,
+    then: Seq<(String, Term)>,
+    place: Text,
+    rows: RowsSay,
+)
+    requires
+        x.lists == y.lists,
+        are_held(set, x, x.lists@.len()),
+        are_kept_pairs(pairs, x),
+        are_elements(made, x, place, x.lists@.len()),
+        are_casts(then, x, rows, x.lists@.len()),
+    ensures
+        are_held(set, y, y.lists@.len()),
+        are_kept_pairs(pairs, y),
+        are_elements(made, y, place, y.lists@.len()),
+        are_casts(then, y, rows, y.lists@.len()),
+{
+    let n = x.lists@.len();
+    super::cast::lemma_casts_in_alone(x, y, n);
+    assert forall|i: int| 0 <= i <= n implies #[trigger] casts_in(x, i as nat) == casts_in(
+        y,
+        i as nat,
+    ) by {
+        super::cast::lemma_casts_in_alone(x, y, i as nat);
+    }
+    assert forall|i: int| 0 <= i < n && is_cast(#[trigger] y.lists@[i]) implies ({
+        let of = set[casts_in(y, i as nat) as int];
+        &&& of.0@ == hides_as(y, i)
+        &&& forall|z: means_as::Term| #[trigger]
+            says_term(of.1.formal(), z) ==> z == means_as::Term::Held(
+                list_of(y.lists@[i].0)->0,
+                None,
+            )
+    }) by {
+        assert(x.lists@[i] == y.lists@[i]);
+        assert(casts_in(x, i as nat) == casts_in(y, i as nat));
+        assert(hides_as(x, i) == hides_as(y, i));
+    }
+    assert forall|i: int| 0 <= i < n && is_cast(#[trigger] y.lists@[i]) implies ({
+        let of = made[casts_in(y, i as nat) as int];
+        &&& of.0@ == name_of(y.lists@[i].0)
+        &&& forall|z: means_as::Term| #[trigger]
+            says_term(of.1.formal(), z) ==> is_element_term(
+                z,
+                hides_as(y, i),
+                place,
+                name_of(y.lists@[i].0),
+            )
+    }) by {
+        assert(x.lists@[i] == y.lists@[i]);
+        assert(casts_in(x, i as nat) == casts_in(y, i as nat));
+        assert(hides_as(x, i) == hides_as(y, i));
+    }
+    assert forall|i: int|
+        0 <= i < n && is_cast(#[trigger] y.lists@[i]) implies super::cast::is_cast_of(
+        then[casts_in(y, i as nat) as int],
+        y.lists@[i],
+        rows,
+    ) by {
+        assert(x.lists@[i] == y.lists@[i]);
+        assert(casts_in(x, i as nat) == casts_in(y, i as nat));
+    }
+    assert forall|k: int| 0 <= k < pairs.len() implies (#[trigger] pairs[k]).0@ == source_of(y, k)
+        && pairs[k].1@ == name_of(y.lists@[k].0) by {
+        assert(source_of(x, k) == source_of(y, k));
+        assert(x.lists@[k] == y.lists@[k]);
+    }
+}
+
+} // verus!
+
+verus! {
+
+/// What the lowering of `mv-expand` makes where it keeps lists is such a plan of the table it
+/// had.
+pub(in crate::kql) proof fn lemma_kept(k: Kql, from: Table, to: Table, x: Expand, s: Stage)
+    requires
+        s.is matches Does::Expand(of) && of == x,
+        forall|t: Tabled| t.columns == known(from.columns@) ==> #[trigger] placed(t, x, true) == x,
+        are_kept(known(from.columns@), x),
+        from.copies.keeps_none() && from.order@.len() == 0 ==> is_kept(
+            from,
+            to,
+            x,
+            k.s.follows().says().rows,
+        ),
+    ensures
+        walks_stage(k, from, k, to, s),
+{
+    assert forall|q: Asked, w: World, t: Tabled|
+        #![trigger at_work(k, from, q, t), sees(q, w)]
+        at_work(k, from, q, t) && sees(q, w) && covers_stage(q, t, s) implies carries(
+        k,
+        from,
+        k,
+        to,
+        q,
+        t,
+        after_stage(q, t, s),
+    ) by {
+        assert(placed(t, x, true) == x);
+        let u = expanded(q, t, s);
+        if covers_computed(q, t, x) {
+            super::computed_plan::lemma_not_columns(t.columns, x);
+        }
+        lemma_is(q, t, s, x);
+        lemma_columns(t, x, x.lists@.len());
+        assert(after_stage(q, t, s) == u);
+        assert(at_work(k, to, q, u));
+        if stands(k, from, q, t) {
+            assert(covers_kept(q, t, x));
+            lemma_kept_plan(q, t, x, k.s.named(), from.plan.formal(), to.plan.formal());
+            lemma_held_meant(q, t, s, x, k.s.named(), to.plan.formal());
+        }
+    }
+}
+
+} // verus!
+
+verus! {
+
+// ------------------------------------------------------------------ that something is covered
+/// `mv-expand l to typeof(long)` of a table whose one column is `l` is covered, with a row where
+/// `l` is `[[5], 6]`. The first element stands as the list that it is, so it is cast as one, which
+/// no number is, and the second as 6.
+proof fn check_a_typed_column_is_covered(q: Asked, base: Tabled, x: Expand)
+    requires
+        !x.copied && !x.as_arrays && x.limit is None && x.index is None && x.later@.len() == 0,
+        x.lists@.len() == 1 && x.lists@[0].1 == Some(Type::Long),
+        x.lists@[0].0.gives matches Gives::Unnamed(e) && e.says matches Says::Name(n)
+            && n.stands is Nothing && n.text@ == "l"@,
+        doubled("l"@) == "l"@,
+{
+    let l = "l"@;
+    let five = Value::List(seq![Value::Int(5)]);
+    let row: Record = seq![(l, Value::List(seq![five, Value::Int(6)]))];
+    let t = Tabled {
+        columns: seq![(l, Type::Dyn)],
+        may: |f: Fate<Seq<Record>>| f == Ok::<Seq<Record>, Stop>(seq![row]),
+        ..base
+    };
+    reveal_strlit("l");
+    reveal_strlit("list::");
+    reveal_strlit("index::1");
+    assert(l.len() == 1);
+    let hidden_name = hides_as(x, 0);
+    assert(hidden_name.len() == 7);
+    assert(hidden().len() == 8);
+    assert(name_of(x.lists@[0].0) == l);
+    assert(list_of(x.lists@[0].0) == Some(l));
+    assert(t.columns.drop_last() =~= Seq::empty());
+    reveal_with_fuel(found, 3);
+    assert(found(t.columns, l) == Some(Type::Dyn));
+    super::beside::lemma_found_has(t.columns, hidden_name);
+    super::beside::lemma_found_has(t.columns, hidden());
+    assert(!has_column(t.columns, hidden_name));
+    assert(!has_column(t.columns, hidden()));
+    assert(row.drop_last() =~= Seq::empty());
+    assert(as_map(row) =~= Map::<Text, Value>::empty().insert(l, row[0].1)) by {
+        reveal_with_fuel(as_map, 3);
+    }
+    lemma_keys(row, l);
+    lemma_keys(row, hidden_name);
+    lemma_keys(row, hidden());
+    assert(!holds(row, hidden_name));
+    assert(!holds(row, hidden()));
+    assert(names_in_order(row));
+    assert(column(Value::Map(row), l) == row[0].1) by {
+        lemma_column_there(row, l);
+    }
+    assert(held(x, row, 0) == row[0].1);
+    assert(is_cast(x.lists@[0]));
+    assert(is_list(t.columns, x.lists@[0]));
+    assert(are_lists(t.columns, x));
+    assert(covers_kept(q, t, x));
+    assert(meant_element(x, row, 0, 0) == five);
+    assert(meant_element(x, row, 0, 1) == Value::Int(6));
 }
 
 } // verus!
