@@ -32,7 +32,7 @@ mod extreme_calls;
 mod extremes;
 #[cfg(verus_keep_ghost)]
 mod extremes_said;
-mod finds;
+pub(super) mod finds;
 mod formats;
 mod included;
 mod joins;

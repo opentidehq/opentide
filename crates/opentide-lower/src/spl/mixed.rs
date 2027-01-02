@@ -15,13 +15,21 @@
 
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use super::expression::finds::one_found;
 use super::expression::lines::in_lines;
 #[cfg(verus_keep_ghost)]
 use super::expression::texted::lemma_read;
 use super::expression::{is, matches};
 use super::headed::{count_of, limit_of, limited};
 #[cfg(verus_keep_ghost)]
-use super::mixed_said::{lemma_part_gives, lemma_part_read, part_call, part_value};
+use super::mixed_said::{
+    address_worth, lemma_address, lemma_part_gives, lemma_part_read, part_call, part_value,
+    sortable,
+};
+#[cfg(verus_keep_ghost)]
+use super::text_shapes::in_double;
+
 use super::pins::pinned;
 use super::plain::{Dedup, Sort, SortKey, Stage};
 use super::sorted::MOST_SORTED;
@@ -29,7 +37,12 @@ use super::stages::numbered;
 use super::table::{Kind, Running, Table, number, own, whole};
 use super::{Lowering, Made, Why, search};
 #[cfg(verus_keep_ghost)]
+use crate::called::bare;
+use crate::called::plain_call;
+#[cfg(verus_keep_ghost)]
 use crate::called::{lemma_arguments_give, lemma_calls};
+#[cfg(verus_keep_ghost)]
+use crate::cast::as_kind;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Agg, Aggregate, Argument, Boxed, Constant, Frame, Keys, Op, Predicate, Term};
@@ -37,7 +50,11 @@ use crate::form::{Agg, Aggregate, Argument, Boxed, Constant, Frame, Keys, Op, Pr
 use crate::made::{each, plainly, says_term};
 use crate::profile::Profile;
 #[cfg(verus_keep_ghost)]
+use crate::told::true_when;
+#[cfg(verus_keep_ghost)]
 use crate::told::{gives, worth};
+#[cfg(verus_keep_ghost)]
+use crate::words::Kind as Cast;
 use crate::words::{
     Case, Depends, Dialect, MissingKey as Lacking, OnFailure, Repeats, TextUnit, Truth,
 };
@@ -339,11 +356,41 @@ fn unknown_place(of: &Term) -> Term {
 }
 
 /// The four numbers of an address; nothing for another text.
-// unproved(pending #5244)
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope, v: Value| #[trigger] worth(w, *of, at, v) && sortable(v)
+            ==> worth(w, r, at, address_worth(v)),
+)]
+#[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
 fn address(of: &Term) -> Term {
-    let four = (1..=4).map(|group| number(part(of, ADDRESS, group)));
-    let four = Term::call("list", four.collect());
-    Term::choose(vec![(matches(of.again(), ADDRESS), four)], None)
+    // The proof needs what each term is worth as a whole alone.
+    verus_exec_expr! { { hide(crate::told::worth); hide(crate::told::true_when); hide(part_value); hide(in_double); hide(address_worth); hide(one_found); hide(as_kind); } };
+    let (p1, p2) = (part(of, ADDRESS, 1), part(of, ADDRESS, 2));
+    let (p3, p4) = (part(of, ADDRESS, 3), part(of, ADDRESS, 4));
+    proof_decl! { let ghost parts = seq![p1, p2, p3, p4]; }
+    let (first, second) = (number(p1), number(p2));
+    let (third, fourth) = (number(p3), number(p4));
+    proof_decl! { let ghost given = seq![first, second, third, fourth]; }
+    let four = vec![first, second, third, fourth];
+    proof! { assert(four@ =~= given); }
+    proof! {
+        letters!["split" "join" "size" "list"];
+        assert(bare("list"@) == Some(means::Function::List));
+    }
+    let four = plain_call("list", four);
+    proof_decl! { let ghost listed = four; }
+    let copy = of.again();
+    proof_decl! { let ghost own = copy; }
+    let is_one = matches(copy, ADDRESS);
+    proof_decl! { let ghost test = is_one; }
+    let cases = vec![(is_one, four)];
+    proof_decl! { let ghost both = cases@; }
+    let r = Term::choose(cases, None);
+    proof! {
+        assert(both =~= seq![(test, listed)]);
+        lemma_address(*of, parts, given, own, listed, test, both, r);
+    }
+    r
 }
 
 /// The keys Splunk's `sort` compares a text by: the number it starts with, or else the text. Where
