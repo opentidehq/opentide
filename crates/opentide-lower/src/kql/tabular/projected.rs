@@ -954,8 +954,8 @@ impl Kql<'_> {
         proof! {
             if let Does::Apply(_, then, _) = whole.is {
                 // The stages before the last and its items are parts of the whole.
-                vstd::seq::axiom_seq_subrange_decreases(then@, 0, then@.len() - 1);
-                vstd::seq::axiom_seq_index_decreases(then@, then@.len() - 1);
+                vstd::seq::lemma_seq_subrange_decreases(then@, 0, then@.len() - 1);
+                vstd::seq::lemma_seq_index_decreases(then@, then@.len() - 1);
             }
         }
         let gone = names_dropped(new, adds, of);
