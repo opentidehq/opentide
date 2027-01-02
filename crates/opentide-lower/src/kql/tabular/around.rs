@@ -1553,6 +1553,7 @@ impl Kql<'_> {
     }
 
     /// The group, and the `map` of its rows that sets each expression and drops what is hidden.
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
     #[verus_spec(r =>
         with
             Ghost(s): Ghost<Stage>,
