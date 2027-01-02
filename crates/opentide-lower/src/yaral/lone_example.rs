@@ -37,7 +37,7 @@ use super::fields::Source as Of;
 use super::fits::answers_boxes;
 use super::laid_fits::of_held;
 use super::laid_lines::{has_field, lines_valued};
-use super::lone_answers::{has_time, host_is_text};
+use super::lone_answers::{has_time, host_is_text, is_lone_run};
 use super::lone_fed::{event_read, events_read, run_read, shaped_at, starts_fit};
 use super::lone_grouped::{row_told, rows_told};
 use super::lone_met::run_gives;
@@ -1564,11 +1564,7 @@ pub(super) proof fn lemma_some_run(
         r.0.base.query == source,
         r.1.module == m,
         r.0.data.events.len() == 1,
-        host_is_text(host),
-        run_gives(r.0, asked, r.1, r.2, id),
-        has_time(r.0),
-        zeros_typed(r.0),
-        !second(r.0.base.env, "yaral:same_event"@),
+        is_lone_run(r.0, asked, r.1, r.2, host, kind, id),
 {
     hide(is_example);
     hide(run_gives);

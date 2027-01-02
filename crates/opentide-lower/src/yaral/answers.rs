@@ -32,9 +32,11 @@ use super::lines::are_lines;
 use super::meaning::stages::events::Ctx as Pages;
 use super::plans::named_twice;
 use super::query::{assembled, says_nothing};
-use super::returned::{fails_below, is_ordinary_rule, lemma_returned, source_feeds, takes_none};
+use super::returned::{
+    fails_below, is_ordinary_rule, lemma_returned, reads_as, source_feeds, takes_none,
+};
 use super::shape::is_a_box;
-use super::started::is_new;
+use super::started::{is_new, names_read};
 use super::zeroed::{values_typed, zeros_typed};
 use super::{Lowering, is_whole_box};
 use crate::made::nodes::lemma_box_is;
@@ -264,8 +266,8 @@ pub(super) proof fn lemma_rule_answers<'a, 's>(
         zeros_typed(ctx),
         values_typed(ctx),
     ensures
-        table(w, m.plans["main"@], at) matches Ok(out) ==> exists|l: Lowering<'a, 's>| #[trigger]
-            rows_allowed(l, ctx, w, at, out),
+        table(w, m.plans["main"@], at) matches Ok(out) ==> exists|l: Lowering<'a, 's>|
+            names_read(l, ctx.query) && #[trigger] rows_allowed(l, ctx, w, at, out),
 {
     let p = m.plans["main"@];
     let j = choose|j: formal::Json| #[trigger]
@@ -282,6 +284,12 @@ pub(super) proof fn lemma_rule_answers<'a, 's>(
         );
     lemma_begins(before, source);
     lemma_returned(before, end, j, ctx, asked, w, at, p);
+    if let Ok(out) = table(w, p, at) {
+        let l = choose|l: Lowering<'a, 's>| #[trigger]
+            reads_as(l, end) && rows_allowed(l, ctx, w, at, out);
+        assert(names_read(l, ctx.query));
+        assert(rows_allowed(l, ctx, w, at, out));
+    }
 }
 
 /// What says a box is one.

@@ -1,13 +1,15 @@
 //! The theorem of a whole text holds of the rule of `yaral::lone_rule`, with no premise about what the
-//! code does.
+//! code does to it.
 //!
 //! `answers::lemma_rule_answers` is the theorem of any text with one rule, and asks of the lowering and
 //! its plan what `answers::rule_is_fed` says. Here ([`lemma_lone_answers`]) it is the theorem of the
-//! texts that are read as that rule, and what it asks is of the profile ([`has_count`]), of the type
-//! that the schema gives the field of the address ([`host_is_text`]) and of the run
-//! (`lone_met::run_gives`, [`has_time`], `zeroed::zeros_typed`): nothing of the lowering, of its
-//! plan or of the query beyond what the rule is.
-//! That a rule and a run meet all of it at once is proved in `yaral::lone_example`.
+//! texts that are read as that rule. What it asks is of the profile ([`has_count`]), and of the query,
+//! the schema and the run ([`is_lone_run`]): that the schema says that the address is a text
+//! ([`host_is_text`]), what the run gives (`lone_met::run_gives`, [`has_time`],
+//! `zeroed::zeros_typed`), and the pages' answer that two variables may be one event, which means
+//! nothing for a rule of one. Of the module it asks that it is the one that `lower` gives the text
+//! (`answers::answers_file`), where nothing of the text was too large, and that its `main` is no box.
+//! That a rule and a run meet all of [`is_lone_run`] at once is proved in `yaral::lone_example`.
 //!
 //! Only ghost code: a normal build has none of it.
 use opentide_core::ByteSpan;
@@ -50,7 +52,7 @@ use super::returned::{is_ordinary_rule, source_feeds, takes_none};
 use super::shown::is_variable;
 use super::sourced::sources_plain;
 use super::spans::{Lie, lemma_event_time, lemma_own_spans, lies, own_starts, span_at};
-use super::started::{in_match, is_new, names_field};
+use super::started::{in_match, is_new, names_field, names_read};
 use super::stood::{defined, defines, line_at, plain_lines, plain_query, type_by};
 use super::whole::Made;
 use super::zeroed::{path_of, values_plain, values_typed, zeros_plain, zeros_typed};
@@ -77,6 +79,30 @@ pub(super) open spec fn host_is_text(host: Path) -> bool {
 /// Whether some event of the run has a time.
 pub(super) open spec fn has_time(ctx: Pages) -> bool {
     exists|k: int| 0 <= k < ctx.data.events.len() && (#[trigger] ctx.data.events[k]).time is Some
+}
+
+/// What the theorem asks of the query, of the schema and of the run ([`lemma_lone_answers`]):
+/// `yaral::lone_example` has a query and a run that meet all of it at once.
+pub(super) open spec fn is_lone_run(
+    ctx: Pages,
+    asked: Matched,
+    w: World,
+    lie: Lie,
+    host: Path,
+    kind: Path,
+    id: Path,
+) -> bool {
+    &&& is_lone_rule(ctx.query, host, kind, id)
+    &&& window_of(ctx.query) == Some(asked)
+    &&& host_is_text(host)
+    &&& run_gives(ctx, asked, w, lie, id)
+    &&& has_time(ctx)
+    &&& zeros_typed(
+        ctx,
+    )
+    // Two variables may be one event. The rule has one variable, so either answer means the same;
+    // the theorems of every rule ask it.
+    &&& !second(ctx.base.env, "yaral:same_event"@)
 }
 
 // ---- The groups
@@ -285,13 +311,7 @@ pub(super) proof fn lemma_lone_ordinary(
     id: Path,
 )
     requires
-        is_lone_rule(ctx.query, host, kind, id),
-        window_of(ctx.query) == Some(asked),
-        host_is_text(host),
-        run_gives(ctx, asked, w, lie, id),
-        has_time(ctx),
-        // Two variables may be one event.
-        !second(ctx.base.env, "yaral:same_event"@),
+        is_lone_run(ctx, asked, w, lie, host, kind, id),
     ensures
         is_ordinary_rule(ctx, asked),
 {
@@ -373,18 +393,12 @@ pub(super) proof fn lemma_lone_answers<'a, 's>(
         file.rules@.len() == 1,
         ctx.query == file.rules@[0],
         ctx.base.query == source,
-        is_lone_rule(ctx.query, host, kind, id),
-        window_of(ctx.query) == Some(asked),
         !(m.plans["main"@] is Opaque),
         has_count(),
-        host_is_text(host),
-        run_gives(ctx, asked, w, lie, id),
-        has_time(ctx),
-        zeros_typed(ctx),
-        !second(ctx.base.env, "yaral:same_event"@),
+        is_lone_run(ctx, asked, w, lie, host, kind, id),
     ensures
-        table(w, m.plans["main"@], at) matches Ok(out) ==> exists|l: Lowering<'a, 's>| #[trigger]
-            rows_allowed(l, ctx, w, at, out),
+        table(w, m.plans["main"@], at) matches Ok(out) ==> exists|l: Lowering<'a, 's>|
+            names_read(l, ctx.query) && #[trigger] rows_allowed(l, ctx, w, at, out),
 {
     hide(is_ordinary_rule);
     let query = ctx.query;

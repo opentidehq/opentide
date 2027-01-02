@@ -12,7 +12,9 @@ use opentide_yaral::reading::{Kind, Operator, Part, Query, Says};
 use vstd::prelude::*;
 
 use super::allowed::{alike, first_is_free, is_group_of};
-use super::free::{groups_by_text, lemma_counts_each, lemma_same_counts, lemma_same_total};
+use super::free::{
+    groups_by_text, lemma_counts_each, lemma_over_same, lemma_same_counts, lemma_same_total,
+};
 use super::lone_rule::counts_once;
 use super::meaning::asked::Asked;
 use super::meaning::stages::after::{found_of, group_asked, ids_all, shown};
@@ -21,10 +23,7 @@ use super::meaning::stages::events::Ctx as Pages;
 use super::meaning::stages::groups::Group;
 use super::meaning::stages::outcomes::{assign_all, calls_of, is_total, totals_fit};
 use super::meaning::stages::reads::variables;
-use super::meaning::{
-    atom, chain, eaches_of, grouped_side, holds, reach, reach_under, tested, typing, value,
-    value_in,
-};
+use super::meaning::{chain, holds, reach, reach_under, value, value_in};
 use super::parts::children;
 use super::rule_asked::said;
 use super::rule_met::{is_both, is_rule, is_sum};
@@ -120,21 +119,7 @@ proof fn lemma_condition_same(query: Query, p: Asked, q: Asked)
     assert(is_both(all));
     if let Kind::And(of) = all.is {
         assert(holds(p, of@[0], 1) == holds(q, of@[0], 1));
-        let more = of@[1];
-        if let Kind::Compare(left, _, right, _) = more.is {
-            assert(value_in(p, *left, 2, None) == value_in(q, *left, 2, None));
-            assert(value_in(p, *right, 2, None) == value_in(q, *right, 2, None));
-            assert(eaches_of(*left) =~= Seq::empty());
-            assert(eaches_of(*right) =~= Seq::empty());
-            assert(eaches_of(more).len() == 0);
-            assert(typing(p, *left) is Unknown && typing(q, *left) is Unknown);
-            assert(!(typing(p, *right) is Enum) && !(typing(q, *right) is Enum));
-            assert(grouped_side(p, *left) is None && grouped_side(q, *left) is None);
-            assert(grouped_side(p, *right) is None && grouped_side(q, *right) is None);
-            assert(atom(p, more, 1, None) == atom(q, more, 1, None));
-            assert(tested(p, more, 1) == tested(q, more, 1));
-        }
-        assert(holds(p, more, 1) == holds(q, more, 1));
+        lemma_over_same(p, q, of@[1], 3);
         assert(holds(p, all, 0) == holds(q, all, 0)) by {
             assert forall|i: int| 0 <= i < of@.len() implies holds(p, #[trigger] of@[i], 1)
                 == holds(q, of@[i], 1) by {
