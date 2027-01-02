@@ -6,9 +6,10 @@
 //! Verus: pending #5243
 use opentide_semantics::env::Stop;
 use opentide_semantics::meaning::World;
-use opentide_semantics::value::{Record, Text, Value, doubled};
+use opentide_semantics::value::{Record, Text, Value};
 use vstd::prelude::*;
 
+use crate::esql::value::doubled;
 use super::super::Kql;
 use super::super::applied_sparse::plain_columns;
 use super::super::applied_where::adds_only;

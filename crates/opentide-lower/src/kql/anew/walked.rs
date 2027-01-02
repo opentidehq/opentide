@@ -8,10 +8,11 @@
 use opentide_semantics::env::Stop;
 use opentide_semantics::json as formal;
 use opentide_semantics::meaning::World;
-use opentide_semantics::value::{Record, Text, Value, below, column, doubled};
+use opentide_semantics::value::{Record, Text, Value, below, column};
 use vstd::iset::ISet;
 use vstd::prelude::*;
 
+use crate::esql::value::doubled;
 use super::super::Kql;
 use super::super::applied_plan::lemma_expands_alike;
 use super::super::applied_rows::lemma_applied_stages;
@@ -51,7 +52,7 @@ use super::parted::lemma_shapes_after;
 use super::returned::{covers_anew, ends_as, goes_first, hides_well, lemma_one_shape};
 use super::stands::{apart, lemma_stands_anew, may_be_row, runs_inside, texts_of};
 use super::{hides, param_of};
-use crate::form::Term;
+use crate::form::{Term, Value as _};
 use crate::made::nodes::{each_row, is_node};
 use crate::made::{each, each_pair, says_plan};
 use crate::words::JoinKind;
@@ -60,8 +61,27 @@ verus! {
 
 // ------------------------------------------------------------------ what is passed on
 /// Parameters that pass the row without any column on.
-pub(in crate::kql) open spec fn none_passed() -> Map<Text, Value> {
-    Map::new(|name: Text| true, |name: Text| Value::Missing)
+pub(in crate::kql) open spec fn none_passed(cols: Seq<(String, Type)>) -> Map<Text, Value> {
+    Map::new(
+        cols.map_values(|c: (String, Type)| param_of(c.0@)).to_set(),
+        |name: Text| Value::Missing,
+    )
+}
+
+/// They do so.
+proof fn lemma_none_passed(cols: Seq<(String, Type)>)
+    ensures
+        passes(none_passed(cols), cols, Seq::empty()),
+{
+    let names = cols.map_values(|c: (String, Type)| param_of(c.0@));
+    let none: Record = Seq::empty();
+    assert forall|c: int| 0 <= c < cols.len() implies none_passed(cols).contains_key(
+        param_of((#[trigger] cols[c]).0@),
+    ) && none_passed(cols)[param_of(cols[c].0@)] == column(Value::Map(none), cols[c].0@) by {
+        lemma_nothing(cols[c].0@);
+        assert(names[c] == param_of(cols[c].0@));
+        assert(names.to_set().contains(names[c]));
+    }
 }
 
 /// The columns that are passed on are the table's, each once.
@@ -385,9 +405,9 @@ proof fn lemma_left_columns(
 )
     requires
         covers_apart(q, t, s),
-        is_passed(q, t, s, cols, Seq::empty(), none_passed()),
+        is_passed(q, t, s, cols, Seq::empty(), none_passed(cols)),
         t.columns == known(from.columns@),
-        ends_as(q, t, s, expansion(s), cols, Seq::empty(), none_passed()).columns == known(
+        ends_as(q, t, s, expansion(s), cols, Seq::empty(), none_passed(cols)).columns == known(
             made.columns@,
         ),
         s.is matches Does::Apply(x, _, _) && is_left(from, made, to, x, gone),
@@ -416,7 +436,7 @@ proof fn lemma_left_columns(
     hide(plain_lists);
     let none: Record = Seq::empty();
     let ex = expansion(s);
-    let pass = none_passed();
+    let pass = none_passed(cols);
     if let Does::Apply(x, of, asked) = s.is {
         let one = one_of(t, cols, none, pass);
         let n = names_in(cols);
@@ -720,7 +740,7 @@ proof fn lemma_one_query(
     hide(is_left);
     hide(runs_inside);
     let none: Record = Seq::empty();
-    let pass = none_passed();
+    let pass = none_passed(cols);
     let u = applied(q, t, s);
     let names = gone.map_values(|n: String| n@);
     assert(t.columns == known(from.columns@)) by {
@@ -729,13 +749,7 @@ proof fn lemma_one_query(
     assert(covers_apart(q, t, s)) by {
         reveal_with_fuel(covers_applied_anew, 1);
     }
-    assert(passes(pass, cols, none)) by {
-        assert forall|c: int| 0 <= c < cols.len() implies pass.contains_key(
-            param_of((#[trigger] cols[c]).0@),
-        ) && pass[param_of(cols[c].0@)] == column(Value::Map(none), cols[c].0@) by {
-            lemma_nothing(cols[c].0@);
-        }
-    }
+    lemma_none_passed(cols);
     assert(is_passed(q, t, s, cols, none, pass));
     assert(at_work(k, one, q, one_of(t, cols, none, pass))) by {
         reveal(at_work);
@@ -863,8 +877,8 @@ proof fn lemma_to_stands(
     requires
         stands(k, from, q, t),
         covers_apart(q, t, s),
-        is_passed(q, t, s, cols, Seq::empty(), none_passed()),
-        ends_as(q, t, s, expansion(s), cols, Seq::empty(), none_passed()).columns == known(
+        is_passed(q, t, s, cols, Seq::empty(), none_passed(cols)),
+        ends_as(q, t, s, expansion(s), cols, Seq::empty(), none_passed(cols)).columns == known(
             made.columns@,
         ),
         s.is matches Does::Apply(x, _, _) && well_listed(t, x) && forall|sub: Tabled| #[trigger]
@@ -904,7 +918,7 @@ proof fn lemma_to_stands(
     hide(well_listed);
     hide(applied_columns);
     let names = gone.map_values(|n: String| n@);
-    assert(covers_one(q, t, s, cols, Seq::empty(), none_passed()));
+    assert(covers_one(q, t, s, cols, Seq::empty(), none_passed(cols)));
     assert(texts_of(cols).no_duplicates()) by {
         assert(named_apart(cols));
     }
@@ -1066,14 +1080,8 @@ pub(in crate::kql) proof fn lemma_anew_not_expanded(
         reveal_with_fuel(covers_applied_anew, 1);
         if covers_apart(q, t, s) {
             let none: Record = Seq::empty();
-            let pass = none_passed();
-            assert(passes(pass, cols, none)) by {
-                assert forall|c: int| 0 <= c < cols.len() implies pass.contains_key(
-                    param_of((#[trigger] cols[c]).0@),
-                ) && pass[param_of(cols[c].0@)] == column(Value::Map(none), cols[c].0@) by {
-                    lemma_nothing(cols[c].0@);
-                }
-            }
+            let pass = none_passed(cols);
+            lemma_none_passed(cols);
             assert(is_passed(q, t, s, cols, none, pass));
             assert(covers_one(q, t, s, cols, none, pass));
         }

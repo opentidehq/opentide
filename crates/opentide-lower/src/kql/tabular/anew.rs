@@ -33,10 +33,10 @@ use super::super::tree::{Does, Expand, Gives, Item, Name, Says, Stage};
 use super::super::types::{Columns, Table, Type};
 use super::computed;
 use super::lists;
-use crate::form::{Plan, Term};
+use crate::form::{Plan, Term, Value as _};
 use crate::session::is_among;
 #[cfg(verus_keep_ghost)]
-use crate::session::views;
+use crate::pattern::views;
 
 /// The parameter that the value of a column is passed in as.
 // unproved(library): two texts as one
@@ -151,11 +151,11 @@ struct Passed {
         forall|c: int| 0 <= c < r.after@.len() ==> (#[trigger] r.after@[c])@ == hides(cols@[c].0@),
 )]
 fn passed(cols: &[(String, Type)]) -> Passed {
-    let mut names = Vec::new();
-    let mut cells = Vec::new();
-    let mut set = Vec::new();
-    let mut params = Vec::new();
-    let mut after = Vec::new();
+    let mut names: Vec<String> = Vec::new();
+    let mut cells: Vec<Term> = Vec::new();
+    let mut set: Vec<(String, Term)> = Vec::new();
+    let mut params: Vec<(String, Term)> = Vec::new();
+    let mut after: Vec<String> = Vec::new();
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
@@ -399,6 +399,20 @@ fn left_of(of: &[(String, Type)], listed: &[String], made: &[(String, Type)]) ->
     left
 }
 
+/// Whether a column has its lists still.
+// unproved(pending #5243): the proof takes either answer, so nothing is said of it
+#[verus_verify(external_body)]
+fn has_its_lists(table: &Table, name: &str) -> bool {
+    table.copies.has_list(name)
+}
+
+/// The same of a column that is no copy.
+// unproved(pending #5243): the proof takes either answer, so nothing is said of it
+#[verus_verify(external_body)]
+fn has_lists_of_its_own(table: &Table, name: &str) -> bool {
+    table.copies.source(name) == name && table.copies.has_list(name)
+}
+
 /// The table of one row, with the lists that the row's columns still have.
 #[verus_verify]
 #[verus_spec(r =>
@@ -418,7 +432,7 @@ fn with_lists(mut table: Table, of: &Table) -> Table {
         decreases table.columns@.len() - i,
     ))]
     while i < table.columns.len() {
-        let has_list = of.copies.has_list(&table.columns[i].0);
+        let has_list = has_its_lists(of, &table.columns[i].0);
         table.copies.says(&table.columns[i].0, has_list);
         i += 1;
     }
@@ -450,7 +464,7 @@ fn with_made(mut table: Table, made: &Table) -> Table {
     while i < made.columns.len() {
         let (name, ty) = &made.columns[i];
         table.set(name, *ty);
-        let has_list = made.copies.source(name) == name.as_str() && made.copies.has_list(name);
+        let has_list = has_lists_of_its_own(made, name);
         table.copies.says(name, has_list);
         proof! { assert(known(made.columns@)[i as int] == (name@, *ty)); }
         i += 1;
@@ -563,7 +577,7 @@ impl Kql<'_> {
         };
         proof! {
             lemma_anew_walked(
-                ordered, k, from, first, k1, mid0, k2, made0, *self, r, s, names, written0, cells0,
+                ordered, k, from, first, k1, mid0, k2, made0, r, s, names, written0, cells0,
                 set0, params0, gone0, after0, second, third,
             );
         }

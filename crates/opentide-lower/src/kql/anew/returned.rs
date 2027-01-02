@@ -396,6 +396,50 @@ proof fn lemma_each_returned(
     }
 }
 
+/// What the pipeline makes of a row's expansion is, put back, what `mv-apply` makes of the row.
+#[verifier::spinoff_prover]
+proof fn lemma_it_applies(
+    q: Asked,
+    t: Tabled,
+    s: Stage,
+    x: Expand,
+    row: Record,
+    sub: Fate<Seq<Record>>,
+    h: Fate<Seq<Record>>,
+)
+    requires
+        s.is matches Does::Apply(y, _, _) && y == x,
+        placed(t, x, false) == x,
+        expands(q, t, s, row, sub),
+        sub matches Ok(rows) ==> (applied_stages(q, sub_table(t, x, rows), s, stages_of(s)).may)(h),
+    ensures
+        match sub {
+            Err(stop) => applies(q, t, s, row, sub, h, Err::<Seq<Record>, Stop>(stop)),
+            Ok(rows) => applies(
+                q,
+                t,
+                s,
+                row,
+                sub,
+                h,
+                match h {
+                    Err(stop) => Err::<Seq<Record>, Stop>(stop),
+                    Ok(made) => Ok::<Seq<Record>, Stop>(
+                        given_back(
+                            t,
+                            x,
+                            applied_stages(q, sub_table(t, x, rows), s, stages_of(s)),
+                            row,
+                            made,
+                        ),
+                    ),
+                },
+            ),
+        },
+{
+    hide(merged);
+}
+
 /// What the plan gives of one row reads as what `mv-apply` makes of it.
 #[verifier::spinoff_prover]
 pub(in crate::kql) proof fn lemma_one_applied(
@@ -439,8 +483,10 @@ pub(in crate::kql) proof fn lemma_one_applied(
         ),
 {
     hide(after_stages);
+    hide(applies);
     hide(applied_stages);
     hide(merged);
+    hide(given_back);
     hide(back);
     hide(expands);
     hide(alike_rows);
@@ -455,6 +501,7 @@ pub(in crate::kql) proof fn lemma_one_applied(
         lemma_plain_lists(one, t, x, n);
         lemma_plain_lists(t, one, x, n);
         let (sub, h) = lemma_one_row(q, t, one, s, ex, n, row, part_of(cols, row), e);
+        lemma_it_applies(q, t, s, x, row, sub, h);
         match sub {
             Err(stop) => (sub, h, Err(stop)),
             Ok(rows) => {
@@ -547,15 +594,14 @@ proof fn lemma_one_allowed(
         apply_at(q, t, s, rows)(i, g),
         reads(t.stored, g, f),
 {
-    hide(applies);
     hide(reads);
     let (sub, h, made) = choose|
         sub: Fate<Seq<Record>>,
         h: Fate<Seq<Record>>,
         g: Fate<Seq<Record>>,
     | #[trigger] applies(q, t, s, rows[i], sub, h, g) && reads(t.stored, g, f);
+    assert(applies(q, t, s, rows[i], sub, h, made));
     assert(outcomes(sub, h));
-    reveal_with_fuel(apply_at, 1);
     made
 }
 
@@ -577,23 +623,18 @@ proof fn lemma_rows_allowed(
     ensures
         (applied(q, t, s).may)(f),
 {
-    hide(apply_at);
     hide(alike_rows);
     hide(each_row);
     let one = apply_at(q, t, s, rows);
     let all = each_row(rows.len(), g);
     assert(picks(rows.len(), one, g, all));
     assert(row_by_row(rows.len(), one)(all));
-    assert(apply_rows(q, t, s)(rows)(all)) by {
-        reveal_with_fuel(apply_rows, 1);
-    }
+    assert(apply_rows(q, t, s)(rows)(all));
     let may = then(t.may, apply_rows(q, t, s));
     assert((t.may)(Ok::<Seq<Record>, Stop>(rows)));
     assert(may(all));
     assert(read_as(t.stored, may, all, f));
-    assert(applied(q, t, s).may == as_read(t.stored, may)) by {
-        reveal_with_fuel(applied, 1);
-    }
+    assert(applied(q, t, s).may == as_read(t.stored, may));
 }
 
 /// So what a plan gives of all rows is what the stage allows.

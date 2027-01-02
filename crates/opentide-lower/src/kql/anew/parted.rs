@@ -303,6 +303,70 @@ pub(in crate::kql) open spec fn comes_made(
         items_come(here, items_of(s), vs) && is_made(s, g, #[trigger] item_row(t, s, row, vs))
 }
 
+/// What the stage says of a row's items is said of them alone.
+#[verifier::spinoff_prover]
+proof fn lemma_items_to(
+    q: Asked,
+    t: Tabled,
+    s: Stage,
+    rows: Seq<Record>,
+    i: int,
+    vs: Seq<Fate<Value>>,
+)
+    requires
+        s.is is Extend || s.is is Project,
+        items_at(q, t, s, rows, i, vs),
+    ensures
+        items_come(at_row(q, t, rows, i), items_of(s), vs),
+{
+    let here = at_row(q, t, rows, i);
+    let items = items_of(s);
+    assert forall|k: int| 0 <= k < items.len() implies match items[k].gives {
+        Gives::Named(_, Some(e)) => value(here, e)(#[trigger] vs[k]),
+        Gives::Unnamed(e) => value(here, e)(#[trigger] vs[k]),
+        _ => false,
+    } by {
+        let v = vs[k];
+        match items[k].gives {
+            Gives::Named(_, Some(e)) => assert(value(here, e)(v)),
+            Gives::Unnamed(e) => assert(value(here, e)(v)),
+            _ => {},
+        }
+    }
+}
+
+/// And the other way round.
+#[verifier::spinoff_prover]
+proof fn lemma_items_from(
+    q: Asked,
+    t: Tabled,
+    s: Stage,
+    rows: Seq<Record>,
+    i: int,
+    vs: Seq<Fate<Value>>,
+)
+    requires
+        s.is is Extend || s.is is Project,
+        items_come(at_row(q, t, rows, i), items_of(s), vs),
+    ensures
+        items_at(q, t, s, rows, i, vs),
+{
+    let here = at_row(q, t, rows, i);
+    let items = items_of(s);
+    assert forall|k: int| 0 <= k < items.len() implies match items[k].gives {
+        Gives::Named(_, Some(e)) => value(here, e)(#[trigger] vs[k]),
+        Gives::Unnamed(e) => value(here, e)(#[trigger] vs[k]),
+        _ => false,
+    } by {
+        let v = vs[k];
+        match items[k].gives {
+            Gives::Named(_, Some(e)) => assert(value(here, e)(v)),
+            Gives::Unnamed(e) => assert(value(here, e)(v)),
+            _ => {},
+        }
+    }
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_items_come(
     q: Asked,
@@ -317,41 +381,13 @@ proof fn lemma_items_come(
     ensures
         items_at(q, t, s, rows, i, vs) == items_come(at_row(q, t, rows, i), items_of(s), vs),
 {
-    reveal_with_fuel(items_at, 1);
-    let here = at_row(q, t, rows, i);
-    let items = items_of(s);
+    hide(items_at);
+    hide(items_come);
     if items_at(q, t, s, rows, i, vs) {
-        assert forall|k: int| 0 <= k < items.len() implies match items[k].gives {
-            Gives::Named(_, Some(e)) => value(here, e)(#[trigger] vs[k]),
-            Gives::Unnamed(e) => value(here, e)(#[trigger] vs[k]),
-            _ => false,
-        } by {
-            let v = vs[k];
-            match s.is {
-                Does::Extend(of) => assert(of@ == items),
-                Does::Project(of) => assert(of@ == items),
-                _ => {},
-            }
-            match items[k].gives {
-                Gives::Named(_, Some(e)) => assert(value(at_row(q, t, rows, i), e)(v)),
-                Gives::Unnamed(e) => assert(value(at_row(q, t, rows, i), e)(v)),
-                _ => {},
-            }
-        }
+        lemma_items_to(q, t, s, rows, i, vs);
     }
-    if items_come(here, items, vs) {
-        assert forall|k: int| 0 <= k < items.len() implies match items[k].gives {
-            Gives::Named(_, Some(e)) => value(at_row(q, t, rows, i), e)(#[trigger] vs[k]),
-            Gives::Unnamed(e) => value(at_row(q, t, rows, i), e)(#[trigger] vs[k]),
-            _ => false,
-        } by {
-            let v = vs[k];
-            assert(match items[k].gives {
-                Gives::Named(_, Some(e)) => value(here, e)(v),
-                Gives::Unnamed(e) => value(here, e)(v),
-                _ => false,
-            });
-        }
+    if items_come(at_row(q, t, rows, i), items_of(s), vs) {
+        lemma_items_from(q, t, s, rows, i, vs);
     }
 }
 
