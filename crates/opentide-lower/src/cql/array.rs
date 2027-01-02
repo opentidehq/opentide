@@ -12,10 +12,12 @@ use opentide_cql::reading::{Arg, Call, Kind, Pipeline, Stage};
 
 use crate::esql::value::stored;
 use crate::form::{
-    Agg, Aggregate, Choice, Constant, Frame, Keys, Op, Order, Plan, Predicate, Term, Why, list,
-    text,
+    Agg, Aggregate, Argument, Boxed, Choice, Constant, Frame, Keys, Op, Order, Plan, Predicate,
+    Term, Why, list, text,
 };
-use crate::words::{Clash, DropKeep, JoinKind, Maps, MissingKey, Truth};
+use crate::words::{
+    Clash, Depends, DropKeep, JoinKind, Maps, MissingKey, OnFailure, Repeats, Truth,
+};
 
 use super::elements::{ELEMENTS, field_at};
 use super::expr::Ty;
@@ -47,6 +49,10 @@ const FIELDS: &str = "$fields";
 
 /// The number of an event, which tells it from the others.
 const NUMBER: &str = "$number";
+/// The number of a row, by which the values of an array are joined back to it.
+const ROW: &str = "$row";
+/// The values of an array's fields.
+const HELD: &str = "$held";
 
 /// What the column of an array of a JSON text is named before the name of the array.
 const JSON: &str = "$objects[";
@@ -203,26 +209,68 @@ impl Lowerer<'_> {
     }
 
     /// For an array written to that is fields, where its old elements may stay: whether
-    /// some would be lost, being past those that are read ([`Lowerer::asked_if_longer`]) or
-    /// behind a missing one, which a list can't hold, and what LogScale makes of the call then.
-    fn asked_where_lost(
+    /// some would be lost, and what LogScale makes of the call then. A list holds the
+    /// values from the array's start, and no more than are read: so one is lost where all
+    /// that are read are there, or where the event has more fields of the array than it
+    /// has such values, past what is read, behind a missing one or inside an element.
+    pub(super) fn asked_where_lost(
         &mut self,
         call: &Call,
         name: &str,
-        cols: &Columns,
+        flow: &mut Flow,
         at: ByteSpan,
     ) -> Option<(Predicate, Term)> {
-        let (longer, asked) = self.asked_if_longer(call, name, cols, at)?;
-        let mut lost = vec![longer];
-        for k in 1..=ELEMENTS {
-            let before = self.read(&format!("{name}[{}]", k - 1), cols, at).0;
-            let before = self.at(Predicate::present(before), at);
-            let missing = self.at(Predicate::not(before), at);
-            let value = self.read(&format!("{name}[{k}]"), cols, at).0;
-            let there = self.at(Predicate::present(value), at);
-            lost.push(self.at(Predicate::all(vec![missing, there]), at));
-        }
-        Some((self.at(Predicate::some_of(lost), at), asked))
+        let (longer, asked) = self.asked_if_longer(call, name, &flow.cols, at)?;
+        self.array_values(flow, at, (name, HELD));
+        let held = self.at(Term::field(HELD, None), at);
+        let fields = self.at(Term::call("size", vec![held]), at);
+        let cols = &flow.cols;
+        // How many values the array starts with.
+        let starts: Vec<_> = (0..=ELEMENTS)
+            .map(|k| {
+                let value = self.read(&format!("{name}[{k}]"), cols, at).0;
+                let there = self.at(Predicate::present(value), at);
+                let missing = self.at(Predicate::not(there), at);
+                (missing, self.whole(k.into(), at))
+            })
+            .collect();
+        let past = self.whole(i64::from(ELEMENTS) + 1, at);
+        let starts = self.at(Term::choose(starts, Some(past)), at);
+        let more = self.holds(fields, Op::Gt, starts, at);
+        Some((self.at(Predicate::some_of(vec![longer, more]), at), asked))
+    }
+
+    /// The values of the fields that each event has of an array, as a list in `column`.
+    /// No term names the fields of a row, so a copy of it keeps those of the array alone
+    /// and is joined back by the row's number, which [`ROW`] holds.
+    fn array_values(&mut self, flow: &mut Flow, at: ByteSpan, (name, column): (&str, &str)) {
+        let number = self.at(Aggregate::new(ROW, Agg::RowNumber), at);
+        self.node(flow, at, |plan| {
+            plan.window(Keys::None, Order::default(), Frame::All, vec![number])
+        });
+        let input = std::mem::replace(&mut flow.plan, Plan::named(""));
+        let named = self.name("array");
+        flow.plan = self.s.plan(&named, input, true);
+        let mut copy = Flow::new(flow.plan.again());
+        let like = format!("{}[*", stored(name));
+        self.node(&mut copy, at, |plan| {
+            plan.keeping(Vec::new(), vec![ROW.to_owned()], vec![like])
+        });
+        let row = self.at(Term::row(), at);
+        self.node(&mut copy, at, |plan| {
+            plan.project(vec![(column.to_owned(), row)], vec![ROW.to_owned()])
+        });
+        let number = self.at(Term::field(ROW, None), at);
+        let keys = Keys::by(vec![(number.again(), number)], MissingKey::Drop);
+        self.node(flow, at, |plan| {
+            Plan::join(JoinKind::Left, plan, copy.plan, keys).clash(Clash::Right)
+        });
+    }
+
+    /// The columns that [`Lowerer::asked_where_lost`] counts with, which go.
+    pub(super) fn drop_counts(&mut self, flow: &mut Flow, at: ByteSpan) {
+        let counts = vec![ROW.to_owned(), HELD.to_owned()];
+        self.node(flow, at, |plan| plan.without(counts));
     }
 
     /// `array:filter()`, `array:eval()` and `array:append()`.
@@ -253,9 +301,14 @@ impl Lowerer<'_> {
             let asked = self.asked_if_longer(call, &of, &flow.cols, at);
             if of != name {
                 // Another array than the one it reads may have elements already.
-                let stays = self.asked_where_lost(call, &name, &flow.cols, at);
+                let stays = self.asked_where_lost(call, &name, flow, at);
+                let counted = stays.is_some();
                 let gone = Some(("eval_target", stays));
-                return self.write_over(flow, &name, list, (gone, asked), at);
+                self.write_over(flow, &name, list, (gone, asked), at);
+                if counted {
+                    self.drop_counts(flow, at);
+                }
+                return;
             }
             if let Some((longer, answer)) = asked {
                 let either = Term::choose(vec![(longer, answer)], Some(list));
@@ -421,6 +474,7 @@ impl Lowerer<'_> {
             let asked = self.at(Term::choose(vec![(inside, asked)], None), at);
             self.node(flow, at, |plan| plan.map(vec![(FIELDS.to_owned(), asked)]));
         }
+        self.array_values(flow, at, (field, HELD));
         self.split_counted(flow, at, empty, (field, id), (json, ingest));
         wide::open_split(&mut flow.cols.open, self.stage_key(at), field);
     }
@@ -556,9 +610,18 @@ impl Lowerer<'_> {
     ) {
         let of = |name: &str| self.at(Term::field(name, None), at);
         let count = |op, than| self.holds(of(COUNT), op, self.whole(than, at), at);
-        // What an event with more elements than are read splits into is not in the module.
+        // What an event with more elements than are read splits into is not in the module:
+        // LogScale says the values, from the event.
         let longer = || count(Op::Gt, i64::from(ELEMENTS));
-        let unsaid = self.at(Term::any(&self.profile.unknown("split_longer")), at);
+        // The box reads the array and no other field: one that reads the row would make the
+        // parser before it ask too.
+        let mut read = vec![Argument::Of(of(HELD))];
+        read.extend(json.as_deref().map(|json| Argument::Of(of(json))));
+        let mut asked = Boxed::new("split", Why::Unsupported, read);
+        asked.reads = Some(Depends::Args);
+        asked.same_answer = Some(Repeats::Always);
+        asked.on_failure = Some(OnFailure::Missing);
+        let unsaid = self.at(Term::boxed(asked), at);
         let places = (0..ELEMENTS)
             .map(|k| self.whole(i64::from(k), at))
             .collect();
@@ -609,9 +672,11 @@ impl Lowerer<'_> {
         }
         // "It copies ALL fields, except the array that is split" (functions-split): no field
         // of an element stays, whatever its name, `a[0].b` and `a[17]` too.
-        let mut gone = [PIECES, PIECE, PLACE, COUNT, INSIDE, FIELDS, NUMBER]
-            .map(str::to_owned)
-            .to_vec();
+        let mut gone = [
+            PIECES, PIECE, PLACE, COUNT, INSIDE, FIELDS, NUMBER, ROW, HELD,
+        ]
+        .map(str::to_owned)
+        .to_vec();
         gone.extend(json);
         let like = format!("{name}[*");
         self.node(flow, at, |plan| losing(plan.replace(set, gone), &like));

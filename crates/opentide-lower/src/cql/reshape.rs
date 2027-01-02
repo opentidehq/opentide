@@ -139,7 +139,12 @@ impl Lowerer<'_> {
             self.node(flow, at, |plan| plan.map(vec![(listed(&out), sorted)]));
             return;
         }
-        self.write_over(flow, &out, sorted, (None, None), at);
+        let lost = self.asked_where_lost(call, &out, flow, at);
+        let counted = lost.is_some();
+        self.write_over(flow, &out, sorted, (None, lost), at);
+        if counted {
+            self.drop_counts(flow, at);
+        }
     }
 
     /// Writes values to the fields of an array, for an event's array that is fields
