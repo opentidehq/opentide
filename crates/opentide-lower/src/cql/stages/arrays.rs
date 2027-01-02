@@ -188,12 +188,29 @@ pub open spec fn split_given(row: Record, array: Text) -> Seq<Value> {
 /// What `split()` gives of such an event: no page has a limit, so the values are
 /// LogScale's answer for [`split_given`]. There is one piece for each value of the answer,
 /// in its order. Each piece is the event's ([`rows::piece`]) with the value in the array's
-/// name.
+/// name. An answer of nothing gives no piece, and one of an empty list gives none or the
+/// one of an event that stays.
 pub open spec fn asked_run(q: meaning::Asked, array: Text, x: Event, run: Events) -> bool {
-    let values = listed(one(crate::told::answer(q.env, "split"@, split_given(q.row, array))));
-    &&& run.len() == values.len()
+    let answer = one(crate::told::answer(q.env, "split"@, split_given(q.row, array)));
+    let values = listed(answer);
+    &&& if answer is Missing {
+        run.len() == 0
+    } else if values.len() == 0 {
+        run.len() <= 1
+    } else {
+        run.len() == values.len()
+    }
     &&& forall|k: int|
-        0 <= k < run.len() ==> #[trigger] run[k] == asked_piece(x, array, k as nat, one(values[k]))
+        0 <= k < run.len() ==> #[trigger] run[k] == asked_piece(
+            x,
+            array,
+            k as nat,
+            if k < values.len() {
+                one(values[k])
+            } else {
+                Value::Missing
+            },
+        )
 }
 
 /// A piece with a value that LogScale says.
