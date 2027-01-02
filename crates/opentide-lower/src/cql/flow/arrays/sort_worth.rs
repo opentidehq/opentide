@@ -16,7 +16,9 @@ use crate::cql::stages::Asked;
 #[cfg(verus_keep_ghost)]
 use crate::cql::stages::rows::arranged;
 #[cfg(verus_keep_ghost)]
-use crate::cql::steps::calls::sort_built::{by_texts, keyed_at, sorts_texts};
+use crate::cql::stages::text_of;
+#[cfg(verus_keep_ghost)]
+use crate::cql::steps::calls::sort_built::{by_texts, keyed_at, sorts_texts, texted};
 #[cfg(verus_keep_ghost)]
 use crate::form::{Order, Value as _};
 #[cfg(verus_keep_ghost)]
@@ -64,7 +66,7 @@ pub(in crate::cql) proof fn lemma_each_gives(w: World, x: means::Term, here: Sco
     requires
         x == means::Term::Field(name, None),
         holds(here.row, name),
-        value_at(here.row, name) is Str,
+        !(value_at(here.row, name) is List),
     ensures
         gives(w, x, here, value_at(here.row, name)),
 {
@@ -125,7 +127,7 @@ pub(in crate::cql) proof fn lemma_sorted_texts_worth(
                 == Ok::<Value, Stop>(held),
         // A list gives its elements, a value that is none gives itself and `missing` none.
         forall|maps: Maps| #[trigger] elements(held, maps) == items,
-        forall|i: int| 0 <= i < items.len() ==> #[trigger] items[i] is Str,
+        forall|i: int| 0 <= i < items.len() ==> texted(#[trigger] items[i]),
     ensures
         exists|turn: Seq<int>|
             {
@@ -182,7 +184,7 @@ pub(in crate::cql) proof fn lemma_sorted_texts_worth(
     assert(meant.len() == 1 && meant[0].dir == order && meant[0].missing == Place::Last);
     let value = |row: Record| value_at(row, each);
     let keyed = |row: Record| seq![text_key(q, one(value_at(row, each)))];
-    let good = |row: Record| value_at(row, each) is Str;
+    let good = |row: Record| texted(value_at(row, each));
     assert forall|there: Scope| good(there.row) implies #[trigger] gives(
         w,
         means::Term::Field(each, None),
@@ -202,9 +204,14 @@ pub(in crate::cql) proof fn lemma_sorted_texts_worth(
             let v = value_at(h.row, each);
             assert(keyed_at(w, by.0@[0].0, h));
             assert(holds(h.row, each));
-            assert(worth(w, by.0@[0].0, h, lower_folded(w.env, "cql:sort_case"@, v)));
+            assert(worth(
+                w,
+                by.0@[0].0,
+                h,
+                lower_folded(w.env, "cql:sort_case"@, Value::Str(text_of(v))),
+            ));
             assert(says_term(by.0@[0].0.formal(), said[0].by));
-            lemma_text_key_is_lower(q, v);
+            lemma_text_key_is_lower(q, Value::Str(text_of(v)));
             reveal_with_fuel(one, 2);
         }
     }
@@ -249,7 +256,7 @@ pub(in crate::cql) proof fn lemma_sorted_texts_worth(
     let turn = out.map_values(|i: Item| i.row);
     let sorted = Seq::new(items.len(), |i: int| items[turn[i]]);
     assert forall|i: int| 0 <= i < sorted.len() implies !(#[trigger] sorted[i] is Missing) by {
-        assert(items[turn[i]] is Str);
+        assert(texted(items[turn[i]]));
     }
     lemma_all_present(sorted);
     reveal_with_fuel(opentide_semantics::meaning::agg, 2);

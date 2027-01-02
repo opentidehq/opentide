@@ -170,6 +170,8 @@ pub mod kv_text;
 #[cfg(verus_keep_ghost)]
 pub mod layouts;
 #[cfg(verus_keep_ghost)]
+pub mod mapped_by;
+#[cfg(verus_keep_ghost)]
 pub mod maps;
 #[cfg(verus_keep_ghost)]
 pub mod named;

@@ -48,7 +48,7 @@ use crate::cql::steps::calls::array_filter::{
     elements_of, flat_items, held, lemma_column_reads, lemma_element_read, lemma_reads_column,
 };
 #[cfg(verus_keep_ghost)]
-use crate::cql::steps::calls::sort_built::{by_texts, sorts_texts};
+use crate::cql::steps::calls::sort_built::{by_texts, sorts_texts, texted};
 #[cfg(verus_keep_ghost)]
 use crate::form::{Order, Value as _};
 #[cfg(verus_keep_ghost)]
@@ -378,15 +378,38 @@ pub(in crate::cql) proof fn lemma_sorted_itself(
     assert(sort_does(query, cols, array, number, down, array, at)(g, x, wrote));
 }
 
+/// Whether a row with `v` in the list of the array shows what the sort of the array into
+/// itself says of the row read.
+pub(in crate::cql) open spec fn sorted_in_place(
+    g: Ground,
+    query: Text,
+    cols: Layout,
+    row: Record,
+    array: Text,
+    down: bool,
+    at: ByteSpan,
+    v: Value,
+) -> bool {
+    &&& flat(v)
+    &&& forall|new: Record| #[trigger]
+        list_set(row, new, array, v) ==> sound(g, query, list_in(cols, array), new) && exists|
+            made: Event,
+        | #[trigger]
+            sort_does(query, cols, array, false, down, array, at)(
+                g,
+                event_of(g, query, cols, row),
+                made,
+            ) && alike(made, event_of(g, query, list_in(cols, array), new))
+}
+
 /// `array:sort()` of texts of one column into itself: whatever the term of the subquery
 /// gives at a place, the row with it in the list shows what the stage says.
-pub(in crate::cql) proof fn lemma_sorted_texts_itself(
+pub(in crate::cql) proof fn lemma_sorted_texts_gives(
     g: Ground,
     w: World,
     query: Text,
     cols: Layout,
     row: Record,
-    new: Record,
     array: Text,
     at: ByteSpan,
     order: Dir,
@@ -394,13 +417,12 @@ pub(in crate::cql) proof fn lemma_sorted_texts_itself(
     values: formal::Json,
     r: formal::Json,
     x: means::Term,
-    held: Value,
+    held_value: Value,
     here: Scope,
 )
     requires
         sound(g, query, cols, row),
         cols.lists.contains(list_column(array)),
-        !unnumbered(event_of(g, query, cols, row), array),
         rows_asked(g).env == w.env,
         sorts_texts(
             choose|plan: formal::Json| #[trigger] sorts_texts(plan, by.formal(), values, r),
@@ -415,24 +437,27 @@ pub(in crate::cql) proof fn lemma_sorted_texts_itself(
                 w,
                 y,
                 there,
-            ) == Ok::<Value, Stop>(held),
+            ) == Ok::<Value, Stop>(held_value),
         forall|maps: Maps| #[trigger]
-            elements(held, maps) == elements_of(asked(g, query, cols, row), array),
-        forall|i: int|
-            0 <= i < elements_of(asked(g, query, cols, row), array).len()
-                ==> #[trigger] elements_of(asked(g, query, cols, row), array)[i] is Str,
-        term(w, x, here) matches Ok(made) && list_set(row, new, array, made),
+            elements(held_value, maps) == elements_of(asked(g, query, cols, row), array),
     ensures
-        sound(g, query, list_in(cols, array), new),
-        exists|made: Event| #[trigger]
-            sort_does(query, cols, array, false, order is Desc, array, at)(
-                g,
-                event_of(g, query, cols, row),
-                made,
-            ) && alike(made, event_of(g, query, list_in(cols, array), new)),
+        term(w, x, here) matches Ok(v) && sorted_in_place(
+            g,
+            query,
+            cols,
+            row,
+            array,
+            order is Desc,
+            at,
+            v,
+        ),
 {
     let items = elements_of(asked(g, query, cols, row), array);
-    lemma_sorted_texts_worth(rows_asked(g), w, order, by, values, r, x, items, held, here);
+    lemma_column_reads(g, query, cols, row, array);
+    assert forall|i: int| 0 <= i < items.len() implies texted(#[trigger] items[i]) by {
+        assert(!(items[i] is Map) && !(items[i] is List) && !(items[i] is Missing));
+    }
+    lemma_sorted_texts_worth(rows_asked(g), w, order, by, values, r, x, items, held_value, here);
     let turn = choose|turn: Seq<int>|
         {
             let sorted = Seq::new(items.len(), |i: int| items[turn[i]]);
@@ -441,7 +466,38 @@ pub(in crate::cql) proof fn lemma_sorted_texts_itself(
             &&& term(w, x, here) == Ok::<Value, Stop>(one(Value::List(sorted)))
         };
     assert(Seq::new(items.len(), |i: int| items[turn[i]]) =~= in_turn(items, turn));
-    lemma_sorted_itself(g, query, cols, row, new, array, false, order is Desc, at, turn);
+    lemma_turned_flat(items, turn);
+    let sorted = in_turn(items, turn);
+    let v = one(Value::List(sorted));
+    assert(flat(v)) by {
+        reveal_with_fuel(one, 3);
+        if sorted.len() == 1 {
+            assert(!(sorted[0] is List) && !(sorted[0] is Map) && !(sorted[0] is Missing));
+        }
+    }
+    assert forall|new: Record| #[trigger] list_set(row, new, array, v) implies sound(
+        g,
+        query,
+        list_in(cols, array),
+        new,
+    ) && exists|made: Event| #[trigger]
+        sort_does(query, cols, array, false, order is Desc, array, at)(
+            g,
+            event_of(g, query, cols, row),
+            made,
+        ) && alike(made, event_of(g, query, list_in(cols, array), new)) by {
+        if unnumbered(event_of(g, query, cols, row), array) {
+            // Of such an array nothing is said.
+            lemma_still_sound(g, query, cols, row, new, array, v);
+            assert(sort_does(query, cols, array, false, order is Desc, array, at)(
+                g,
+                event_of(g, query, cols, row),
+                event_of(g, query, list_in(cols, array), new),
+            ));
+        } else {
+            lemma_sorted_itself(g, query, cols, row, new, array, false, order is Desc, at, turn);
+        }
+    }
 }
 
 } // verus!

@@ -4,7 +4,13 @@
 //! goes with the last.
 // A glob: the imports of `calls` are those of the ghost build too, which clippy does not see.
 #[cfg(verus_keep_ghost)]
+use super::super::super::super::flow::each_by;
+#[cfg(verus_keep_ghost)]
+use super::super::super::super::lemma_list_columns_of;
+#[cfg(verus_keep_ghost)]
 use super::super::super::super::stages::arrays::sort_args;
+#[cfg(verus_keep_ghost)]
+use super::super::super::super::stages::arrays::{array_sort_means, sort_does};
 use super::super::sort_asked::{Sorting, sort_asked};
 #[allow(clippy::wildcard_imports)]
 use super::super::*;
@@ -136,7 +142,36 @@ impl Lowerer<'_> {
             self.boxed_call(call, flow, at);
             return;
         };
-        self.sort_other(call, asked, flow, at);
+        proof! {
+            lemma_list_columns_of(flow.cols.lists.of(), asked.name@);
+        }
+        // The texts of one column sorted into itself are proved.
+        if asked.number || asked.out != asked.name || !flow.cols.lists.contains(&asked.name) {
+            self.sort_other(call, asked, flow, at);
+            return;
+        }
+        proof_decl! {
+            let ghost (query, depth, layout) = (self.query@, self.depth as nat, flow.cols.layout());
+        }
+        proof_with! { Ghost(call.at) }
+        self.sort_itself(&asked.name, asked.order, flow, at);
+        proof! {
+            let name = asked.name@;
+            let s = each_by(sort_does(query, layout, name, false, asked.order is Desc, name, call.at));
+            reveal_strlit("split");
+            reveal_strlit("splitString");
+            reveal_strlit("array:filter");
+            reveal_strlit("array:eval");
+            reveal_strlit("array:append");
+            reveal_strlit("array:sort");
+            assert("split"@.len() != "array:sort"@.len());
+            assert("splitString"@.len() != "array:sort"@.len());
+            assert("array:filter"@.len() != "array:sort"@.len());
+            assert("array:eval"@[6] != "array:sort"@[6]);
+            assert("array:append"@.len() != "array:sort"@.len());
+            assert(array_sort_means(query, layout, *call, s));
+            assert(array_means(query, layout, *call, depth, s, flow.cols.layout()));
+        }
     }
 
     /// Stated and not proved yet: `array:sort()` of the form that

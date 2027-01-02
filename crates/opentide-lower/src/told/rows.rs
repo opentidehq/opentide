@@ -439,6 +439,149 @@ pub proof fn lemma_map_each(w: World, p: means::Plan, at: Scope)
     }
 }
 
+/// Whether a row that a `map` gives is the row read with these values, each allowed.
+pub open spec fn some_of_row(
+    made: Tuple,
+    read: Tuple,
+    set: Seq<(Text, means::Term)>,
+    keep: Option<means::Naming>,
+    drop: means::Naming,
+    may_be: spec_fn(Record, int, Value) -> bool,
+    values: Seq<Value>,
+) -> bool {
+    &&& values.len() == set.len()
+    &&& forall|k: int| 0 <= k < set.len() ==> may_be(read.row, k, #[trigger] values[k])
+    &&& made == Tuple { row: set_on(read.row, set, keep, drop, values), ..read }
+}
+
+/// Whether a row that a `map` gives is the row read with some allowed values.
+pub open spec fn with_some_values(
+    made: Tuple,
+    read: Tuple,
+    set: Seq<(Text, means::Term)>,
+    keep: Option<means::Naming>,
+    drop: means::Naming,
+    may_be: spec_fn(Record, int, Value) -> bool,
+) -> bool {
+    exists|values: Seq<Value>| #[trigger] some_of_row(made, read, set, keep, drop, may_be, values)
+}
+
+/// The same where a term has at each place one of the values that `may_be` allows for
+/// the row that is read: each row is the one read with some such values.
+pub proof fn lemma_map_some(
+    w: World,
+    p: means::Plan,
+    at: Scope,
+    may_be: spec_fn(Record, int, Value) -> bool,
+    good: spec_fn(Record) -> bool,
+)
+    requires
+        p matches means::Plan::Map { set, .. } && forall|here: Scope, k: int|
+            good(here.row) && 0 <= k < set.len() ==> (#[trigger] term(w, set[k].1, here) matches Ok(
+                v,
+            ) && may_be(here.row, k, v)),
+        table(w, *p->Map_input, at.part(0)) matches Ok(rows) ==> forall|i: int|
+            0 <= i < rows.len() ==> good(#[trigger] rows[i].row),
+    ensures
+        p matches means::Plan::Map { input, set, keep, drop } && match table(
+            w,
+            *input,
+            at.part(0),
+        ) {
+            Err(stop) => table(w, p, at) == Err::<Table, Stop>(stop),
+            Ok(rows) => table(w, p, at) matches Ok(out) && out.len() == rows.len() && forall|i: int|
+
+                #![trigger out[i]]
+                0 <= i < rows.len() ==> with_some_values(out[i], rows[i], set, keep, drop, may_be),
+        },
+{
+    map_is(w, p, at);
+    if let means::Plan::Map { input, set, keep, drop } = p {
+        if let Ok(rows) = table(w, *input, at.part(0)) {
+            reveal(opentide_semantics::meaning::sets);
+            reveal(opentide_semantics::nodes::map);
+            let (there, made) = (at.part(9), opentide_semantics::meaning::sets(w, set));
+            let terms = made.map_values(|s: (Text, Reads)| s.1);
+            let f = |i: int|
+                {
+                    let t = rows[i];
+                    match read_all(
+                        made.map_values(|s: (Text, Reads)| s.1),
+                        there.on(i as nat, t.row),
+                    ) {
+                        Err(stop) => Err(stop),
+                        Ok(read) => Ok(
+                            seq![
+                                Tuple {
+                                    row: over(
+                                        staying(t.row, keep, drop),
+                                        Seq::new(made.len(), |k: int| (made[k].0, read[k])),
+                                    ),
+                                    ..t
+                                },
+                            ],
+                        ),
+                    }
+                };
+            let chosen = |i: int|
+                Seq::new(
+                    set.len(),
+                    |k: int|
+                        term(w, set[k].1, there.on(i as nat, rows[i].row).part(k as nat))->Ok_0,
+                );
+            let want = Seq::new(
+                rows.len(),
+                |i: int| Tuple { row: set_on(rows[i].row, set, keep, drop, chosen(i)), ..rows[i] },
+            );
+            assert forall|i: int| 0 <= i < rows.len() implies #[trigger] f(i) == Ok::<Table, Stop>(
+                seq![want[i]],
+            ) by {
+                let t = rows[i];
+                assert(good(t.row));
+                let here = there.on(i as nat, t.row);
+                let of = chosen(i);
+                assert forall|k: int| 0 <= k < terms.len() implies #[trigger] (terms[k])(
+                    here.part(k as nat),
+                ) == Ok::<Value, Stop>(of[k]) by {
+                    let one = here.part(k as nat);
+                    assert(term(w, set[k].1, one) is Ok);
+                }
+                lemma_read_values(terms, here, of);
+                assert(Seq::new(made.len(), |k: int| (made[k].0, of[k])) =~= Seq::new(
+                    set.len(),
+                    |k: int| (set[k].0, chosen(i)[k]),
+                ));
+            }
+            lemma_each_one(rows.len(), f, want);
+            assert(want.take(rows.len() as int) =~= want);
+            assert(nodes::map(rows, made, keep, drop, there) == each_row(rows.len(), f));
+            assert(table(w, p, at) == Ok::<Table, Stop>(want));
+            assert forall|i: int| #![trigger want[i]] 0 <= i < rows.len() implies with_some_values(
+                want[i],
+                rows[i],
+                set,
+                keep,
+                drop,
+                may_be,
+            ) by {
+                let values = chosen(i);
+                let here = there.on(i as nat, rows[i].row);
+                assert(good(rows[i].row));
+                assert forall|k: int| 0 <= k < set.len() implies may_be(
+                    rows[i].row,
+                    k,
+                    #[trigger] values[k],
+                ) by {
+                    assert(term(w, set[k].1, here.part(k as nat)) is Ok);
+                }
+                assert(some_of_row(want[i], rows[i], set, keep, drop, may_be, values));
+            }
+        } else {
+            assert(table(w, p, at) == Err::<Table, Stop>(table(w, *input, at.part(0))->Err_0));
+        }
+    }
+}
+
 /// "Each row with the new columns": `values` says what each of its terms gives on a
 /// row.
 pub proof fn lemma_map_tells(
