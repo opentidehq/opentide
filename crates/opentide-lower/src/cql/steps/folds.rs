@@ -1113,7 +1113,8 @@ impl Lowerer<'_> {
         if call.name.as_str() == "groupBy"
             && (self.group_count_step(call, flow, at)
                 || self.group_all_step(call, flow, at)
-                || self.group_function_step(call, flow, at))
+                || self.group_function_step(call, flow, at)
+                || self.group_lists_step(call, flow, at))
         {
             proof! {
                 let s = choose|s: Stage|

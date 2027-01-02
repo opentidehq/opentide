@@ -99,18 +99,18 @@ use crate::told::plans::Ground;
 
 /// The groups `groupBy()` keeps unless told (functions-groupby).
 #[verus_verify]
-const UNLESS_TOLD: u32 = 20_000;
+pub(super) const UNLESS_TOLD: u32 = 20_000;
 
 verus! {
 
 /// Whether this name has the column of a count.
-spec fn of_a_count(columns: Seq<Column>, name: Text) -> bool {
+pub(super) open spec fn of_a_count(columns: Seq<Column>, name: Text) -> bool {
     exists|j: int|
         0 <= j < columns.len() && (#[trigger] columns[j]).of is Count && columns[j].name@ == name
 }
 
 /// What the column of each function says.
-spec fn said_of(columns: Seq<Column>) -> Seq<Said> {
+pub(super) open spec fn said_of(columns: Seq<Column>) -> Seq<Said> {
     worths_of(columns).map_values(|w: Worth| said_by(w))
 }
 
@@ -144,7 +144,7 @@ proof fn lemma_group_by_more(
 }
 
 /// Whether the `function=` of these arguments is read, and gives the rows of these functions.
-spec fn read_gives(cols: Layout, args: Seq<(Text, Arg)>, depth: nat, of: Seq<Reading>) -> bool {
+pub(super) open spec fn read_gives(cols: Layout, args: Seq<(Text, Arg)>, depth: nat, of: Seq<Reading>) -> bool {
     function_read(cols, args, depth) matches Some(read) && forall|
         q: Asked,
         before: Events,
@@ -158,7 +158,7 @@ spec fn read_gives(cols: Layout, args: Seq<(Text, Arg)>, depth: nat, of: Seq<Rea
 }
 
 /// How `groupBy()` with these functions is read.
-proof fn lemma_functions_read(
+pub(super) proof fn lemma_functions_read(
     cols: Layout,
     args: Seq<(Text, Arg)>,
     depth: nat,
@@ -265,7 +265,7 @@ proof fn lemma_functions_read(
 }
 
 /// What the rows of a `group` by these fields with these functions answer.
-proof fn lemma_functions_answer(
+pub(super) proof fn lemma_functions_answer(
     cols: Layout,
     depth: nat,
     items: Seq<Arg>,
@@ -377,7 +377,7 @@ proof fn lemma_functions_answer(
 verus! {
 
 /// Whether an argument is `stats(function=…)` with this list.
-spec fn stats_around(arg: Arg, list: Arg) -> bool {
+pub(super) open spec fn stats_around(arg: Arg, list: Arg) -> bool {
     arg.is matches Given::Expr(x) && x.is matches Kind::Call(c) && !c.negated && c.name@ == "stats"@
         && !c.stray && argument(args_of(c), "function"@) == Some(list) && of_parameters(
         args_of(c),
@@ -477,7 +477,7 @@ proof fn lemma_stats_within(cols: Layout, function: Arg, list: Arg, depth: nat)
 }
 
 /// What `function=` gives, whether the list stands there or in a `stats()`.
-proof fn lemma_read_of(
+pub(super) proof fn lemma_read_of(
     cols: Layout,
     args: Seq<(Text, Arg)>,
     depth: nat,
@@ -533,7 +533,7 @@ proof fn lemma_read_of(
     ensures
         r matches Some(list) ==> stats_around(*arg, *list) && is_array(*list),
 )]
-fn stats_list_of(arg: &Arg) -> Option<&Arg> {
+pub(super) fn stats_list_of(arg: &Arg) -> Option<&Arg> {
     let Given::Expr(x) = &arg.is else {
         return None;
     };
@@ -560,7 +560,7 @@ fn stats_list_of(arg: &Arg) -> Option<&Arg> {
     ensures
         r matches Some(columns) ==> all_written(seq![*item], columns@),
 )]
-fn column_alone(item: &Arg) -> Option<Vec<Column>> {
+pub(super) fn column_alone(item: &Arg) -> Option<Vec<Column>> {
     let mut more = columns_of_item(item)?;
     let mut columns: Vec<Column> = Vec::new();
     proof_decl! { let ghost run = more@; }
@@ -634,7 +634,7 @@ fn count_names(columns: &[Column]) -> Vec<String> {
         forall|c: Text| #[trigger] r.kept().0.contains(c) ==> of_a_count(columns@, c),
         r.kept().1.len() == 0,
 )]
-fn grouped_by_columns(names: &[String], columns: &[Column]) -> Columns {
+pub(super) fn grouped_by_columns(names: &[String], columns: &[Column]) -> Columns {
     proof_decl! { let ghost to = grouped_to(texts_of(names@), names_of(columns@), worths_of(columns@)); }
     let mut cols = grouped_columns();
     let mut next = 0;
