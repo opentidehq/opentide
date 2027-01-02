@@ -189,6 +189,8 @@ mod single;
 mod sliding;
 mod sorting;
 #[cfg(verus_keep_ghost)]
+mod sourced;
+#[cfg(verus_keep_ghost)]
 mod spans;
 #[cfg(verus_keep_ghost)]
 mod spelled;

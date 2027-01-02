@@ -28,7 +28,7 @@ use super::carried::{carries, is_carried, lemma_carried_rows};
 use super::chosen::{all_picks, lemma_filter_same, passes_upto};
 use super::event_rows::{event_shaped, has_no_element};
 use super::fields::Source as From;
-use super::fits::{comes_from, own_root};
+use super::fits::own_root;
 use super::joins::{is_source_of, reads_table};
 use super::joint::own_rows;
 use super::laid::{copies_none, copying, laid_out, layout_of, message_at, opens_for, unders};
@@ -148,7 +148,6 @@ pub(super) open spec fn source_stored(
     f: Fed,
 ) -> bool {
     &&& is_source_of(l, input, f.base)
-    &&& comes_from(l.inputs@[input].source, source_of(ctx, var))
     &&& source_told(ctx, keep, var, f.reads)
     &&& match l.inputs@[input].source {
         From::Events => f.reads.events == stored_rows(f.reads.world, "events"@),
