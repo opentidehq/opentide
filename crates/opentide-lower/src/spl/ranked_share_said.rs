@@ -25,9 +25,7 @@ use super::meaning::stages::statistics::{
 };
 use super::meaning::stages::{Flow, Searched};
 use super::meaning::{Layout, can_hold, column_of, known_of, place_of, plain};
-use super::ranked_said::{
-    counts_all, is_counted, lemma_fewer_honest, lemma_ranked_rows, picks, plainly,
-};
+use super::ranked_said::{counts_all, is_counted, lemma_ranked_rows, picks, plainly};
 use super::table::{Column, Kind};
 use crate::told::doubles::{lemma_doublings, lemma_powers, lemma_two_to_above, lemma_two_to_add};
 
@@ -167,7 +165,12 @@ pub open spec fn all_valued(cells: Seq<Value>) -> bool {
 }
 
 /// That is what the filter asks.
-proof fn lemma_all_valued(s: Searched, cols: Layout, fields: Seq<Text>, row: Record)
+pub(in crate::spl) proof fn lemma_all_valued(
+    s: Searched,
+    cols: Layout,
+    fields: Seq<Text>,
+    row: Record,
+)
     requires
         reads_bare(s, cols, fields, row),
     ensures
@@ -230,7 +233,7 @@ proof fn lemma_no_times(cells: Seq<Value>, k: Seq<Text>, i: int)
 }
 
 /// Rows that have the same in their cells are as many of each key.
-proof fn lemma_as_many(
+pub(in crate::spl) proof fn lemma_as_many(
     a: Seq<Record>,
     of_a: spec_fn(Record) -> Seq<Value>,
     b: Seq<Record>,
@@ -292,7 +295,11 @@ proof fn lemma_valued_members(
 }
 
 /// Tests that agree on the rows that are there keep the same.
-proof fn lemma_kept_same(rows: Seq<Record>, f: spec_fn(Record) -> bool, g: spec_fn(Record) -> bool)
+pub(in crate::spl) proof fn lemma_kept_same(
+    rows: Seq<Record>,
+    f: spec_fn(Record) -> bool,
+    g: spec_fn(Record) -> bool,
+)
     requires
         forall|i: int| 0 <= i < rows.len() ==> f(#[trigger] rows[i]) == g(rows[i]),
     ensures
@@ -357,8 +364,8 @@ pub(in crate::spl) open spec fn all_asks(of: Ranked) -> Seq<Asked> {
     seq![Asked { name: of.percent, function: Function::Count, of: Of::Rows, text: "count"@ }]
 }
 
-/// Whether the rows of a table are those that have every field, each with how many they are.
-pub(in crate::spl) open spec fn have_all(
+/// Whether the rows of a table are those that have every field, in their order.
+pub(in crate::spl) open spec fn have_rows(
     s: Searched,
     before: Flow,
     of: Ranked,
@@ -371,6 +378,19 @@ pub(in crate::spl) open spec fn have_all(
     &&& forall|i: int|
         0 <= i < there.len() ==> cells_of(s, before.cols, of.fields)(#[trigger] there[i])
             == cells_of(s, beside.cols, of.fields)(beside.rows[i])
+}
+
+/// Whether they are those, each with how many they are.
+pub(in crate::spl) open spec fn have_all(
+    s: Searched,
+    before: Flow,
+    of: Ranked,
+    beside: Flow,
+) -> bool {
+    let there = before.rows.filter(
+        |row: Record| super::looked_said::are_there(before.cols, row, of.fields),
+    );
+    &&& have_rows(s, before, of, beside)
     &&& every_has(s, beside.cols, beside.rows, Of::Field(of.percent), there.len() as int)
 }
 
@@ -428,9 +448,15 @@ pub(in crate::spl) open spec fn shares_cols(
 
 /// Each key has as many rows in the table with the number as in the one before.
 #[verifier::spinoff_prover]
-proof fn lemma_counts(s: Searched, before: Flow, of: Ranked, beside: Flow, k: Seq<Text>)
+pub(in crate::spl) proof fn lemma_counts(
+    s: Searched,
+    before: Flow,
+    of: Ranked,
+    beside: Flow,
+    k: Seq<Text>,
+)
     requires
-        have_all(s, before, of, beside),
+        have_rows(s, before, of, beside),
         k.len() == of.fields.len(),
         forall|i: int|
             0 <= i < before.rows.len() ==> reads_bare(
@@ -450,7 +476,6 @@ proof fn lemma_counts(s: Searched, before: Flow, of: Ranked, beside: Flow, k: Se
     hide(reads_bare);
     hide(all_valued);
     hide(super::looked_said::are_there);
-    hide(every_has);
     let keep = |row: Record| super::looked_said::are_there(before.cols, row, of.fields);
     let (a, b) = (cells_of(s, before.cols, of.fields), cells_of(s, beside.cols, of.fields));
     let there = before.rows.filter(keep);
@@ -466,7 +491,7 @@ proof fn lemma_counts(s: Searched, before: Flow, of: Ranked, beside: Flow, k: Se
 #[verifier::spinoff_prover]
 proof fn lemma_groups(s: Searched, before: Flow, of: Ranked, beside: Flow, had: Seq<Seq<Text>>)
     requires
-        have_all(s, before, of, beside),
+        have_rows(s, before, of, beside),
         forall|i: int|
             0 <= i < before.rows.len() ==> reads_bare(
                 s,
@@ -478,7 +503,7 @@ proof fn lemma_groups(s: Searched, before: Flow, of: Ranked, beside: Flow, had: 
     ensures
         all_groups(before.rows, cells_of(s, before.cols, of.fields), of.fields.len(), false, had),
 {
-    hide(have_all);
+    hide(have_rows);
     hide(members);
     hide(reads_bare);
     let (a, b) = (cells_of(s, before.cols, of.fields), cells_of(s, beside.cols, of.fields));
@@ -658,13 +683,18 @@ proof fn lemma_part_count(
 
 /// Each row of the table of the groups is one of a group of the table before.
 #[verifier::spinoff_prover]
-proof fn lemma_grouped_rows(s: Searched, before: Flow, of: Ranked, beside: Flow, mid: Flow) -> (had:
-    Seq<Seq<Text>>)
+pub(in crate::spl) proof fn lemma_grouped_rows(
+    s: Searched,
+    before: Flow,
+    of: Ranked,
+    beside: Flow,
+    mid: Flow,
+) -> (had: Seq<Seq<Text>>)
     requires
         of.by.len() == 0,
         of.fields.len() > 0,
         shares_cols(before.cols, beside.cols, mid.cols, of),
-        have_all(s, before, of, beside),
+        have_rows(s, before, of, beside),
         forall|i: int|
             0 <= i < before.rows.len() ==> reads_bare(
                 s,
@@ -700,7 +730,7 @@ proof fn lemma_grouped_rows(s: Searched, before: Flow, of: Ranked, beside: Flow,
 {
     hide(members);
     hide(reads_bare);
-    hide(have_all);
+    hide(have_rows);
     hide(groups_layout);
     hide(honest);
     hide(has_keys);
@@ -795,7 +825,7 @@ proof fn lemma_shared_keys(of: Ranked, cols: Layout, k: Seq<Text>, was: Record, 
 
 /// What a row with its share has, of a row of a group.
 #[verifier::spinoff_prover]
-proof fn lemma_shared_row(
+pub(in crate::spl) proof fn lemma_shared_row(
     s: Searched,
     before: Flow,
     of: Ranked,
@@ -963,6 +993,9 @@ pub(in crate::spl) proof fn lemma_shares(
     let a = cells_of(s, before.cols, fields);
     let others = ranked_names(of);
     assert(others =~= seq![of.count, of.percent]);
+    assert(have_rows(s, before, of, beside)) by {
+        reveal(have_all);
+    }
     let had = lemma_grouped_rows(s, before, of, beside, mid);
     assert(place_of(cols, of.count) == column_of(of.count));
     assert forall|i: int| 0 <= i < mid.rows.len() implies has_keys(
@@ -1007,6 +1040,9 @@ pub(in crate::spl) proof fn lemma_shares(
         assert(k.take(0) =~= Seq::<Text>::empty());
         assert(total > 0) by {
             reveal(members);
+            assert(have_rows(s, before, of, beside)) by {
+                reveal(have_all);
+            }
             lemma_counts(s, before, of, beside, k);
         }
         assert(is_share_row(of, was, row)) by {
@@ -1026,19 +1062,22 @@ pub(in crate::spl) proof fn lemma_shares(
     assert forall|i: int| 0 <= i < cut.len() implies #[trigger] cut[i] == mid.rows[found[i]] by {
         assert(ks[i] == ks[i]);
     }
-    lemma_layout(s, before, of, beside, mid, found, cut, after);
+    assert forall|i: int| 0 <= i < cut.len() implies mid.rows.contains(#[trigger] cut[i]) by {
+        assert(ks[i] == ks[i]);
+        assert(cut[i] == mid.rows[found[i]]);
+    }
+    lemma_layout(s, before, of, beside, mid, cut, after);
     assert(ranking(s, before, of, rare, after));
 }
 
 /// What is known of the columns is so.
 #[verifier::spinoff_prover]
-proof fn lemma_layout(
+pub(in crate::spl) proof fn lemma_layout(
     s: Searched,
     before: Flow,
     of: Ranked,
     beside: Flow,
     mid: Flow,
-    found: Seq<int>,
     cut: Seq<Record>,
     after: Flow,
 )
@@ -1049,9 +1088,7 @@ proof fn lemma_layout(
         shares_cols(before.cols, beside.cols, mid.cols, of),
         groups_layout(beside.cols, of.fields, seq![of.count, of.percent], mid),
         honest(known_of(mid.cols, of.count), false, false, mid.rows, place_of(mid.cols, of.count)),
-        opentide_semantics::env::is_order(found, mid.rows.len()),
-        cut.len() <= mid.rows.len(),
-        forall|i: int| 0 <= i < cut.len() ==> #[trigger] cut[i] == mid.rows[found[i]],
+        forall|i: int| 0 <= i < cut.len() ==> mid.rows.contains(#[trigger] cut[i]),
         after.cols == mid.cols,
         are_shared(of, cut, after.rows),
         forall|i: int|
@@ -1081,7 +1118,13 @@ proof fn lemma_layout(
             place_of(cols, n),
         ) implies honest(known_of(cols, n), text, evaluated, after.rows, place_of(cols, n)) by {
         let place = place_of(cols, n);
-        lemma_fewer_honest(known_of(cols, n), text, evaluated, mid.rows, cut, place, found);
+        assert forall|i: int| 0 <= i < cut.len() implies can_hold(
+            known_of(cols, n),
+            at(#[trigger] cut[i], place),
+        ) by {
+            let j = choose|j: int| 0 <= j < mid.rows.len() && mid.rows[j] == cut[i];
+            assert(can_hold(known_of(cols, n), at(mid.rows[j], place)));
+        }
         super::cells::lemma_column_of(n, of.percent);
         assert forall|i: int| 0 <= i < after.rows.len() implies can_hold(
             known_of(cols, n),

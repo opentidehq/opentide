@@ -5,9 +5,9 @@ use opentide_core::ByteSpan;
 use vstd::prelude::*;
 
 use crate::form::{
-    Agg, Aggregate, Choice, Constant, Frame, From, Keys, Limit, Op, Order, Plan, Predicate, Term,
+    Agg, Aggregate, Constant, Frame, From, Keys, Limit, Op, Order, Plan, Predicate, Term,
 };
-use crate::words::{Case, Dir, JoinKind, MissingKey, Place, Truth, Wildcards};
+use crate::words::{Dir, JoinKind, MissingKey, Place, Truth, Wildcards};
 
 use super::filter::text_test;
 use super::names::Names;
@@ -46,7 +46,7 @@ pub(super) fn has_dollar<'a>(mut names: impl Iterator<Item = &'a String>) -> boo
 }
 
 /// The pipeline of a `{ ... }` argument.
-fn subquery(arg: &Arg) -> Option<&Pipeline> {
+pub(in crate::cql) fn subquery(arg: &Arg) -> Option<&Pipeline> {
     match arg.expr().map(|e| &e.is) {
         Some(Kind::Subquery(sub)) => sub.as_ref(),
         _ => None,
@@ -124,6 +124,9 @@ impl Lowerer<'_> {
         ) else {
             return false;
         };
+        if after && !self.asked_again(call, &keys) {
+            return false;
+        }
         let mut aggregate = Call::bare(name, at);
         aggregate.args.push(("fields".to_owned(), fields.clone()));
         let mut folds = Folds::default();
@@ -271,18 +274,10 @@ impl Lowerer<'_> {
     }
 
     fn files_read(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) -> bool {
-        let rows = match call.get("limit") {
-            None => Some(None),
-            Some(n) => n
-                .literal()
-                .and_then(|n| count_up_to(&n, u32::MAX))
-                .map(|n| Some(Limit::stated(n))),
-        };
-        let (Some(files), Some(include), Some(rows), true) = (
+        let (Some(files), Some(include), true) = (
             self.listed(call, "file").filter(|f| !f.is_empty()),
             self.included(call),
-            rows,
-            call.only(&["file", "include", "limit"]) && self.only_source(flow),
+            call.only(&["file", "include"]) && self.only_source(flow),
         ) else {
             return false;
         };
@@ -321,16 +316,13 @@ impl Lowerer<'_> {
         if !include.is_empty() {
             self.node(flow, at, |plan| plan.project(Vec::new(), include));
         }
-        if let Some(rows) = rows {
-            self.node(flow, at, |plan| {
-                plan.keep(rows, Keys::None, Order::default())
-            });
-        }
         flow.cols = Columns {
             made,
             changed: true,
             no_time: true,
             event: Event::Lost,
+            // The rows of a file's reference stand in no order that a column has.
+            lost: true,
             ..Columns::default()
         };
         if open {
@@ -349,25 +341,31 @@ impl Lowerer<'_> {
         at: ByteSpan,
     ) -> Predicate {
         // The usual form, which is proved against what the pages say of it.
-        if !matches!(mode, "cidr" | "glob") && !ignore {
-            return self.exact_key(param, column, at);
+        if mode == "cidr" {
+            return self.cidr_key(param, column, at);
+        }
+        if mode != "glob" {
+            return if ignore {
+                self.folded_key(param, column, at)
+            } else {
+                self.exact_key(param, column, at)
+            };
         }
         let given = self.at(Term::param(param), at);
         let held = self.at(Term::field(column, None), at);
-        let test = match mode {
-            "cidr" => Predicate::test(given, Op::Cidr, vec![held], Truth::False),
-            "glob" => text_test(
-                given,
-                Op::Glob(self.case(ignore, "ignore_case"), Wildcards::Star),
-                vec![held],
-                Truth::False,
-            ),
-            // The exact mode that ignores the letter case.
-            _ => {
-                let case: Option<Choice<Case>> = Some(self.case(true, "ignore_case"));
-                text_test(held, Op::Eq(case), vec![given], Truth::False)
-            }
-        };
+        // A glob of a plan reads `\*` as a star, and `\\` as one backslash. To
+        // LogScale a `*` cannot be escaped (syntax-operators) and a backslash of a
+        // cell is itself, so each one is doubled.
+        let one = self.at(Term::text("\\"), at);
+        let two = self.at(Term::text("\\\\"), at);
+        let doubled = Term::call("replace", vec![held, one, two]).with("case", "exact");
+        let pattern = self.at(doubled, at);
+        let test = text_test(
+            given,
+            Op::Glob(self.case(ignore, "ignore_case"), Wildcards::Star),
+            vec![pattern],
+            Truth::False,
+        );
         self.at(test, at)
     }
 

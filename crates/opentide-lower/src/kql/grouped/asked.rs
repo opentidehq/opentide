@@ -281,6 +281,23 @@ pub(in crate::kql) open spec fn said_of(c: Call, which: Which, tests: bool) -> O
     }
 }
 
+/// Whether what is asked is as a call asks it: it reads a value unless it counts the rows, and a
+/// list or a set says how many values it holds.
+pub(in crate::kql) open spec fn is_asked(of: Said) -> bool {
+    &&& of.value is None <==> of.which is Rows
+    &&& collects(of.which) ==> (of.most matches Beside::Most(n) && 1 <= n <= 1048576)
+    &&& of.which is Percentile ==> (of.most matches Beside::Percent(p) && (p is Int || p is Real))
+}
+
+/// What an expression asks is so.
+pub(in crate::kql) proof fn lemma_said_asked(e: Expr)
+    requires
+        said(e) is Some,
+    ensures
+        is_asked(said(e)->0),
+{
+}
+
 /// What an expression asks, where it is a call of such an aggregate.
 pub(in crate::kql) open spec fn said(e: Expr) -> Option<Said> {
     match e.says {
@@ -439,8 +456,8 @@ pub(in crate::kql) open spec fn is_ready(which: Which, ty: Type, v: Value) -> bo
 }
 
 /// The type of an aggregate's value, by the columns alone; of one that has none it is not asked.
-pub(in crate::kql) open spec fn read_type(shape: Asked, e: Expr) -> Type {
-    match read_of(e) {
+pub(in crate::kql) open spec fn read_type(shape: Asked, ask: Said) -> Type {
+    match ask.value {
         Some(x) => type_of(shape, x),
         None => Type::Unknown,
     }
@@ -506,15 +523,45 @@ pub(in crate::kql) open spec fn covers_read(
     &&& exists|v: Value| #[trigger] gives_one(which, type_of(shape, x), value(here, x), v)
 }
 
+/// Whether the proof covers what one of them asks of a row.
+pub(in crate::kql) open spec fn covers_ask(here: Asked, shape: Asked, of: Said) -> bool {
+    &&& of.test matches Some(p) ==> holds(here, p) && exists|b: Truth| #[trigger]
+        settles_on(test(here, p), b)
+    &&& of.value matches Some(x) ==> covers_read(here, shape, of.which, x)
+}
+
+/// What an expression asks, where it is a covered call.
+pub(in crate::kql) open spec fn what_asks(e: Expr) -> Said {
+    said(e)->0
+}
+
+/// What each of some expressions asks.
+pub(in crate::kql) open spec fn saids_of(of: Seq<Expr>) -> Seq<Said> {
+    of.map_values(|e: Expr| said(e)->0)
+}
+
+/// What is covered of each expression is covered of what it asks.
+pub(in crate::kql) proof fn lemma_calls_asked(here: Asked, shape: Asked, of: Seq<Expr>)
+    requires
+        covers_calls(here, shape, of),
+    ensures
+        forall|n: int|
+            0 <= n < saids_of(of).len() ==> covers_ask(here, shape, #[trigger] saids_of(of)[n]),
+{
+    assert forall|n: int| 0 <= n < saids_of(of).len() implies covers_ask(
+        here,
+        shape,
+        #[trigger] saids_of(of)[n],
+    ) by {
+        assert(covers_call(here, shape, of[n]));
+    }
+}
+
 /// Whether the proof covers what an aggregate asks of a row: its value, and its test, where it
 /// has one, that has one outcome.
 pub(in crate::kql) open spec fn covers_call(here: Asked, shape: Asked, e: Expr) -> bool {
     match said(e) {
-        Some(s) => {
-            &&& s.test matches Some(p) ==> holds(here, p) && exists|b: Truth| #[trigger]
-                settles_on(test(here, p), b)
-            &&& s.value matches Some(x) ==> covers_read(here, shape, s.which, x)
-        },
+        Some(s) => covers_ask(here, shape, s),
         None => false,
     }
 }
@@ -531,19 +578,19 @@ pub(in crate::kql) ghost struct Made {
 }
 
 /// Whether the walk of an expression goes on here: that of a value and of a test.
-pub(in crate::kql) open spec fn walks_on(q: Asked, e: Expr) -> bool {
-    &&& tested(e) matches Some(p) ==> holds(q, p)
-    &&& read_of(e) matches Some(x) ==> covered(q, x)
+pub(in crate::kql) open spec fn walks_on(q: Asked, ask: Said) -> bool {
+    &&& ask.test matches Some(p) ==> holds(q, p)
+    &&& ask.value matches Some(x) ==> covered(q, x)
 }
 
-pub(in crate::kql) open spec fn walk_on(q: Asked, of: Seq<Expr>) -> bool {
+pub(in crate::kql) open spec fn walk_on(q: Asked, of: Seq<Said>) -> bool {
     forall|k: int| 0 <= k < of.len() ==> walks_on(q, #[trigger] of[k])
 }
 
 /// Whether as much was made as the aggregate asks.
-pub(in crate::kql) open spec fn is_whole(made: Made, e: Expr) -> bool {
-    &&& made.meets is Some <==> tested(e) is Some
-    &&& made.value is Some <==> read_of(e) is Some
+pub(in crate::kql) open spec fn is_whole(made: Made, ask: Said) -> bool {
+    &&& made.meets is Some <==> ask.test is Some
+    &&& made.value is Some <==> ask.value is Some
 }
 
 /// Whether what was made of it is what the query means by it.
@@ -552,15 +599,15 @@ pub(in crate::kql) open spec fn means_call(
     q: Asked,
     w: World,
     at: Scope,
-    e: Expr,
+    ask: Said,
 ) -> bool {
-    &&& tested(e) matches Some(p) ==> (made.meets matches Some(meets) && may_be(
+    &&& ask.test matches Some(p) ==> (made.meets matches Some(meets) && may_be(
         w,
         meets,
         at,
         test(q, p),
     ))
-    &&& read_of(e) matches Some(x) ==> (made.value matches Some(of) && means_term(of, q, w, at, x))
+    &&& ask.value matches Some(x) ==> (made.value matches Some(of) && means_term(of, q, w, at, x))
 }
 
 /// What the walk of several aggregates promises, one after the other.
@@ -569,7 +616,7 @@ pub(in crate::kql) open spec fn walks_calls(
     row0: Row,
     after: Kql,
     row1: Row,
-    of: Seq<Expr>,
+    of: Seq<Said>,
     made: Seq<Made>,
 ) -> bool {
     &&& made.len() == of.len()
@@ -592,15 +639,15 @@ pub(in crate::kql) open spec fn walks_call(
     rowm: Row,
     k2: Kql,
     row2: Row,
-    e: Expr,
+    ask: Said,
     one: Made,
 ) -> bool {
-    &&& is_whole(one, e)
-    &&& match (tested(e), one.meets) {
+    &&& is_whole(one, ask)
+    &&& match (ask.test, one.meets) {
         (Some(p), Some(meets)) => walks_test(k1, row1, km, rowm, p, meets),
         _ => km == k1 && rowm == row1,
     }
-    &&& match (read_of(e), one.value) {
+    &&& match (ask.value, one.value) {
         (Some(x), Some(of)) => walks_term(km, rowm, k2, row2, x, of),
         _ => k2 == km && row2 == rowm,
     }
@@ -614,21 +661,21 @@ proof fn lemma_one_call(
     rowm: Row,
     k2: Kql,
     row2: Row,
-    e: Expr,
+    ask: Said,
     one: Made,
     q: Asked,
     w: World,
     at: Scope,
 )
     requires
-        walks_call(k1, row1, km, rowm, k2, row2, e, one),
+        walks_call(k1, row1, km, rowm, k2, row2, ask, one),
         asked(k1, row1, q),
         asks(q, w, at),
-        walks_on(q, e),
+        walks_on(q, ask),
     ensures
         goes_with(unbound(q), k1, k2),
         row2 == row1,
-        ready(q, w, k1, k2) ==> means_call(one, q, w, at, e),
+        ready(q, w, k1, k2) ==> means_call(one, q, w, at, ask),
 {
     assert(goes_with(unbound(q), k1, km) && rowm == row1);
     assert(asked(km, rowm, q));
@@ -648,7 +695,7 @@ pub(in crate::kql) proof fn lemma_one_more_call(
     rowm: Row,
     k2: Kql,
     row2: Row,
-    of: Seq<Expr>,
+    of: Seq<Said>,
     i: int,
     made: Seq<Made>,
     one: Made,
@@ -703,14 +750,15 @@ pub(super) open spec fn is_covered(
     q: Asked,
     t: Tabled,
     keys: Seq<Item>,
-    aggs: Seq<Item>,
+    asks: Seq<Said>,
 ) -> spec_fn(Record) -> bool {
     |row: Record|
-        is_good(q, t, keys)(row) && covers_calls(
-            on_row(q, t, row),
-            on_row(q, t, Seq::empty()),
-            values_in(aggs),
-        )
+        is_good(q, t, keys)(row) && forall|k: int|
+            0 <= k < asks.len() ==> covers_ask(
+                on_row(q, t, row),
+                on_row(q, t, Seq::empty()),
+                #[trigger] asks[k],
+            )
 }
 
 /// What a test comes to at a row, where that is one outcome.
@@ -731,23 +779,23 @@ pub(in crate::kql) open spec fn value_at(
 }
 
 /// The rows that an aggregate reads, where it has a test: those that it is true of.
-pub(in crate::kql) open spec fn reads_where(q: Asked, t: Tabled, e: Expr) -> Option<
+pub(in crate::kql) open spec fn reads_where(q: Asked, t: Tabled, ask: Said) -> Option<
     spec_fn(Record) -> bool,
 > {
-    match tested(e) {
+    match ask.test {
         Some(p) => Some(|row: Record| truth_at(q, t, p, row) is True),
         None => None,
     }
 }
 
 /// The type of what an aggregate reads, by the columns alone.
-pub(in crate::kql) open spec fn reads_ty(q: Asked, t: Tabled, e: Expr) -> Type {
-    read_type(on_row(q, t, Seq::empty()), e)
+pub(in crate::kql) open spec fn reads_ty(q: Asked, t: Tabled, ask: Said) -> Type {
+    read_type(on_row(q, t, Seq::empty()), ask)
 }
 
 /// What is made after the group of what a module's aggregate gives for such an expression.
-pub(in crate::kql) open spec fn finish_of(q: Asked, t: Tabled, e: Expr, v: Value) -> Value {
-    finished(said(e)->0.which, reads_ty(q, t, e), v)
+pub(in crate::kql) open spec fn finish_of(q: Asked, t: Tabled, ask: Said, v: Value) -> Value {
+    finished(ask.which, reads_ty(q, t, ask), v)
 }
 
 /// A value as it reads it: the least of texts passes over the empty ones.
@@ -760,35 +808,27 @@ pub(in crate::kql) open spec fn read_as(which: Which, ty: Type, v: Value) -> Val
 }
 
 /// What it reads of each.
-pub(in crate::kql) open spec fn reads_what(q: Asked, t: Tabled, e: Expr) -> Option<
+pub(in crate::kql) open spec fn reads_what(q: Asked, t: Tabled, ask: Said) -> Option<
     spec_fn(Record) -> Value,
 > {
-    match read_of(e) {
+    match ask.value {
         Some(x) => Some(
             |row: Record|
-                read_as(
-                    said(e)->0.which,
-                    reads_ty(q, t, e),
-                    value_at(q, t, said(e)->0.which, x, row),
-                ),
+                read_as(ask.which, reads_ty(q, t, ask), value_at(q, t, ask.which, x, row)),
         ),
         None => None,
     }
 }
 
 /// Whether its test and its value may come to those at a row: each may come to something at all.
-pub(in crate::kql) open spec fn has_its_own(q: Asked, t: Tabled, e: Expr, row: Record) -> bool {
-    &&& tested(e) matches Some(p) ==> test(on_row(q, t, row), p)(
+pub(in crate::kql) open spec fn has_its_own(q: Asked, t: Tabled, ask: Said, row: Record) -> bool {
+    &&& ask.test matches Some(p) ==> test(on_row(q, t, row), p)(
         Ok::<Truth, Stop>(truth_at(q, t, p, row)),
     )
-    &&& read_of(e) matches Some(x) ==> {
-        let v = value_at(q, t, said(e)->0.which, x, row);
-        gives_one(
-            said(e)->0.which,
-            type_of(on_row(q, t, Seq::empty()), x),
-            value(on_row(q, t, row), x),
-            v,
-        ) && value(on_row(q, t, row), x)(Ok::<Value, Stop>(v))
+    &&& ask.value matches Some(x) ==> {
+        let v = value_at(q, t, ask.which, x, row);
+        gives_one(ask.which, type_of(on_row(q, t, Seq::empty()), x), value(on_row(q, t, row), x), v)
+            && value(on_row(q, t, row), x)(Ok::<Value, Stop>(v))
     }
 }
 
@@ -798,7 +838,7 @@ pub(in crate::kql) proof fn lemma_calls_mean(
     row0: Row,
     after: Kql,
     row1: Row,
-    aggs: Seq<Item>,
+    each: Seq<Said>,
     made: Seq<Made>,
     q: Asked,
     t: Tabled,
@@ -807,22 +847,27 @@ pub(in crate::kql) proof fn lemma_calls_mean(
     here: Scope,
 )
     requires
-        walks_calls(k, row0, after, row1, values_in(aggs), made),
+        walks_calls(k, row0, after, row1, each, made),
         reads_table(k, row0, q, t),
         fits_row(q, t, row),
-        covers_calls(on_row(q, t, row), on_row(q, t, Seq::empty()), values_in(aggs)),
+        forall|n: int|
+            0 <= n < each.len() ==> covers_ask(
+                on_row(q, t, row),
+                on_row(q, t, Seq::empty()),
+                #[trigger] each[n],
+            ),
         sees(q, w),
         bare(here),
         here.row == row,
     ensures
         goes_with(unbound(q), k, after),
         had_room(k, after) && crate::kql::frame::plans_said(after.s.named(), w) ==> forall|n: int|
-            0 <= n < aggs.len() ==> means_call(
+            0 <= n < each.len() ==> means_call(
                 #[trigger] made[n],
                 on_row(q, t, row),
                 w,
                 here,
-                values_in(aggs)[n],
+                each[n],
             ),
 {
     let one = on_row(q, t, row);
@@ -830,11 +875,8 @@ pub(in crate::kql) proof fn lemma_calls_mean(
     lemma_given_here(k.given@, t.given, q, row, k.s.named());
     assert(asked(k, row0, one));
     assert(asks(one, w, here));
-    assert forall|n: int| 0 <= n < values_in(aggs).len() implies walks_on(
-        one,
-        #[trigger] values_in(aggs)[n],
-    ) by {
-        assert(covers_call(one, on_row(q, t, Seq::empty()), values_in(aggs)[n]));
+    assert forall|n: int| 0 <= n < each.len() implies walks_on(one, #[trigger] each[n]) by {
+        assert(covers_ask(one, on_row(q, t, Seq::empty()), each[n]));
     }
 }
 
@@ -842,24 +884,24 @@ pub(in crate::kql) proof fn lemma_calls_mean(
 pub(in crate::kql) proof fn lemma_test_tells(
     q: Asked,
     t: Tabled,
-    e: Expr,
+    ask: Said,
     made: Made,
     w: World,
     here: Scope,
     c: means_as::Predicate,
 )
     requires
-        covers_call(on_row(q, t, here.row), on_row(q, t, Seq::empty()), e),
-        means_call(made, on_row(q, t, here.row), w, here, e),
-        tested(e) is Some,
+        covers_ask(on_row(q, t, here.row), on_row(q, t, Seq::empty()), ask),
+        means_call(made, on_row(q, t, here.row), w, here, ask),
+        ask.test is Some,
         made.meets matches Some(p) && says(p.formal(), c),
     ensures
-        reads_where(q, t, e) matches Some(is) && tells(w, c, here, is(here.row)),
-        test(on_row(q, t, here.row), tested(e)->0)(
-            Ok::<Truth, Stop>(truth_at(q, t, tested(e)->0, here.row)),
+        reads_where(q, t, ask) matches Some(is) && tells(w, c, here, is(here.row)),
+        test(on_row(q, t, here.row), ask.test->0)(
+            Ok::<Truth, Stop>(truth_at(q, t, ask.test->0, here.row)),
         ),
 {
-    let p = tested(e)->0;
+    let p = ask.test->0;
     let may = test(on_row(q, t, here.row), p);
     let b = truth_at(q, t, p, here.row);
     assert(settles_on(may, b));
@@ -881,40 +923,40 @@ pub(in crate::kql) proof fn lemma_test_tells(
 pub(in crate::kql) proof fn lemma_value_given(
     q: Asked,
     t: Tabled,
-    e: Expr,
+    ask: Said,
     made: Made,
     w: World,
     here: Scope,
     x: means_as::Term,
 )
     requires
-        covers_call(on_row(q, t, here.row), on_row(q, t, Seq::empty()), e),
-        means_call(made, on_row(q, t, here.row), w, here, e),
-        read_of(e) is Some,
-        reads_term(said(e)->0.which, made, x),
+        covers_ask(on_row(q, t, here.row), on_row(q, t, Seq::empty()), ask),
+        means_call(made, on_row(q, t, here.row), w, here, ask),
+        ask.value is Some,
+        reads_term(ask.which, made, x),
     ensures
-        reads_what(q, t, e) matches Some(f) && term_gives(w, x, here, f(here.row)),
+        reads_what(q, t, ask) matches Some(f) && term_gives(w, x, here, f(here.row)),
         ({
-            let (which, of) = (said(e)->0.which, read_of(e)->0);
-            let v = value_at(q, t, which, of, here.row);
+            let (which, x0) = (ask.which, ask.value->0);
+            let v = value_at(q, t, which, x0, here.row);
             gives_one(
                 which,
-                type_of(on_row(q, t, Seq::empty()), of),
-                value(on_row(q, t, here.row), of),
+                type_of(on_row(q, t, Seq::empty()), x0),
+                value(on_row(q, t, here.row), x0),
                 v,
-            ) && value(on_row(q, t, here.row), of)(Ok::<Value, Stop>(v))
+            ) && value(on_row(q, t, here.row), x0)(Ok::<Value, Stop>(v))
         }),
 {
-    let (which, of) = (said(e)->0.which, read_of(e)->0);
+    let (which, x0) = (ask.which, ask.value->0);
     let here_q = on_row(q, t, here.row);
-    let may = value(here_q, of);
-    let v = value_at(q, t, which, of, here.row);
-    assert(covers_read(here_q, on_row(q, t, Seq::empty()), which, of));
-    assert(gives_one(which, type_of(on_row(q, t, Seq::empty()), of), may, v));
-    assert(means_term(made.value->0, here_q, w, here, of));
+    let may = value(here_q, x0);
+    let v = value_at(q, t, which, x0, here.row);
+    assert(covers_read(here_q, on_row(q, t, Seq::empty()), which, x0));
+    assert(gives_one(which, type_of(on_row(q, t, Seq::empty()), x0), may, v));
+    assert(means_term(made.value->0, here_q, w, here, x0));
     assert(worth_any(w, (made.value->0).0, here, may));
-    let ty = reads_ty(q, t, e);
-    assert((made.value->0).1 == read_type(on_row(q, t, Seq::empty()), e));
+    let ty = reads_ty(q, t, ask);
+    assert((made.value->0).1 == read_type(on_row(q, t, Seq::empty()), ask));
     let from = choose|from: Term| #[trigger]
         reads_from(which, made, Some(from)) && says_term(from.formal(), x);
     let more = if skips(which, ty) {
@@ -1082,21 +1124,26 @@ pub(in crate::kql) open spec fn reads_term(which: Which, made: Made, x: means_as
 pub(in crate::kql) open spec fn is_first(
     j: formal::Json,
     column: Text,
-    e: Expr,
+    ask: Said,
     made: Made,
 ) -> bool {
-    let s = said(e)->0;
+    let s = ask;
     exists|from: Option<Term>| #[trigger]
         reads_from(s.which, made, from) && is_base(j, column, s.which, made_ty(made), from, s.most)
 }
 
 /// The same with its condition, where it has one, and with its place.
-pub(in crate::kql) open spec fn is_agg(j: formal::Json, column: Text, e: Expr, made: Made) -> bool {
+pub(in crate::kql) open spec fn is_agg(
+    j: formal::Json,
+    column: Text,
+    ask: Said,
+    made: Made,
+) -> bool {
     match made.meets {
         None => exists|base: formal::Json| #[trigger]
-            is_first(base, column, e, made) && dressed(j, base),
+            is_first(base, column, ask, made) && dressed(j, base),
         Some(p) => exists|base: formal::Json, bare: formal::Json| #[trigger]
-            is_first(base, column, e, made) && #[trigger] put_in(base, "where"@, p.formal(), bare)
+            is_first(base, column, ask, made) && #[trigger] put_in(base, "where"@, p.formal(), bare)
                 && dressed(j, bare),
     }
 }
@@ -1107,22 +1154,22 @@ pub(in crate::kql) proof fn lemma_is_agg(
     bare: formal::Json,
     j: formal::Json,
     column: Text,
-    e: Expr,
+    ask: Said,
     made: Made,
     from: Option<Term>,
 )
     requires
-        reads_from(said(e)->0.which, made, from),
-        is_base(base, column, said(e)->0.which, made_ty(made), from, said(e)->0.most),
+        reads_from(ask.which, made, from),
+        is_base(base, column, ask.which, made_ty(made), from, ask.most),
         match made.meets {
             Some(p) => put_in(base, "where"@, p.formal(), bare),
             None => bare == base,
         },
         dressed(j, bare),
     ensures
-        is_agg(j, column, e, made),
+        is_agg(j, column, ask, made),
 {
-    assert(is_first(base, column, e, made));
+    assert(is_first(base, column, ask, made));
     if let Some(p) = made.meets {
         assert(put_in(base, "where"@, p.formal(), bare) && dressed(j, bare));
     }
@@ -1132,7 +1179,7 @@ pub(in crate::kql) proof fn lemma_is_agg(
 pub(in crate::kql) open spec fn are_aggs(
     aggs: Seq<formal::Json>,
     names: Seq<Text>,
-    of: Seq<Expr>,
+    of: Seq<Said>,
     made: Seq<Made>,
 ) -> bool {
     &&& aggs.len() == names.len()
@@ -1142,8 +1189,8 @@ pub(in crate::kql) open spec fn are_aggs(
 }
 
 /// What such an aggregate is read as.
-pub(in crate::kql) open spec fn is_read(a: means_as::Aggregate, e: Expr, made: Made) -> bool {
-    let s = said(e)->0;
+pub(in crate::kql) open spec fn is_read(a: means_as::Aggregate, ask: Said, made: Made) -> bool {
+    let s = ask;
     &&& !a.each
     &&& a.order is None
     &&& a.estimate is Some ==> s.which is Near || s.which is Percentile
@@ -1259,31 +1306,31 @@ proof fn lemma_base_has(column: Text, agg: Agg)
 pub(in crate::kql) proof fn lemma_agg_read(
     j: formal::Json,
     column: Text,
-    e: Expr,
+    ask: Said,
     made: Made,
     a: means_as::Aggregate,
 )
     requires
         says_aggregate(j, a),
-        said(e) is Some,
-        is_whole(made, e),
-        is_agg(j, column, e, made),
+        is_asked(ask),
+        is_whole(made, ask),
+        is_agg(j, column, ask, made),
     ensures
         a.name == column,
-        is_read(a, e, made),
+        is_read(a, ask, made),
 {
     letters!["name" "agg" "of" "where" "elements" "order" "max" "empty" "estimate" "at" "via"
         "written" "over" "one" "p" "method"];
     letters!["count" "distinct" "list" "set" "sum" "min" "max" "avg" "stdev" "variance"
         "percentile" "first" "last" "any" "missing" "nothing"];
-    let s = said(e)->0;
+    let s = ask;
     lemma_aggregate_says(j, a);
     assert(Seq::<char>::empty() != "missing"@) by {
         assert("missing"@.len() == 7);
     }
     reveal(form::agg);
     let base = choose|base: formal::Json| #[trigger]
-        is_first(base, column, e, made) && match made.meets {
+        is_first(base, column, ask, made) && match made.meets {
             None => dressed(j, base),
             Some(p) => exists|bare: formal::Json| #[trigger]
                 put_in(base, "where"@, p.formal(), bare) && dressed(j, bare),

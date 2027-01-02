@@ -268,6 +268,7 @@ pub(in crate::kql) proof fn lemma_given_value(
         row0.side == row.side,
         row0.aggregates is None,
         row0.search is None,
+        row0.stands == row.stands,
         plainly_made(made),
         walks_term(k, row0, after, row1, of, made),
         r matches Held::Value(t, ty) && ty == to && (made.1 == to ==> t == made.0),
@@ -1005,6 +1006,7 @@ spec fn declared_in(q: Asked, c: Call) -> Asked {
 /// parameter, a `long`, is, and is that column's value.
 proof fn check_a_call_is_covered(q: Asked, e: Expr, c: Call, f: Function, a: Expr, v: Expr)
     requires
+        q.group is None,
         e.says == Says::Call(c),
         own_function(c) == Some(f),
         c.args@ == seq![Argument::Of(a)],

@@ -678,6 +678,16 @@ fn no_aggregate_compares_a_guid() {
     assert!(!boxed("take_any(x)", "take_any"));
 }
 
+/// An `mv-apply` that ends in a `project` of new names sets them in one `map`, which drops the
+/// list.
+#[test]
+fn an_apply_that_ends_in_a_project_sets_and_drops_in_one_map() {
+    let made =
+        module("datatable(l:dynamic)[] | mv-apply x = l on (where x.a == 1 | project b = x.c)");
+    assert!(made.contains(r#""drop":["x"]"#), "{made}");
+    assert!(made.contains(r#""set":[["b","#), "{made}");
+}
+
 /// Each list of an `mv-expand` is read of the row as it came: a type is that of the elements,
 /// so the text of a list is not that of a text.
 #[test]

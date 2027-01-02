@@ -26,6 +26,8 @@ use vstd::prelude::*;
 
 use super::Kql;
 use super::applied_plan::{covers_applied, covers_applied_in_place, reads_beyond_row};
+use super::around::rounds::covers_around;
+use super::around::taken::takes_around;
 use super::captured::{covers_parse, walks_parse};
 use super::computed::{are_computed, covers_computed, hides_as, lists_apart, some_computed};
 use super::counted::covers_count;
@@ -39,6 +41,7 @@ use super::frame::{
     lemma_given_here, lemma_said, moment, plans_said, plans_there, reads_alike, walks_test,
 };
 use super::grouped::{covers_groups, tells_groups};
+use super::kept::{are_kept, covers_kept};
 #[cfg(verus_keep_ghost)]
 use super::keyed_stage::{covers_keyed, walks_keyed};
 use super::matched::covers_join;
@@ -530,6 +533,7 @@ pub(in crate::kql) open spec fn reads_table(k: Kql, row: Row, q: Asked, t: Table
     &&& row.side is None
     &&& row.search is None
     &&& row.aggregates is None
+    &&& row.stands is None
     &&& given_everywhere(k.given@, t.given, q, k.s.named())
     &&& at_hand(hand(k), unbound(q))
 }
@@ -762,10 +766,11 @@ pub(in crate::kql) open spec fn carries(
 /// What a stage makes of a table: the rows that [`step`] allows, with the columns that
 /// [`shape_step`] says. A pipeline has them so. A `sort` that is covered is left out, so the
 /// rows stay as they were: that these are what the meaning allows, in another order, is said
-/// of the whole pipeline ([`super::sorted`]).
+/// of the whole pipeline ([`super::sorted`]). Only that they are sorted is said here, so that
+/// no later stage takes them for rows in no order.
 pub(in crate::kql) open spec fn after_stage(q: Asked, t: Tabled, of: Stage) -> Tabled {
     if of.is is Sort {
-        t
+        Tabled { sorted: true, ..t }
     } else {
         let shape = shape_step(q, t, of);
         Tabled { columns: shape.columns, open: shape.open, stored: shape.stored, ..step(q, t, of) }
@@ -782,7 +787,12 @@ pub(in crate::kql) open spec fn covers_stage(q: Asked, t: Tabled, of: Stage) -> 
             t,
             keys@,
             aggs@,
-        ) || covers_beside(q, t, keys@, aggs@) || covers_alone(q, t, keys@, aggs@),
+        ) || covers_beside(q, t, keys@, aggs@) || covers_alone(q, t, keys@, aggs@) || covers_around(
+            q,
+            t,
+            keys@,
+            aggs@,
+        ),
         Does::Where(Some(e)) => covers_where(q, t, e),
         Does::Search(exact, Some(e), called) => super::found_alone::covers_searched(
             q,
@@ -811,7 +821,11 @@ pub(in crate::kql) open spec fn covers_stage(q: Asked, t: Tabled, of: Stage) -> 
         // number gets ([`placed`]).
         Does::Expand(x) => names_once(t.columns, x) && !hides_told(q.told, t.open, x) && {
             let y = placed(t, x, true);
-            (covers_expand(q, t, y) && none_cast(y)) || covers_computed(q, t, y)
+            (covers_expand(q, t, y) && none_cast(y)) || covers_kept(q, t, y) || covers_computed(
+                q,
+                t,
+                y,
+            )
         },
         Does::Apply(_, stages, _) => covers_applied(q, t, of) && !reads_beyond_row(
             q.names,
@@ -965,6 +979,7 @@ pub(in crate::kql) proof fn lemma_filtered(
         row0.side is None,
         row0.search is None,
         row0.aggregates is None,
+        row0.stands is None,
         row0.windows matches Some(none) && none@.len() == 0,
         row1 == row0 ==> to == (Table { plan: made, ..from }),
         row1 == row0 ==> forall|p: means_as::Plan| #[trigger]
@@ -1109,9 +1124,13 @@ pub(in crate::kql) open spec fn is_open(ordered: bool, from: Table, of: Stage) -
             star,
             items@,
         ),
-        Does::Summarize(aggs, keys) => !tells_groups(keys@, aggs@) && !(picks_rows(keys@, aggs@)
-            && can_pick(from.open, known(from.columns@), picked_by(keys@, aggs@), shown_of(aggs@)))
-            && !(picks_alone(keys@, aggs@) && can_pick(
+        Does::Summarize(aggs, keys) => !tells_groups(keys@, aggs@) && !takes_around(keys@, aggs@)
+            && !(picks_rows(keys@, aggs@) && can_pick(
+            from.open,
+            known(from.columns@),
+            picked_by(keys@, aggs@),
+            shown_of(aggs@),
+        )) && !(picks_alone(keys@, aggs@) && can_pick(
             from.open,
             known(from.columns@),
             picked_by(keys@, aggs@),
@@ -1123,10 +1142,10 @@ pub(in crate::kql) open spec fn is_open(ordered: bool, from: Table, of: Stage) -
             aggs@,
         )),
         // Nor is one of computed lists where a column is called as one that a list is set in.
-        Does::Expand(x) => !are_plain_lists(known(from.columns@), x) && !(are_computed(
+        Does::Expand(x) => !are_plain_lists(known(from.columns@), x) && !are_kept(
             known(from.columns@),
             x,
-        ) && forall|k: int|
+        ) && !(are_computed(known(from.columns@), x) && forall|k: int|
             0 <= k < x.lists@.len() ==> !has_column(
                 known(from.columns@),
                 #[trigger] hides_as(x, k),
@@ -1162,6 +1181,7 @@ proof fn lemma_open_expand(q: Asked, t: Tabled, x: Expand)
         ({
             let y = placed(t, x, true);
             &&& covers_expand(q, t, y) && none_cast(y) ==> are_plain_lists(t.columns, x)
+            &&& covers_kept(q, t, y) ==> are_kept(t.columns, x)
             &&& covers_computed(q, t, y) ==> are_computed(t.columns, x) && forall|k: int|
                 0 <= k < x.lists@.len() ==> !has_column(t.columns, #[trigger] hides_as(x, k))
         }),
@@ -1172,6 +1192,17 @@ proof fn lemma_open_expand(q: Asked, t: Tabled, x: Expand)
         assert(some_lists(t.columns, x, x.lists@.len())) by {
             assert(some_lists(t.columns, y, y.lists@.len()));
         }
+    }
+    if covers_kept(q, t, y) {
+        assert(some_lists(t.columns, x, x.lists@.len())) by {
+            assert(some_lists(t.columns, y, y.lists@.len()));
+        }
+        assert(y.later == x.later);
+        assert forall|k: int| 0 <= k < x.lists@.len() implies hides_as(y, k) == #[trigger] hides_as(
+            x,
+            k,
+        ) by {}
+        assert(are_kept(t.columns, x));
     }
     if covers_computed(q, t, y) {
         assert(some_computed(t.columns, x, x.lists@.len())) by {
@@ -1205,7 +1236,7 @@ proof fn lemma_is_open(ordered: bool, q: Asked, t: Tabled, from: Table, of: Stag
         Does::Expand(x) => if names_once(t.columns, x) {
             lemma_open_expand(q, t, x);
         },
-        Does::Summarize(..) => {
+        Does::Summarize(aggs, keys) => {
             if forall|i: int|
                 0 <= i < t.columns.len() ==> crate::esql::value::doubled(
                     (#[trigger] t.columns[i]).0,
@@ -1241,6 +1272,50 @@ pub(in crate::kql) proof fn lemma_open(
     }
 }
 
+/// A plan gives the same of a table that is said to be sorted.
+proof fn lemma_told_sorted(j: formal::Json, named: Seq<(Text, formal::Json)>, q: Asked, t: Tabled)
+    ensures
+        gives(j, named, q, Tabled { sorted: true, ..t }) == gives(j, named, q, t),
+{
+    reveal(gives);
+    let u = Tabled { sorted: true, ..t };
+    assert forall|w: World, p: means_as::Plan, at: Scope|
+        #![trigger gives_so(q, u, w, p, at)]
+        #![trigger gives_so(q, t, w, p, at)]
+        gives_so(q, u, w, p, at) == gives_so(q, t, w, p, at) by {
+        if let Ok(rows) = table(w, p, at) {
+            let bare = bare_rows(rows);
+            assert forall|i: int| 0 <= i < bare.len() implies fits_row(q, u, #[trigger] bare[i])
+                == fits_row(q, t, bare[i]) by {}
+            assert(all_fit(q, u, bare) == all_fit(q, t, bare));
+        }
+    }
+    if gives(j, named, q, t) {
+        assert forall|w: World, p: means_as::Plan, at: Scope|
+            says_plan(j, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
+            q,
+            u,
+            w,
+            p,
+            at,
+        ) by {
+            assert(gives_so(q, t, w, p, at));
+        }
+    }
+    if gives(j, named, q, u) {
+        assert forall|w: World, p: means_as::Plan, at: Scope|
+            says_plan(j, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
+            q,
+            t,
+            w,
+            p,
+            at,
+        ) by {
+            assert(gives_so(q, u, w, p, at));
+        }
+    }
+}
+
 /// A stage that changes no row and is left out.
 pub(in crate::kql) proof fn lemma_same_rows(k: Kql, table: Table, after: Kql, of: Stage)
     requires
@@ -1260,6 +1335,15 @@ pub(in crate::kql) proof fn lemma_same_rows(k: Kql, table: Table, after: Kql, of
         if stands(k, table, q, t) {
             lemma_more_named(table.plan.formal(), k.s.named(), after.s.named(), q, t);
         }
+    }
+    // That the rows are sorted is nothing that a plan gives.
+    assert forall|q: Asked, t: Tabled| #[trigger] at_work(after, table, q, t) implies at_work(
+        after,
+        table,
+        q,
+        Tabled { sorted: true, ..t },
+    ) && (stands(after, table, q, t) ==> stands(after, table, q, Tabled { sorted: true, ..t })) by {
+        lemma_told_sorted(table.plan.formal(), after.s.named(), q, t);
     }
 }
 

@@ -105,6 +105,7 @@ pub(in crate::kql) open spec fn is_row_of(row: Row, table: Table) -> bool {
     &&& row.windows is None
     &&& row.aggregates is None
     &&& row.search is None
+    &&& row.stands is None
 }
 
 /// The order by which a row is picked, as the node says it.

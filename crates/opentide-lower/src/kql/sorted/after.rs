@@ -27,8 +27,7 @@ use super::super::meaning::tables::named::{
     gives_many, is_made, item_row, items_at, items_of, made_rows, refuses_items,
 };
 use super::super::meaning::tables::rows::{
-    Rows, any_order, exactly, in_any_order, in_order_of, names_of, only_columns, refused, reorders,
-    then,
+    Rows, exactly, in_any_order, in_order_of, names_of, only_columns, refused, reorders, then,
 };
 use super::super::meaning::tables::shapes::item_types;
 use super::super::meaning::tables::{
@@ -36,7 +35,7 @@ use super::super::meaning::tables::{
     in_keys_order, in_sorted_order, is_of_one, keyed, on_row, projected, same_in, sorted_of,
     sorts_of, source, step, taken, ways_of,
 };
-use super::super::meaning::{Asked, Tabled, call, found, own_function, plain, value};
+use super::super::meaning::{Asked, Members, Tabled, call, found, own_function, plain, value};
 use super::super::tree::{Does, Expr, Gives, Item, Join, Says, Sort, Stage};
 use super::super::types::Type;
 use super::{
@@ -208,6 +207,7 @@ pub(super) proof fn lemma_distinct_along(q: Asked, has: Tabled, may: Tabled, s: 
         blends(step(q, has, s).may, step(q, may, s).may),
         step(q, has, s).given == step(q, may, s).given,
         step(q, has, s).untold == step(q, may, s).untold,
+        step(q, has, s).sorted == step(q, may, s).sorted,
 {
     lemma_distinct_step(q, has, s);
     lemma_distinct_step(q, may, s);
@@ -229,6 +229,7 @@ proof fn lemma_distinct_star(q: Asked, has: Tabled, may: Tabled, s: Stage)
         blends(distinct(q, has, s).may, distinct(q, may, s).may),
         distinct(q, has, s).given == distinct(q, may, s).given,
         distinct(q, has, s).untold == distinct(q, may, s).untold,
+        distinct(q, has, s).sorted == distinct(q, may, s).sorted,
 {
     lemma_deduplicated_along(has, may);
 }
@@ -244,6 +245,7 @@ proof fn lemma_distinct_listed(q: Asked, has: Tabled, may: Tabled, s: Stage)
         blends(distinct(q, has, s).may, distinct(q, may, s).may),
         distinct(q, has, s).given == distinct(q, may, s).given,
         distinct(q, has, s).untold == distinct(q, may, s).untold,
+        distinct(q, has, s).sorted == distinct(q, may, s).sorted,
 {
     lemma_columns_along(q, has, may, s);
     lemma_deduplicated_along(projected(q, has, s), projected(q, may, s));
@@ -452,6 +454,7 @@ pub(super) proof fn lemma_top_along(q: Asked, has: Tabled, may: Tabled, s: Stage
         blends(step(q, has, s).may, step(q, may, s).may),
         step(q, has, s).given == step(q, may, s).given,
         step(q, has, s).untold == step(q, may, s).untold,
+        step(q, has, s).sorted == step(q, may, s).sorted,
 {
     if let Does::Top(n, _) = s.is {
         assert(after(q, has) == after(q, may));
@@ -1117,6 +1120,7 @@ pub(super) proof fn lemma_join_along(q: Asked, has: Tabled, may: Tabled, s: Stag
         blends(step(q, has, s).may, step(q, may, s).may),
         step(q, has, s).given == step(q, may, s).given,
         step(q, has, s).untold == step(q, may, s).untold,
+        step(q, has, s).sorted == step(q, may, s).sorted,
 {
     lemma_join_step(q, has, s);
     lemma_join_step(q, may, s);
@@ -1140,10 +1144,10 @@ pub(super) proof fn lemma_join_along(q: Asked, has: Tabled, may: Tabled, s: Stag
 /// `count()` of a group is how many rows it has.
 proof fn lemma_count_is(here: Asked, e: Expr)
     requires
-        here.group is Some,
+        here.group matches Some(rows) && !rows.free,
         is_count(e),
     ensures
-        value(here, e) == just(Value::Int(here.group->0.len() as int)),
+        value(here, e) == just(Value::Int(here.group->0.of.len() as int)),
         !gives_several(e),
         e.says matches Says::Call(c) && is_aggregate(c.name@),
 {
@@ -1157,7 +1161,7 @@ proof fn lemma_count_is(here: Asked, e: Expr)
     assert(value(here, e) == plain(here, e));
     assert(plain(here, e) == call(here, e));
     assert(call(here, e) == aggregate(here, e));
-    assert(aggregate(here, e) =~= just(Value::Int(here.group->0.len() as int)));
+    assert(aggregate(here, e) =~= just(Value::Int(here.group->0.of.len() as int)));
 }
 
 /// The names of such counts are by the columns alone.
@@ -1179,7 +1183,8 @@ proof fn lemma_count_names(a: Tabled, b: Tabled, keys: Seq<Item>, aggs: Seq<Item
             Gives::Named(_, Some(e)) => e,
             _ => arbitrary(),
         };
-        lemma_count_is(Asked { group: Some(Seq::empty()), ..arbitrary() }, e);
+        let none = Members { of: Seq::empty(), free: false };
+        lemma_count_is(Asked { group: Some(none), ..arbitrary() }, e);
         if let Says::Call(c) = e.says {
             assert(one_name(a, c) == one_name(b, c));
         }
@@ -1219,7 +1224,7 @@ proof fn lemma_count_at(
             Err(stop) => Err::<Seq<Value>, Stop>(stop),
         };
     let order = choose|order: Seq<int>| #[trigger]
-        is_order(order, was.len()) && (any_order(has) || order == places(was.len())) && value(
+        is_order(order, was.len()) && (has.sorted ==> order == places(was.len())) && value(
             of_group(q, has, in_order_of(was, order)),
             e,
         )(v);
@@ -1419,6 +1424,7 @@ proof fn lemma_counts_step(q: Asked, t: Tabled, s: Stage)
     ensures
         step(q, t, s).given == t.given,
         step(q, t, s).untold == t.untold,
+        !step(q, t, s).sorted,
         step(q, t, s).may == in_any_order(then(t.may, summaries(q, t, s, summary_names(t, s)))),
 {
     assert(keyed_plainly(s));
@@ -1436,6 +1442,7 @@ pub(super) proof fn lemma_counts_along(q: Asked, has: Tabled, may: Tabled, s: St
         blends(step(q, has, s).may, step(q, may, s).may),
         step(q, has, s).given == step(q, may, s).given,
         step(q, has, s).untold == step(q, may, s).untold,
+        step(q, has, s).sorted == step(q, may, s).sorted,
 {
     lemma_counts_step(q, has, s);
     lemma_counts_step(q, may, s);

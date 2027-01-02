@@ -276,7 +276,7 @@ unverified = [
   { crate = "xtask-verus", rule = 2, shipped = false, reason = "the proof driver, never shipped: a flaw fails the proof job loudly, and the pin check holds its inputs" },
 ]
 
-# A crate whose proof does not fit one job of CI (30 minutes) is proved in parts, each a job of
+# A crate whose proof does not fit one job of CI (45 minutes) is proved in parts, each a job of
 # its own (`cargo xtask verify -p <crate> --part N`, scripts/ci/changes.py plans them). For each
 # such crate, the modules of every part but the last, which proves the crate's root and every
 # module no part names: a module added to the crate is proved without a line here. An entry is a
@@ -287,7 +287,7 @@ unverified = [
 # between the lists and record the parts' budgets and times again.
 [parts]
 # `opentide-lower`: 24,100 M of solver work on 1 January 2027, and growing (#5237). A part is a job
-# of its own, and a job has 30 minutes. Each language whose proofs still grow, and `eql`, has a
+# of its own, and a job has 45 minutes. Each language whose proofs still grow, and `eql`, has a
 # part, and the last is the rest: the other languages, the shared modules and the root.
 # History: the first split had `esql` with `exabeam`, then with `eql` until that part took 21
 # minutes (#5567, #5770, #5896); the rest was one part until #5858, and `cql`, `kql`, `spl` and
@@ -308,6 +308,9 @@ unverified = [
 # what the evaluator does step by step (`told`) left it.
 # The theorem of a whole ES|QL query and the rest of its commands took 26 minutes together with its `STATS`, which has a
 # part of its own (#5242). Both take some of what is left of `esql`, which has to have room to grow.
+# `spl` took 29 minutes and `kql` 25, up to fifteen of them before the first module, and a job has 45 since then: the order of
+# two texts, the shares of `top` and what the theorem of a whole search covers, and KQL's tables that call others, print
+# or end an `mv-apply` in a `project`, have parts of their own (#5237).
 opentide-lower = [
   ["esql"],
   ["eql"],
@@ -523,6 +526,48 @@ opentide-lower = [
     "esql::windowed_proof",
     "esql::case_proof",
   ],
+  [
+    "spl::alike",
+    "spl::alike_reach",
+    "spl::covers_box",
+    "spl::covers_chain",
+    "spl::covers_commands",
+    "spl::covers_range",
+    "spl::covers_refused",
+    "spl::covers_starts",
+    "spl::covers_tallied_whole",
+    "spl::covers_whole",
+    "spl::patterned",
+    "spl::patterned_finds",
+    "spl::patterned_reads",
+    "spl::ranked_each",
+    "spl::ranked_share",
+    "spl::ranked_share_by",
+    "spl::ranked_share_said",
+    "spl::text_kinds",
+    "spl::text_kinds_pairs",
+    "spl::text_kinds_read",
+    "spl::text_parts",
+    "spl::text_patterns",
+    "spl::text_rows",
+    "spl::text_shapes",
+    "spl::text_walks",
+    "spl::unioned",
+    "spl::unioned_many",
+  ],
+  [
+    "kql::applied_project",
+    "kql::applied_project_plan",
+    "kql::called",
+    "kql::calling",
+    "kql::calling_tables",
+    "kql::calls",
+    "kql::datatable",
+    "kql::keyed_stage",
+    "kql::printed",
+    "kql::sourced",
+    "kql::starred",
+  ],
 ]
 
 # Every function of a shipped crate that decides something is proved, or says
@@ -555,15 +600,10 @@ opentide-spl = 2
 # put the quantifier in a spec function of its own. Allow a warning only where it
 # is wrong, on the smallest item, with a reason.
 [warnings]
-# Whether a crate below fails at another number, and a run at a trigger that
-# the solver drops. `false`: both are printed, so that no proof of 1.6.0 waits
-# for a doc line.
-enforce = false
-
-# How many places of these crates still have one, on 1 January 2027. A number
-# only goes down; a crate at none loses its line.
-[warnings.left]
-opentide-lower = 19
+# Whether a trigger that the solver drops fails a run, and a crate of
+# `[warnings.left]` at another number than its own. That table names the crates
+# that still have some, and there is none: add none.
+enforce = true
 
 # Source files of the verified crates that hold no proof and carry no
 # `//! Verus:` line, as of the day `cargo xtask verify-scope` landed (#4115):

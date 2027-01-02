@@ -1301,6 +1301,7 @@ proof fn lemma_element_covered(q: Asked, e: Expr, of: Expr, which: Expr, n: i64)
 /// `d[0]` of a `dynamic` column.
 proof fn check_an_element(q: Asked, e: Expr, d: Expr, which: Expr, n: i64)
     requires
+        q.group is None,
         is_column(q, d, Type::Dyn),
         is_literal(which, Constant::Int(n), Type::Long),
         e.says matches Says::Index(a, b) && *a == d && *b == which,

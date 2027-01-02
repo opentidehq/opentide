@@ -1977,6 +1977,7 @@ proof fn lemma_reads_from(k: Kql, from: Table, row0: Row, q: Asked, t: Tabled)
         row0.side is None,
         row0.search is None,
         row0.aggregates is None,
+        row0.stands is None,
     ensures
         reads_table(k, row0, q, t),
         from.copies.keeps_none(),
@@ -2072,6 +2073,7 @@ proof fn lemma_projected_here(
         row0.side is None,
         row0.search is None,
         row0.aggregates is None,
+        row0.stands is None,
         split_so(set, stay, items_of(s), made, kept),
         typed_so(columns, items_of(s), made),
         row1 == row0 && from.copies.keeps_none() && from.order@.len() == 0 ==> is_alone(
@@ -2136,6 +2138,7 @@ pub(in crate::kql) proof fn lemma_projected(
         row0.side is None,
         row0.search is None,
         row0.aggregates is None,
+        row0.stands is None,
         split_so(set, stay, of, made, kept),
         typed_so(columns, of, made),
         row1 == row0 && from.copies.keeps_none() && from.order@.len() == 0 ==> is_alone(

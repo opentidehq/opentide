@@ -648,7 +648,7 @@ proof fn lemma_beside_row(
     }
     assert(said.len() == list.len());
     assert(said =~= row_told(w, list, table, part, at, part[i], read, only)) by {
-        assert forall|k: int| 0 <= k < said.len() implies said[k] == row_told(
+        assert forall|k: int| 0 <= k < said.len() implies #[trigger] said[k] == row_told(
             w,
             list,
             table,

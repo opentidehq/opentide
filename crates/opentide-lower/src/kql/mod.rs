@@ -33,6 +33,10 @@ mod applied_list;
 #[cfg(verus_keep_ghost)]
 mod applied_plan;
 #[cfg(verus_keep_ghost)]
+mod applied_project;
+#[cfg(verus_keep_ghost)]
+mod applied_project_plan;
+#[cfg(verus_keep_ghost)]
 mod applied_rows;
 #[cfg(verus_keep_ghost)]
 mod applied_sparse;
@@ -40,6 +44,8 @@ mod applied_term;
 #[cfg(verus_keep_ghost)]
 mod applied_where;
 mod arithmetic;
+#[cfg(verus_keep_ghost)]
+mod around;
 mod as_list;
 #[cfg(verus_keep_ghost)]
 mod beside;
@@ -86,6 +92,8 @@ mod grouped;
 #[cfg(verus_keep_ghost)]
 mod hidden;
 mod json_path;
+#[cfg(verus_keep_ghost)]
+mod kept;
 #[cfg(verus_keep_ghost)]
 mod keyed_stage;
 mod kinds;
@@ -147,6 +155,7 @@ mod sourced;
 mod spread;
 #[cfg(verus_keep_ghost)]
 mod staged;
+mod stands;
 #[cfg(verus_keep_ghost)]
 mod starred;
 #[cfg(verus_keep_ghost)]

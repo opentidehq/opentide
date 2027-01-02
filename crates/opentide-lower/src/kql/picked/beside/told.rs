@@ -6,10 +6,11 @@
 //! Verus: proved in #6100
 use super::super::super::frame::covered;
 use super::super::super::grouped::{covers_read, gives_one, tested};
-use super::super::super::meaning::tables::rows::any_order;
 use super::super::super::meaning::{plain, read, type_of, value};
 use super::super::super::tabular::asks::Which;
 use super::super::super::tree::Expr;
+use crate::kql::grouped::what_asks;
+use crate::kql::grouped::{lemma_calls_asked, lemma_covered_said, lemma_said_asked, saids_of};
 use opentide_semantics::demand::read_from;
 use opentide_semantics::env::{Fate, Scope, Stop};
 use opentide_semantics::keys::with_ints;
@@ -257,7 +258,7 @@ proof fn lemma_beside_go_on(
 )
     requires
         walks_terms(k, row0, mid, row1, values_in(e), made),
-        walks_calls(mid, rowb, after, row2, values_in(others), calls),
+        walks_calls(mid, rowb, after, row2, saids_of(values_in(others)), calls),
         reads_table(k, row0, q, t),
         all_apart(k.s.named()),
         same_table(row0, rowb),
@@ -266,12 +267,12 @@ proof fn lemma_beside_go_on(
         exists|row: Record| #[trigger] is_seen(q, t, e, others, row),
     ensures
         goes_with(unbound(q), k, after),
-        had_room(k, after) ==> all_suit(calls, others),
+        had_room(k, after) ==> all_suit(calls, saids_of(values_in(others))),
         had_room(k, after) ==> forall|n: int|
-            0 <= n < others.len() ==> #[trigger] made_type(calls[n], others[n]) == item_type(
-                on_row(q, t, Seq::empty()),
-                others[n],
-            ),
+            0 <= n < others.len() ==> #[trigger] made_type(
+                calls[n],
+                what_asks(item_value(others[n])),
+            ) == item_type(on_row(q, t, Seq::empty()), others[n]),
 {
     let shape = on_row(q, t, Seq::empty());
     let row = choose|row: Record| #[trigger] is_seen(q, t, e, others, row);
@@ -284,19 +285,63 @@ proof fn lemma_beside_go_on(
     };
     lemma_keys_mean(k, row0, mid, row1, e, made, q, t, row, w, here);
     crate::kql::staged::lemma_reads_on(k, mid, row0, rowb, q, t);
-    lemma_calls_mean(mid, rowb, after, row2, others, calls, q, t, row, w, here);
+    lemma_calls_asked(on_row(q, t, row), on_row(q, t, Seq::empty()), values_in(others));
+    lemma_calls_mean(
+        mid,
+        rowb,
+        after,
+        row2,
+        saids_of(values_in(others)),
+        calls,
+        q,
+        t,
+        row,
+        w,
+        here,
+    );
     let v = crate::kql::frame::lemma_run_with(q, w, after.s.named());
-    lemma_calls_mean(mid, rowb, after, row2, others, calls, q, t, row, v, here);
+    lemma_calls_mean(
+        mid,
+        rowb,
+        after,
+        row2,
+        saids_of(values_in(others)),
+        calls,
+        q,
+        t,
+        row,
+        v,
+        here,
+    );
     if had_room(k, after) {
         assert forall|n: int| 0 <= n < others.len() implies suits_made(
             #[trigger] calls[n],
+            what_asks(item_value(others[n])),
+        ) && made_type(calls[n], what_asks(item_value(others[n]))) == item_type(
+            shape,
             others[n],
-        ) && made_type(calls[n], others[n]) == item_type(shape, others[n]) by {
+        ) by {
             let x = item_value(others[n]);
             assert(values_in(others)[n] == x);
-            assert(means_call(calls[n], on_row(q, t, row), v, here, values_in(others)[n]));
+            assert(means_call(
+                calls[n],
+                on_row(q, t, row),
+                v,
+                here,
+                what_asks(values_in(others)[n]),
+            ));
             assert(covers_call(on_row(q, t, row), shape, values_in(others)[n]));
-            lemma_suits(calls[n], on_row(q, t, row), shape, v, here, others[n]);
+            assert(aggregate_name(others[n]) is Some);
+            lemma_covered_said(others[n]);
+            lemma_said_asked(x);
+            lemma_suits(
+                calls[n],
+                on_row(q, t, row),
+                shape,
+                v,
+                here,
+                what_asks(item_value(others[n])),
+            );
         }
     }
 }
@@ -350,7 +395,7 @@ proof fn lemma_beside_plan(
         covers_beside(q, t, keys_of(s), aggregates_of(s)),
         is_walked_beside(k, from, after, to, keys_of(s), aggregates_of(s), walked),
         at_work(k, from, q, t),
-        all_suit(walked.calls, others_of(aggregates_of(s))),
+        all_suit(walked.calls, saids_of(values_in(others_of(aggregates_of(s))))),
         had_room(k, after),
         gives(from.plan.formal(), k.s.named(), q, t),
         known(to.columns@) == after_stage(q, t, s).columns,
@@ -407,11 +452,14 @@ proof fn lemma_beside_goes(
         sees(q, w),
     ensures
         goes_with(unbound(q), k, after),
-        had_room(k, after) ==> all_suit(walked.calls, others_of(aggregates_of(s))),
+        had_room(k, after) ==> all_suit(
+            walked.calls,
+            saids_of(values_in(others_of(aggregates_of(s)))),
+        ),
         had_room(k, after) ==> forall|n: int|
             0 <= n < others_of(aggregates_of(s)).len() ==> #[trigger] made_type(
                 walked.calls[n],
-                others_of(aggregates_of(s))[n],
+                what_asks(item_value(others_of(aggregates_of(s))[n])),
             ) == item_type(on_row(q, t, Seq::empty()), others_of(aggregates_of(s))[n]),
         picks_beside(keys_of(s), aggregates_of(s)),
 {
@@ -475,7 +523,7 @@ proof fn lemma_beside_to(
     requires
         is_walked_beside(k, from, after, to, keys_of(s), aggregates_of(s), walked),
         at_work(k, from, q, t),
-        all_suit(walked.calls, others_of(aggregates_of(s))),
+        all_suit(walked.calls, saids_of(values_in(others_of(aggregates_of(s))))),
     ensures
         !to.open,
         to.copies.keeps_none(),
@@ -631,8 +679,8 @@ proof fn lemma_picking_beside_one_is_covered(
                 Value::Map(rows[i]),
                 "a"@,
             ) is Int && column(Value::Map(rows[i]), "t"@) is Int,
-        read_of(item_value(aggs[1])) is Some ==> any_order(t),
-        has_values(on_row(q, t, Seq::empty()), keys, item_value(aggs[1])),
+        read_of(item_value(aggs[1])) is Some ==> !t.sorted,
+        has_values(on_row(q, t, Seq::empty()), keys, what_asks(item_value(aggs[1]))),
         forall|r: Record|
             column(Value::Map(r), "t"@) is Int ==> #[trigger] covers_call(
                 on_row(q, t, r),
@@ -741,8 +789,8 @@ proof fn check_a_picking_beside_a_count_is_covered(
     assert("a"@[0] != "n"@[0] && "t"@[0] != "n"@[0]);
     assert(doubled("n"@) == "n"@);
     let shape = on_row(q, t, Seq::empty());
-    assert(has_values(shape, keys, count));
-    assert(rest_of(said(count)->0.which, read_type(shape, count)) is None);
+    assert(has_values(shape, keys, what_asks(count)));
+    assert(rest_of(what_asks(count).which, read_type(shape, what_asks(count))) is None);
     lemma_picking_beside_one_is_covered(q, t, keys, aggs, row, "n"@);
 }
 
@@ -766,14 +814,14 @@ proof fn check_a_picking_beside_a_mean_is_covered(
         aggs[1].gives matches Gives::Named(name, Some(value)) && name@ == "m"@ && value == e,
         tested(e) is None,
         read_of(e) == Some(x),
-        said(e)->0.which is Avg,
+        what_asks(e).which is Avg,
         x.says matches Says::Name(n) && n.text@ == "t"@ && n.stands is Nothing,
         item_value(keys[0]).says matches Says::Name(n) && n.stands is Nothing,
         picked_expr(the_pick(aggs)).says matches Says::Name(n) && n.stands is Nothing,
         t.columns == seq![("a"@, Type::Long), ("t"@, Type::Long)],
         !t.open,
         t.stored == Map::<Text, Text>::empty(),
-        any_order(t),
+        !t.sorted,
         fits_row(q, t, row),
         column(Value::Map(row), "a"@) is Int,
         column(Value::Map(row), "t"@) is Int,
@@ -785,7 +833,7 @@ proof fn check_a_picking_beside_a_mean_is_covered(
             ) is Int && column(Value::Map(rows[i]), "t"@) is Int,
     ensures
         covers_beside(q, t, keys, aggs),
-        rest_of(said(e)->0.which, read_type(on_row(q, t, Seq::empty()), e)) is Some,
+        rest_of(what_asks(e).which, read_type(on_row(q, t, Seq::empty()), what_asks(e))) is Some,
 {
     letters!["a" "t" "m"];
     assert(item_value(aggs[1]) == e);
@@ -801,9 +849,9 @@ proof fn check_a_picking_beside_a_mean_is_covered(
         shape,
         item_value(aggs[1]),
     ) by {
-        lemma_t_is_read(q, t, r, said(e)->0.which, x);
+        lemma_t_is_read(q, t, r, what_asks(e).which, x);
     }
-    lemma_t_is_read(q, t, row, said(e)->0.which, x);
+    lemma_t_is_read(q, t, row, what_asks(e).which, x);
     assert(type_of(shape, x) == Type::Long);
     lemma_picking_beside_one_is_covered(q, t, keys, aggs, row, "m"@);
 }
