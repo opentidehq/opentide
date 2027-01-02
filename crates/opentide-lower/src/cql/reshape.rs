@@ -25,6 +25,9 @@ const SORTED: &str = "$sorted";
 
 /// The column that holds elements while they are written to an array.
 const WRITTEN: &str = "$written";
+
+/// What is written instead of the values, and where.
+type Instead = Option<(Predicate, Term)>;
 /// The first index that the array read has no element at.
 const FIRST: &str = "$first";
 
@@ -225,10 +228,7 @@ impl Lowerer<'_> {
         flow: &mut Flow,
         out: &str,
         values: Term,
-        (gone, instead): (
-            Option<(&str, Option<(Predicate, Term)>)>,
-            Option<(Predicate, Term)>,
-        ),
+        (gone, instead): (Option<(&str, Instead)>, Instead),
         at: ByteSpan,
     ) {
         self.node(flow, at, |plan| {
