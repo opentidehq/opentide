@@ -270,7 +270,7 @@ proof fn lemma_given(
 }
 
 /// Two that tell the same of each column of a row keep the same of it.
-proof fn lemma_filter_alike(
+pub(in crate::kql) proof fn lemma_filter_alike(
     row: Record,
     a: spec_fn((Text, Value)) -> bool,
     b: spec_fn((Text, Value)) -> bool,

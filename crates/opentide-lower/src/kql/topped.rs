@@ -13,6 +13,8 @@
 //! Only ghost code: a normal build has none of it.
 //!
 //! Verus: pending #5243
+pub(in crate::kql) mod numbered;
+
 use opentide_semantics::env::{
     Fate, Scope, Site, Stop, Table as Tuples, Tuple, as_map, each_row, is_order,
 };
@@ -247,7 +249,8 @@ proof fn lemma_in_keys_order(
     order: Seq<int>,
 )
     requires
-        s.is matches Does::Top(_, by) && has_keys(by@),
+        s.is is Top || s.is is Sort,
+        has_keys(sorts_of(s)),
         (t.may)(Ok(rows)),
         all.len() == rows.len(),
         is_order(order, rows.len()),
@@ -861,7 +864,8 @@ proof fn lemma_top_rows(
     found: Seq<int>,
 )
     requires
-        s.is matches Does::Top(_, by) && has_keys(by@),
+        s.is is Top || s.is is Sort,
+        has_keys(sorts_of(s)),
         (t.may)(Ok(bare_rows(rows))),
         has_cells(rows, all, out),
         is_order(found, rows.len()),

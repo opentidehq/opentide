@@ -1897,7 +1897,7 @@ pub(in crate::kql) proof fn lemma_expands(of: Seq<Stage>, i: int)
 }
 
 /// A stage that the lowering reads as one that makes rows of a list is not covered.
-proof fn lemma_one_not_covered(q: Asked, t: Tabled, s: Stage)
+pub(in crate::kql) proof fn lemma_one_not_covered(q: Asked, t: Tabled, s: Stage)
     requires
         makes_lists(s.is),
     ensures

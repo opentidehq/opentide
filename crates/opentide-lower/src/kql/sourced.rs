@@ -53,6 +53,7 @@ use super::printed::{covers_print, lemma_print_shape, printable};
 use super::projected::lemma_made_columns;
 #[cfg(verus_keep_ghost)]
 use super::ranged::{covers_points, lemma_range_shape};
+use super::runs::whole::{covers_ordered, lemma_ordered_over, walks_ordered};
 use super::sorted::{
     blends, commutes, lemma_along, lemma_blends_itself, order_is_read, settles, sorts,
 };
@@ -62,6 +63,7 @@ use super::staged::{
     lemma_more_named, lemma_placed_plan, lemma_stage_beside, moves_on, runs, sees, stands, stood,
     walks_stages, works,
 };
+use super::topped::has_no_order;
 use super::tree::{
     Body, Does, Expr, Join, Let, Name, Of, Primary, Query, Says, Source, Stage, Stands, Tabular,
     Union,
@@ -2192,7 +2194,7 @@ proof fn lemma_same_summary(q: Asked, was: Tabled, before: Tabled, stage: Stage)
 
 /// The same of an `extend`.
 #[verifier::spinoff_prover]
-proof fn lemma_same_extend(q: Asked, was: Tabled, before: Tabled, stage: Stage)
+pub(in crate::kql) proof fn lemma_same_extend(q: Asked, was: Tabled, before: Tabled, stage: Stage)
     requires
         stage.is is Extend,
         was.columns == before.columns,
@@ -2211,7 +2213,7 @@ proof fn lemma_same_extend(q: Asked, was: Tabled, before: Tabled, stage: Stage)
 
 /// What a stage makes has the columns of its shape.
 #[verifier::spinoff_prover]
-proof fn lemma_same_shape(q: Asked, was: Tabled, before: Tabled, stage: Stage)
+pub(in crate::kql) proof fn lemma_same_shape(q: Asked, was: Tabled, before: Tabled, stage: Stage)
     requires
         was.columns == before.columns,
         was.open == before.open,
@@ -2331,7 +2333,7 @@ proof fn lemma_same_searched(q: Asked, was: Tabled, before: Tabled, stage: Stage
 }
 
 /// Such a `search` does not say which table its rows are of.
-proof fn lemma_untagged(
+pub(in crate::kql) proof fn lemma_untagged(
     q: Asked,
     before: Tabled,
     stage: Stage,
@@ -2348,7 +2350,7 @@ proof fn lemma_untagged(
 
 /// The same of the stages that change no column.
 #[verifier::spinoff_prover]
-proof fn lemma_same_others(q: Asked, was: Tabled, before: Tabled, stage: Stage)
+pub(in crate::kql) proof fn lemma_same_others(q: Asked, was: Tabled, before: Tabled, stage: Stage)
     requires
         stage.is is Where || stage.is is Serialize || stage.is is Render || stage.is is Take
             || stage.is is Top || stage.is is Sort || (stage.is matches Does::As(_, number)
@@ -2595,7 +2597,7 @@ proof fn lemma_name_shape(q: Asked, name: Name)
 }
 
 /// The columns of what a pipeline begins with are asked of its shape.
-proof fn lemma_source_shape(q: Asked, of: Source)
+pub(in crate::kql) proof fn lemma_source_shape(q: Asked, of: Source)
     requires
         covers_source(q, of),
     ensures
@@ -3290,7 +3292,8 @@ pub(in crate::kql) open spec fn answers(k: Kql, of: Query, r: Result<Lowered, Re
         at: Scope,
     |
         knows(k, q) && sees(q, w) && w.module == it.module@ && w.left >= w.module.plans.dom().len()
-            && bare(at) && covers_tabular(q, of.body) ==> #[trigger] gives_allowed(q, of, w, at)
+            && bare(at) && (covers_tabular(q, of.body) || covers_ordered(q, of.body))
+            ==> #[trigger] gives_allowed(q, of, w, at)
 }
 
 /// A module of some plans whose names differ has as many, and each under its name.
@@ -3374,8 +3377,14 @@ pub(in crate::kql) proof fn lemma_answers(
         begun.s.named() == k.s.named(),
         begun.s.follows() == k.s.follows(),
         begun.s.large() == k.s.large(),
-        k.level < super::MOST_LEVELS ==> walks_tabular(begun, done, from, of.body),
+        k.level < super::MOST_LEVELS ==> walks_tabular(begun, done, from, of.body) && walks_ordered(
+            begun,
+            done,
+            from,
+            of.body,
+        ),
         from.copies.keeps_none() && from.order@.len() == 0 ==> r == from,
+        from.copies.keeps_none() && from.order@.len() > 0 ==> has_no_order(from, r),
         done.work < super::MOST_WORK,
         made matches Ok(it) ==> it.as_drafted ==> it.large@ == done.s.large(),
         made matches Ok(it) ==> it.as_drafted && it.unread@.len() == 0 ==> module_says(
@@ -3391,20 +3400,32 @@ pub(in crate::kql) proof fn lemma_answers(
             let (named, main) = (done.s.named(), r.plan.formal());
             assert forall|q: Asked, w: World, at: Scope|
                 knows(k, q) && sees(q, w) && w.module == it.module@ && w.left
-                    >= w.module.plans.dom().len() && bare(at) && covers_tabular(
-                    q,
-                    of.body,
-                ) implies #[trigger] gives_allowed(q, of, w, at) by {
-                let t = piped(q, of.body);
-                lemma_staged(q, of.body, of.body.stages@.len());
+                    >= w.module.plans.dom().len() && bare(at) && (covers_tabular(q, of.body)
+                    || covers_ordered(q, of.body)) implies #[trigger] gives_allowed(
+                q,
+                of,
+                w,
+                at,
+            ) by {
                 assert(remembers(begun.s.named(), begun.made@, q)) by {
                     reveal(remembers);
                 }
                 assert(knows(begun, q));
-                assert(makes(begun, done, from, q, t));
-                assert(at_work(done, from, q, t));
                 assert(had_room(begun, done));
-                assert(r == from);
+                let t = if covers_tabular(q, of.body) {
+                    piped(q, of.body)
+                } else {
+                    tabled(q, of.body)
+                };
+                if covers_tabular(q, of.body) {
+                    lemma_staged(q, of.body, of.body.stages@.len());
+                    assert(makes(begun, done, from, q, t));
+                    assert(at_work(done, from, q, t));
+                    assert(r == from);
+                } else {
+                    lemma_ordered_over(begun, done, from, r, of.body, q, w);
+                    lemma_blends_itself(t.may);
+                }
                 lemma_plans_there(w.module, named, main);
                 lemma_enough(w.module, named);
                 super::frame::lemma_said(named, w);

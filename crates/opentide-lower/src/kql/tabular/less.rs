@@ -142,8 +142,20 @@ pub(in crate::kql) proof fn lemma_key_less(s: Stage)
     ensures
         s.is matches Does::Top(_, sorts) ==> forall|j: int|
             0 <= j < sorts@.len() ==> ((#[trigger] sorts@[j]).by matches Some(e) ==> is_part(e, s)),
+        s.is matches Does::Sort(sorts) ==> forall|j: int|
+            0 <= j < sorts@.len() ==> ((#[trigger] sorts@[j]).by matches Some(e) ==> is_part(e, s)),
 {
     if let Does::Top(_, sorts) = s.is {
+        assert(is_part(sorts, s));
+        assert forall|j: int| 0 <= j < sorts@.len() implies ((#[trigger] sorts@[j]).by matches Some(
+            e,
+        ) ==> is_part(e, s)) by {
+            vstd::seq::lemma_seq_index_decreases(sorts@, j);
+            assert(is_part(sorts@[j], s));
+            assert(is_part(sorts@[j].by, s));
+        }
+    }
+    if let Does::Sort(sorts) = s.is {
         assert(is_part(sorts, s));
         assert forall|j: int| 0 <= j < sorts@.len() implies ((#[trigger] sorts@[j]).by matches Some(
             e,

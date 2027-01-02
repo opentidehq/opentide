@@ -41,6 +41,8 @@ use crate::form::{Plan, Term};
 #[cfg(verus_keep_ghost)]
 use crate::pattern::views;
 use crate::session::is_among;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::json as formal;
 
 /// The parameter that the value of a column is passed in as.
 // unproved(library): two texts as one
