@@ -785,6 +785,7 @@ proof fn lemma_set_term(
         bare(here),
         y matches means_as::Term::Scalar(p, c, params) && says_plan(plan, *p) && c == column_name
             && params.len() == 0,
+        t.beside is None,
     ensures
         texts_listed(q, t, column_name)(term(w, y, here)),
 {
@@ -865,7 +866,7 @@ pub(in crate::kql) proof fn lemma_reads_texts(
         gives(table.plan.formal(), before.s.named(), q, t) && sees(q, w) && bare(at) && plans_said(
             after.s.named(),
             w,
-        ) && t.columns == known(table.columns@) && t.stored == Map::<Text, Text>::empty()
+        ) && t.columns == known(table.columns@) && t.beside is None && t.stored == Map::<Text, Text>::empty()
             && doubled(t.columns[0].0) == t.columns[0].0 && q.names.contains(t.columns[0].0)
             && holds_texts(q, t) implies worth_any(
         w,

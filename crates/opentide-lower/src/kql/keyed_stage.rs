@@ -747,7 +747,7 @@ proof fn lemma_box_gives(
         names_of_texts(names) == keys_of(given),
         says_plan(written, p),
         runs(q, w, named),
-        bare(at),
+        stood(t, at),
         kept == texts_among(q.names, u.columns, u.columns.len()),
         u.stored == Map::<Text, Text>::empty(),
         plain_names(u.columns),
@@ -789,7 +789,7 @@ proof fn lemma_box_gives(
     lemma_read_box(of, written, input, names, p);
     if let means::Plan::Opaque { call, inputs, rows, sets } = p {
         let under = at.part(0);
-        assert(bare(under));
+        assert(stood(t, under));
         super::staged::lemma_gives(input.formal(), named, q, t, w, inputs[0], under);
         match table(w, inputs[0], under) {
             Err(stop) => {

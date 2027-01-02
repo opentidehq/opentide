@@ -262,6 +262,7 @@ pub(in crate::kql) proof fn lemma_scalar_of(
         runs(q, w, named),
         bare(at),
         any_order(t),
+        t.beside is None,
         t.columns.len() > 0,
         t.columns[0] == (name, ty),
         !loose(ty),
@@ -779,6 +780,7 @@ proof fn lemma_body_tabled(there: Asked, t: Tabular)
     ensures
         piped(there, t) == tabled(there, t),
         piped(there, t).columns == shape(there, t).columns,
+        piped(there, t).beside is None,
 {
     let n = t.stages@.len();
     lemma_staged(there, t, n);
@@ -850,6 +852,7 @@ proof fn lemma_first_read(
         plans_said(after.s.named(), w),
         u.columns == known(table.columns@),
         any_order(u),
+        u.beside is None,
         u.columns.len() > 0,
         !loose(u.columns[0].1),
         u.stored == Map::<Text, Text>::empty(),
@@ -891,8 +894,8 @@ proof fn lemma_toscalar_read(
     let u = piped(there, t);
     assert(sees(there, w));
     assert(bare(at));
-    lemma_first_read(mid, after, table, x, ty, there, u, w, at);
     lemma_body_tabled(there, t);
+    lemma_first_read(mid, after, table, x, ty, there, u, w, at);
     lemma_scalar_says(q, of, t);
     lemma_value_means(q, w, at, of, x, ty, scalar_of(u));
 }
