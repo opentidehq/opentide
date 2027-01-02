@@ -30,7 +30,7 @@ use vstd::prelude::*;
 use super::aggs_read::asked_values;
 use super::columns::none_optional;
 use super::conditions::lines_ready;
-use super::exists::{always_there, named_ready};
+use super::exists::{always_there, counted_input, counts_rows, named_ready};
 use super::expr::{ready, test_ready};
 use super::fits::{input_of, proved_in};
 use super::found::{sets_of, values_by};
@@ -184,6 +184,50 @@ proof fn lemma_sum(l: Lowering, q: Asked, part: Part, by: int, at: ByteSpan)
     assert(value_in(q, last, 1, None) == Value::Int(by));
 }
 
+/// An event variable that no row lacks can be tested where the group has an event of it.
+pub(super) proof fn lemma_there(l: Lowering, q: Asked, part: Part, v: Text, at: ByteSpan)
+    requires
+        is_variable(part, v),
+        stands_off(part, at),
+        forall|other: ByteSpan| #[trigger] q.totals.contains_key(other) ==> other == at,
+        !l.outcomes.has(v),
+        input_of(l, v) matches Some(i) && none_optional(l, i),
+        exists_named(q, v),
+    ensures
+        test_ready(l, Ctx::Grouped, q, part, 1),
+{
+    assert(always_there(l, Ctx::Grouped, part));
+    assert(named_ready(l, Ctx::Grouped, q, part));
+}
+
+/// `$n > 3` can be asked where `$n` is a column with a whole number and counts no rows.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_over(l: Lowering, q: Asked, part: Part, at: ByteSpan)
+    requires
+        is_over(part, 3),
+        stands_off(part, at),
+        forall|other: ByteSpan| #[trigger] q.totals.contains_key(other) ==> other == at,
+        l.outcomes.has("n"@),
+        !holds_enum(l, "n"@),
+        !counts_rows(l, children(part)[0]),
+        held(q, "n"@) is Int,
+        !q.typed.dom().contains("n"@),
+    ensures
+        test_ready(l, Ctx::Grouped, q, part, 1),
+{
+    let sides = children(part);
+    let (left, right) = (sides[0], sides[1]);
+    assert(is_smaller_than(left, part));
+    assert(is_smaller_than(right, part));
+    assert(stands_off(left, at) && stands_off(right, at));
+    assert(children(left).len() == 0 && children(right).len() == 0);
+    assert(ready(l, Ctx::Grouped, q, left, 2));
+    assert(ready(l, Ctx::Grouped, q, right, 2));
+    assert(value_in(q, left, 2, None) == held(q, "n"@));
+    assert(value_in(q, right, 2, None) == Value::Int(3));
+    assert(ready(l, Ctx::Grouped, q, part, 1));
+}
+
 /// `$e and $n > 3` can be asked where there is an event and `$n` has a whole number.
 proof fn lemma_both(l: Lowering, q: Asked, part: Part, at: ByteSpan)
     requires
@@ -207,25 +251,53 @@ proof fn lemma_both(l: Lowering, q: Asked, part: Part, at: ByteSpan)
     assert(is_smaller_than(there, part));
     assert(is_smaller_than(more, part));
     assert(stands_off(there, at) && stands_off(more, at));
-    assert(always_there(l, Ctx::Grouped, there));
-    assert(named_ready(l, Ctx::Grouped, q, there));
-    assert(test_ready(l, Ctx::Grouped, q, there, 1));
-    let sides = children(more);
-    let (left, right) = (sides[0], sides[1]);
-    assert(is_smaller_than(left, more));
-    assert(is_smaller_than(right, more));
-    assert(stands_off(left, at) && stands_off(right, at));
-    assert(children(left).len() == 0 && children(right).len() == 0);
-    assert(ready(l, Ctx::Grouped, q, left, 2));
-    assert(ready(l, Ctx::Grouped, q, right, 2));
-    assert(value_in(q, left, 2, None) == held(q, "n"@));
-    assert(value_in(q, right, 2, None) == Value::Int(3));
-    assert(ready(l, Ctx::Grouped, q, more, 1));
-    assert(test_ready(l, Ctx::Grouped, q, more, 1));
+    lemma_there(l, q, there, "e"@, at);
+    assert(!counts_rows(l, children(more)[0])) by {
+        assert(is_variable(children(more)[0], "n"@));
+        assert(counted_input(l, "n"@) is None);
+    }
+    lemma_over(l, q, more, at);
     assert(ready(l, Ctx::Grouped, q, part, 0));
 }
 
 // ---- One group
+/// What the variables hold after the line of the count.
+pub(super) proof fn lemma_held_first(ctx: Pages, g: Group, totals: Map<ByteSpan, Value>)
+    requires
+        ctx.query.outcome@.len() >= 1,
+        assigned(ctx.query.outcome@[0]) is Some,
+        name_in(ctx.query.outcome@[0]) == "n"@,
+        part_in(ctx.query.outcome@[0]).is matches Kind::Call(call) && call.name@ == "count"@,
+        totals_allowed(ctx, ctx.query.outcome@, 1, g, totals),
+    ensures
+        ({
+            let q = asked_at(group_asked(ctx, g, totals), ctx.query.outcome@, 1);
+            &&& held(q, "n"@) is Int
+            &&& q.totals == totals
+            &&& q.typed == first_of(g).held.typed
+            &&& q.counts == group_asked(ctx, g, totals).counts
+            &&& forall|at: ByteSpan| #[trigger]
+                totals.contains_key(at) ==> at == part_in(ctx.query.outcome@[0]).at
+        }),
+{
+    let lines = ctx.query.outcome@;
+    let q = group_asked(ctx, g, totals);
+    let now = lines.take(1);
+    assert(now.last() == lines[0]);
+    assert(now.drop_last() =~= lines.take(0));
+    assert(lines.take(0) =~= Seq::empty());
+    let of = part_in(lines[0]);
+    assert(assigned(lines[0])->0 == (name_in(lines[0]), of));
+    assert(totals.contains_key(of.at));
+    assert(totals[of.at] is Int) by {
+        reveal_strlit("count");
+        reveal_strlit("window.first");
+        reveal_strlit("window.last");
+        assert("count"@.len() == 5 && "window.first"@.len() == 12 && "window.last"@.len() == 11);
+    }
+    assert(value(asked_at(q, lines, 0), of, 0) == totals[of.at]);
+}
+
 /// What the variables hold after each line, where the count is `n`.
 proof fn lemma_held(ctx: Pages, g: Group, totals: Map<ByteSpan, Value>, k: int)
     requires
@@ -244,25 +316,13 @@ proof fn lemma_held(ctx: Pages, g: Group, totals: Map<ByteSpan, Value>, k: int)
     decreases k,
 {
     let lines = ctx.query.outcome@;
-    let q = group_asked(ctx, g, totals);
     let now = lines.take(k);
     assert(now.last() == lines[k - 1]);
     assert(now.drop_last() =~= lines.take(k - 1));
     lemma_names();
     assert(assigned(lines[k - 1]) is Some);
     if k == 1 {
-        assert(lines.take(0) =~= Seq::empty());
-        let of = part_in(lines[0]);
-        assert(assigned(lines[0])->0 == (name_in(lines[0]), of));
-        assert(totals.contains_key(of.at));
-        assert(totals[of.at] is Int) by {
-            reveal_strlit("count");
-            reveal_strlit("window.first");
-            reveal_strlit("window.last");
-            assert("count"@.len() == 5 && "window.first"@.len() == 12 && "window.last"@.len()
-                == 11);
-        }
-        assert(value(asked_at(q, lines, 0), of, 0) == totals[of.at]);
+        lemma_held_first(ctx, g, totals);
     } else {
         lemma_held(ctx, g, totals, k - 1);
         assert(name_in(lines[k - 1]) != "n"@) by {
@@ -377,7 +437,13 @@ proof fn lemma_condition(steps: Steps, ctx: Pages, g: Group, totals: Map<ByteSpa
 }
 
 /// The world is the pages' after a line as before it, whatever the aggregates are.
-proof fn lemma_env(l: Lowering, ctx: Pages, w: World, g: Group, totals: Map<ByteSpan, Value>)
+pub(super) proof fn lemma_env(
+    l: Lowering,
+    ctx: Pages,
+    w: World,
+    g: Group,
+    totals: Map<ByteSpan, Value>,
+)
     requires
         env_fits(l, group_asked(ctx, g, Map::empty()), w),
     ensures
@@ -555,9 +621,9 @@ proof fn lemma_can_ask(
     }
 }
 
-/// The row of a plain group shows what is asked of it.
+/// The row of a group with a text of `match` and one id for each row shows what is asked of it.
 #[verifier::spinoff_prover]
-proof fn lemma_steady(
+pub(super) proof fn lemma_steady_of(
     l: Lowering,
     ctx: Pages,
     names: Seq<Text>,
@@ -567,8 +633,12 @@ proof fn lemma_steady(
     t: Tuple,
 )
     requires
-        is_rule(ctx.query),
-        is_plain(ctx, g),
+        match_by(ctx.query).len() == 1,
+        ctx.query.outcome@.len() >= 1,
+        assigned(ctx.query.outcome@[0]) is Some,
+        part_in(ctx.query.outcome@[0]).is matches Kind::Call(call) && call.name@ == "count"@
+            && are_single(asked_values(ctx, g.members, call)),
+        g.values.len() == 1 && g.values[0] is Str,
         is_named(l, ctx, ctx.query.outcome@, 1, names, aggs, aims),
         shows_group(ctx, names, aggs, aims, g, t),
     ensures
@@ -599,6 +669,28 @@ proof fn lemma_steady(
     assert(is_told(ctx, g.members, aims[0], said[0]));
     assert(said[0] is Int);
     assert(value_at(t.row, aggs[0].name) == said[0]);
+}
+
+/// The row of a plain group shows what is asked of it.
+#[verifier::spinoff_prover]
+proof fn lemma_steady(
+    l: Lowering,
+    ctx: Pages,
+    names: Seq<Text>,
+    aggs: Seq<means::Aggregate>,
+    aims: Seq<Aim>,
+    g: Group,
+    t: Tuple,
+)
+    requires
+        is_rule(ctx.query),
+        is_plain(ctx, g),
+        is_named(l, ctx, ctx.query.outcome@, 1, names, aggs, aims),
+        shows_group(ctx, names, aggs, aims, g, t),
+    ensures
+        is_steady(l, ctx, ctx.query.outcome@, 1, g, t.row),
+{
+    lemma_steady_of(l, ctx, names, aggs, aims, g, t);
 }
 
 /// The premises about what is asked of the groups are met by the rule, wherever its groups are
