@@ -1318,13 +1318,31 @@ proof fn check_a_top_is_covered(
     ensures
         covers_stage(q, t, s),
 {
-    reveal_strlit("n");
-    reveal_strlit("m");
-    assert("n"@[0] != "m"@[0]);
-    reveal_with_fuel(found, 3);
-    assert(found(t.columns, "n"@) == Some(Type::Long));
-    assert(found(t.columns, "m"@) == Some(Type::Long));
-    assert(doubled("n"@) == "n"@ && doubled("m"@) == "m"@);
+    hide(covers_top);
+    lemma_two_keys(q, t, n, by, e, f);
+}
+
+/// So are their keys.
+#[verifier::spinoff_prover]
+proof fn lemma_two_keys(q: Asked, t: Tabled, n: Expr, by: Seq<Sort>, e: Expr, f: Expr)
+    requires
+        by.len() == 2 && by[0].by == Some(e) && by[1].by == Some(f),
+        written_count(n) == Some(3int),
+        is_name(e, "n"@) && is_name(f, "m"@),
+        t.columns == seq![("n"@, Type::Long), ("m"@, Type::Long)],
+        t.stored == Map::<Text, Text>::empty(),
+        forall|rows: Seq<Record>, i: int|
+            #![trigger rows[i], (t.may)(Ok(rows))]
+            (t.may)(Ok(rows)) && 0 <= i < rows.len() ==> column(Value::Map(rows[i]), "n"@) is Int
+                && column(Value::Map(rows[i]), "m"@) is Int && has_none(rows[i], 2),
+    ensures
+        covers_top(q, t, Some(n), by),
+{
+    hide(covered);
+    hide(can_key);
+    hide(found);
+    hide(doubled);
+    lemma_two_columns(t);
     let es = keys_of(by);
     assert(es =~= seq![e, f]);
     let none: Record = Seq::empty();
@@ -1332,8 +1350,8 @@ proof fn check_a_top_is_covered(
         assert forall|c: Text| #[trigger] found(t.columns, c) != Some(Type::Str) by {}
     }
     assert(covers_keys(on_row(q, t, none), es)) by {
-        assert(covered(on_row(q, t, none), e));
-        assert(covered(on_row(q, t, none), f));
+        lemma_a_name_covered(q, t, e, "n"@, none);
+        lemma_a_name_covered(q, t, f, "m"@, none);
     }
     assert forall|rows: Seq<Record>, i: int|
         (t.may)(Ok(rows)) && all_fit(q, t, rows) && 0 <= i < rows.len() implies can_order(
@@ -1342,11 +1360,38 @@ proof fn check_a_top_is_covered(
         es,
         #[trigger] rows[i],
     ) by {
-        let here = on_row(q, t, rows[i]);
-        assert(covered(here, e) && covered(here, f));
+        lemma_a_name_covered(q, t, e, "n"@, rows[i]);
+        lemma_a_name_covered(q, t, f, "m"@, rows[i]);
         lemma_a_name_can(q, t, e, "n"@, rows[i]);
         lemma_a_name_can(q, t, f, "m"@, rows[i]);
     }
+}
+
+/// The two columns, read.
+proof fn lemma_two_columns(t: Tabled)
+    requires
+        t.columns == seq![("n"@, Type::Long), ("m"@, Type::Long)],
+    ensures
+        found(t.columns, "n"@) == Some(Type::Long),
+        found(t.columns, "m"@) == Some(Type::Long),
+        doubled("n"@) == "n"@ && doubled("m"@) == "m"@,
+        forall|c: Text| #[trigger] found(t.columns, c) != Some(Type::Str),
+{
+    reveal_strlit("n");
+    reveal_strlit("m");
+    assert("n"@[0] != "m"@[0]);
+    reveal_with_fuel(found, 3);
+}
+
+/// The name of a column is covered.
+proof fn lemma_a_name_covered(q: Asked, t: Tabled, e: Expr, name: Text, row: Record)
+    requires
+        is_name(e, name),
+        found(t.columns, name) == Some(Type::Long),
+        doubled(name) == name,
+    ensures
+        covered(on_row(q, t, row), e),
+{
 }
 
 /// A column of whole numbers is a key.
