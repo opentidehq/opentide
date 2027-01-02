@@ -17,9 +17,7 @@ use crate::made::{argument_says, box_says, says_term};
 #[cfg(verus_keep_ghost)]
 use crate::told::fields::lemma_open_term_taken;
 #[cfg(verus_keep_ghost)]
-use crate::told::{
-    argument_gives, gives, lemma_box_gives, lemma_plain_gives, lemma_text_worth, second, worth,
-};
+use crate::told::{argument_gives, gives, lemma_box_gives, lemma_plain_gives, second, worth};
 use crate::words::{Depends, OnFailure, Repeats};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Env, Scope};
@@ -216,13 +214,10 @@ impl Column {
     )]
     pub fn term(&self) -> Term {
         if let Some(name) = &self.unsaid {
-            let text = Term::text(name);
-            proof_decl! { let ghost said = text; }
-            let mut of = Boxed::new(
-                "field",
-                Why::Unresolved,
-                vec![Argument::Of(text), Argument::Row],
-            );
+            let mut asks = "field ".to_owned();
+            asks.push_str(name);
+            proof! { assert(asks@ =~= meaning::asked_field(name@)); }
+            let mut of = Boxed::new(&asks, Why::Closed, vec![Argument::Row]);
             of.reads = Some(Depends::Args);
             of.same_answer = Some(Repeats::Always);
             of.on_failure = Some(OnFailure::Missing);
@@ -230,13 +225,11 @@ impl Column {
             let r = Term::boxed(of);
             proof! {
                 assert forall|w: World, at: Scope| admits(w.module, w.env) implies #[trigger] worth(w, r, at, raw(w.env, self.means(), at.row)) by {
-                    let args = seq![Value::Str(name@), Value::Map(visible(at.row))];
-                    lemma_text_worth(w, said, at, name@);
+                    let args = seq![Value::Map(visible(at.row))];
                     assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(w, x, at, raw(w.env, self.means(), at.row)) by {
                         let call = x->Opaque_0;
                         assert(box_says(asked, call));
                         assert(argument_says(asked.args@[0], call.args[0]));
-                        assert(argument_says(asked.args@[1], call.args[1]));
                         assert forall|i: int| 0 <= i < args.len() implies argument_gives(w, #[trigger] call.args[i], at, args[i]) by {}
                         lemma_box_gives(w, call, at, args);
                     }

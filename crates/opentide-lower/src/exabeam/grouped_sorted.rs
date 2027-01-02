@@ -188,6 +188,7 @@ pub open spec fn sorted_as(
     columns: Seq<Selected>,
     key: Seq<Value>,
     said: Seq<Value>,
+    grouped: Record,
     name: Seq<char>,
     v: Value,
 ) -> bool {
@@ -200,7 +201,7 @@ pub open spec fn sorted_as(
             0 <= j < keys.len() && lower((#[trigger] keys[j]).name) == lower(field.name) && v
                 == key[j]
     } else {
-        exists|row: Record| v == one(#[trigger] unsaid_value(e, lower(name), row))
+        v == one(unsaid_value(e, lower(name), grouped))
     }
 }
 
@@ -235,6 +236,7 @@ pub(super) proof fn lemma_sorted_counted(
             columns,
             key,
             said,
+            grouped,
             name,
             value_of(
                 row_alone(e, after),
@@ -311,6 +313,7 @@ pub(super) proof fn lemma_sorted_shown(
             columns,
             key,
             said,
+            grouped,
             name,
             value_of(
                 row_alone(e, after),
@@ -490,7 +493,7 @@ pub(super) proof fn lemma_sorted_beside(
         base.len() <= set.len(),
         forall|p: int| 0 <= p < base.len() ==> (#[trigger] set[p]).0@ != sort_name(n),
     ensures
-        sorted_as(e, q, keys, columns, key, said, name, value_of(row_alone(e, after), by)),
+        sorted_as(e, q, keys, columns, key, said, grouped, name, value_of(row_alone(e, after), by)),
 {
     let v = value_of(row_alone(e, after), by);
     let field = field_of(q, name);
@@ -544,7 +547,7 @@ pub(super) proof fn lemma_sorted(
         base.len() <= set.len(),
         forall|p: int| 0 <= p < base.len() ==> (#[trigger] set[p]).0@ != sort_name(n),
     ensures
-        sorted_as(e, q, keys, columns, key, said, name, value_of(row_alone(e, after), by)),
+        sorted_as(e, q, keys, columns, key, said, grouped, name, value_of(row_alone(e, after), by)),
 {
     assert forall|k: int| 0 <= k < out.len() && starts(name, "$"@) implies lower(
         (#[trigger] out[k]).0,
@@ -780,6 +783,21 @@ pub proof fn lemma_made_of_group(
         grouped,
         after.row,
     );
+    assert(results::has_key(s, k, before, members, keys, key, grouped)) by {
+        assert forall|j: int| 0 <= j < keys.len() implies results::is_shown_key(
+            s,
+            k,
+            before,
+            members,
+            keys,
+            j,
+            key[j],
+            one(column(Value::Map(grouped), (#[trigger] keys[j]).name)),
+        ) by {
+            lemma_column_there(grouped, keys[j].name);
+            assert(results::is_shown_key(s, k, before, members, keys, j, key[j], shown[j]));
+        }
+    }
     assert(results::names_of(q0, columns) == results::names_of(q, columns));
     assert forall|n: int| 0 <= n < fields.len() implies results::is_sorted_by(
         q0,
@@ -790,7 +808,7 @@ pub proof fn lemma_made_of_group(
             if results::is_among(keys, field) {
                 results::key_value(s, k, before, members, keys, key, field, v)
             } else {
-                results::not_handed_on(s, fields[n].0@, v)
+                results::not_handed_on(s, k, before, members, keys, key, fields[n].0@, v)
             },
         after.place[n],
     ) by {
@@ -819,7 +837,7 @@ pub proof fn lemma_made_of_group(
         );
         assert(field_of(q0, name) == field_of(q, name));
         let v = after.place[n];
-        assert(sorted_as(s.env, q, keys, columns, shown, said, name, v));
+        assert(sorted_as(s.env, q, keys, columns, shown, said, grouped, name, v));
         let field = field_of(q, name);
         assert((forall|i: int| !#[trigger] results::has_name(q, columns, i, name))
             && results::is_among(keys, field) ==> results::key_value(

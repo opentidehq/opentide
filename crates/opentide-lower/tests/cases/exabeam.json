@@ -4395,7 +4395,7 @@
   ],
   "environment": {
    "boxes": {
-    "field": {
+    "field bytes_in": {
      "else": null
     }
    }
@@ -4488,7 +4488,7 @@
   ],
   "environment": {
    "boxes": {
-    "field": {
+    "field bytes_in": {
      "else": null
     }
    }
@@ -5196,7 +5196,7 @@
   ],
   "environment": {
    "boxes": {
-    "field": {
+    "field user": {
      "else": null
     }
    }
@@ -5254,7 +5254,7 @@
   ],
   "environment": {
    "boxes": {
-    "field": {
+    "field user": {
      "else": null
     }
    }
@@ -7127,7 +7127,7 @@
   ],
   "environment": {
    "boxes": {
-    "field": {
+    "field host": {
      "else": null
     }
    }
@@ -7160,11 +7160,10 @@
   ],
   "environment": {
    "boxes": {
-    "field": {
+    "field host": {
      "cases": [
       {
        "args": [
-        "host",
         {
          "user": "joe",
          "n": 1
@@ -7174,7 +7173,6 @@
       },
       {
        "args": [
-        "host",
         {
          "user": "ann",
          "n": 1
@@ -7223,11 +7221,10 @@
   ],
   "environment": {
    "boxes": {
-    "field": {
+    "field host": {
      "cases": [
       {
        "args": [
-        "host",
         {
          "user": "joe",
          "n": 1
@@ -7237,7 +7234,6 @@
       },
       {
        "args": [
-        "host",
         {
          "user": "ann",
          "n": 1
@@ -7282,11 +7278,10 @@
   ],
   "environment": {
    "boxes": {
-    "field": {
+    "field bytes_in": {
      "cases": [
       {
        "args": [
-        "bytes_in",
         {
          "user": "joe",
          "n": 1
@@ -7296,7 +7291,6 @@
       },
       {
        "args": [
-        "bytes_in",
         {
          "user": "ann",
          "n": 1
@@ -7341,11 +7335,10 @@
   ],
   "environment": {
    "boxes": {
-    "field": {
+    "field bytes_in": {
      "cases": [
       {
        "args": [
-        "bytes_in",
         {
          "user": "joe",
          "n": 1
@@ -7355,7 +7348,6 @@
       },
       {
        "args": [
-        "bytes_in",
         {
          "user": "ann",
          "n": 1
@@ -7399,11 +7391,10 @@
   ],
   "environment": {
    "boxes": {
-    "field": {
+    "field host": {
      "cases": [
       {
        "args": [
-        "host",
         {
          "user": "joe",
          "n": 1
@@ -7413,7 +7404,6 @@
       },
       {
        "args": [
-        "host",
         {
          "user": "ann",
          "n": 1
@@ -7462,11 +7452,10 @@
   ],
   "environment": {
    "boxes": {
-    "field": {
+    "field n": {
      "cases": [
       {
        "args": [
-        "n",
         {
          "user": "joe",
          "host": "a",
@@ -7477,7 +7466,6 @@
       },
       {
        "args": [
-        "n",
         {
          "user": "ann",
          "host": "b",
@@ -7523,11 +7511,10 @@
   ],
   "environment": {
    "boxes": {
-    "field": {
+    "field host": {
      "cases": [
       {
        "args": [
-        "host",
         {
          "who": "joe"
         }
@@ -7536,7 +7523,6 @@
       },
       {
        "args": [
-        "host",
         {
          "who": "ann"
         }
@@ -7550,6 +7536,182 @@
   "rows": [
    {
     "who": "joe"
+   }
+  ]
+ },
+ {
+  "name": "every_column_and_one_that_groups_leave_out",
+  "query": "SELECT user, COUNT(*) AS n GROUP-BY user | SELECT *, host AS h",
+  "covers": [
+   "keyword::SELECT"
+  ],
+  "says": "hand",
+  "source": "no page says: Exabeam is asked with the row",
+  "events": [
+   {
+    "fields": {
+     "user": "joe",
+     "host": "a",
+     "bytes_in": 7
+    }
+   },
+   {
+    "fields": {
+     "user": "ann",
+     "host": "b",
+     "bytes_in": 3
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "field host": {
+     "cases": [
+      {
+       "args": [
+        {
+         "user": "joe",
+         "n": 1
+        }
+       ],
+       "gives": "a"
+      },
+      {
+       "args": [
+        {
+         "user": "ann",
+         "n": 1
+        }
+       ],
+       "gives": "b"
+      }
+     ]
+    },
+    "field h": {
+     "else": null
+    }
+   }
+  },
+  "rows": [
+   {
+    "user": "joe",
+    "n": 1,
+    "h": "a"
+   },
+   {
+    "user": "ann",
+    "n": 1,
+    "h": "b"
+   }
+  ]
+ },
+ {
+  "name": "an_extraction_of_a_field_that_groups_leave_out_asks_for_each_row",
+  "query": "SELECT user, COUNT(*) AS n GROUP-BY user | SELECT user, RGX_EXTRACT(host, \"(.*)\") AS h",
+  "covers": [
+   "keyword::SELECT"
+  ],
+  "says": "hand",
+  "source": "no page says: Exabeam is asked with the row",
+  "events": [
+   {
+    "fields": {
+     "user": "joe",
+     "host": "a",
+     "bytes_in": 7
+    }
+   },
+   {
+    "fields": {
+     "user": "ann",
+     "host": "b",
+     "bytes_in": 3
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "field host": {
+     "cases": [
+      {
+       "args": [
+        {
+         "user": "joe",
+         "n": 1
+        }
+       ],
+       "gives": "a"
+      },
+      {
+       "args": [
+        {
+         "user": "ann",
+         "n": 1
+        }
+       ],
+       "gives": "b"
+      }
+     ]
+    }
+   }
+  },
+  "rows": [
+   {
+    "user": "joe",
+    "h": "a"
+   },
+   {
+    "user": "ann",
+    "h": "b"
+   }
+  ]
+ },
+ {
+  "name": "two_rows_that_look_alike_have_one_answer",
+  "query": "SELECT COUNT(*) AS n GROUP-BY user | host:\"a\"",
+  "covers": [
+   "keyword::SELECT"
+  ],
+  "says": "hand",
+  "source": "no page says: Exabeam is asked with the row",
+  "events": [
+   {
+    "fields": {
+     "user": "joe",
+     "host": "a",
+     "bytes_in": 7
+    }
+   },
+   {
+    "fields": {
+     "user": "ann",
+     "host": "b",
+     "bytes_in": 3
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "field host": {
+     "cases": [
+      {
+       "args": [
+        {
+         "n": 1
+        }
+       ],
+       "gives": "a"
+      }
+     ]
+    }
+   }
+  },
+  "rows": [
+   {
+    "n": 1
+   },
+   {
+    "n": 1
    }
   ]
  },

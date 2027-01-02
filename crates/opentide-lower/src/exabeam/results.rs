@@ -838,9 +838,44 @@ pub open spec fn order_fields(of: Statement) -> Seq<(String, Option<bool>)> {
 }
 
 /// Whether a read of a field that a group does not hand on may give this. No page says
-/// what it does: Exabeam is asked, of some row.
-pub open spec fn not_handed_on(s: Setting, name: Text, v: Value) -> bool {
-    exists|row: Record| v == one(#[trigger] unsaid_value(s.env, lower(name), row))
+/// what it does: Exabeam is asked, with a row that has what the group is grouped by.
+pub open spec fn not_handed_on(
+    s: Setting,
+    k: Known,
+    rows: Seq<Row>,
+    members: Seq<int>,
+    keys: Seq<Named>,
+    of: Seq<Value>,
+    name: Text,
+    v: Value,
+) -> bool {
+    exists|row: Record|
+        has_key(s, k, rows, members, keys, of, row) && v == one(
+            #[trigger] unsaid_value(s.env, lower(name), row),
+        )
+}
+
+/// Whether a row has the value of each field that a group is grouped by.
+pub open spec fn has_key(
+    s: Setting,
+    k: Known,
+    rows: Seq<Row>,
+    members: Seq<int>,
+    keys: Seq<Named>,
+    of: Seq<Value>,
+    row: Record,
+) -> bool {
+    forall|j: int|
+        0 <= j < keys.len() ==> is_shown_key(
+            s,
+            k,
+            rows,
+            members,
+            keys,
+            j,
+            of[j],
+            one(column(Value::Map(row), (#[trigger] keys[j]).name)),
+        )
 }
 
 /// Whether a row is what a statement makes of one row that it reads: its columns, or
@@ -964,7 +999,7 @@ pub open spec fn is_made_of_group(
                         if is_among(keys, field) {
                             key_value(s, k, rows, members, keys, key, field, v)
                         } else {
-                            not_handed_on(s, fields[n].0@, v)
+                            not_handed_on(s, k, rows, members, keys, key, fields[n].0@, v)
                         },
                     after.place[n],
                 )

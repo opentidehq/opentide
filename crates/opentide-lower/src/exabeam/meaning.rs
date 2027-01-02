@@ -227,9 +227,16 @@ pub open spec fn field_of(q: Asked, name: Text) -> Named {
 }
 
 /// What a read of a field that the rows may not have gives in a row. No page says it, so
-/// Exabeam is asked, with the field and the row: it may differ from row to row.
+/// Exabeam is asked for the field, with the row: it may differ from row to row. Of two
+/// rows that look the same it is one question, and after an RGX_EXTRACT, which adds to the
+/// row, another than before it.
 pub open spec fn unsaid_value(e: Env, name: Text, row: Record) -> Value {
-    answer(e, "field"@, seq![Value::Str(name), Value::Map(visible(row))])
+    answer(e, asked_field(name), seq![Value::Map(visible(row))])
+}
+
+/// The name of the box that asks for a field that the rows may not have.
+pub open spec fn asked_field(name: Text) -> Text {
+    "field "@ + name
 }
 
 /// What an event has there.

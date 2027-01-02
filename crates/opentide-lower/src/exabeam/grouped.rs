@@ -943,8 +943,7 @@ mod tests {
     }
 
     /// A key that the result does not show is kept under a name of the module's own
-    /// to sort by; of a field that is not handed on Exabeam is asked, for
-    /// each group.
+    /// to sort by; for a field that is not handed on, Exabeam is asked about each group.
     #[test]
     fn a_sort_reads_a_key_that_is_not_shown() {
         let by_key = module("SELECT COUNT(*) AS n GROUP-BY user ORDER-BY user LIMIT 1");
@@ -956,9 +955,6 @@ mod tests {
         let maps = having(&gone, "node", "map");
         assert_eq!(maps.len(), 1);
         assert_eq!(maps[0]["set"][0][0], "$s0");
-        assert_eq!(
-            maps[0]["set"][0][1]["args"],
-            json!([{"const": "user"}, {"row": true}])
-        );
+        assert_eq!(maps[0]["set"][0][1]["box"], "field user");
     }
 }
