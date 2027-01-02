@@ -10,6 +10,8 @@
 #[cfg(verus_keep_ghost)]
 use super::super::super::keyed_test::{How, folding, mode_of};
 #[cfg(verus_keep_ghost)]
+use super::super::super::stages::read::joins::rows_given;
+#[cfg(verus_keep_ghost)]
 use super::super::super::stages::read::columns::switch;
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
@@ -634,6 +636,7 @@ proof fn lemma_marks_said(
 proof fn lemma_lookup(
     h: How,
     strict: bool,
+    nrows: nat,
     last: formal::Json,
     main: formal::Json,
     input: formal::Json,
@@ -687,11 +690,23 @@ proof fn lemma_lookup(
             s,
             behind(
                 may,
-                looked_up(file_rows(file), usual(h, fields, columns, strict), false, "_now"@, true),
+                looked_up(
+                    file_rows(file),
+                    usual(h, fields, columns, strict, nrows),
+                    false,
+                    "_now"@,
+                    true,
+                ),
             ),
         ),
 {
-    let stage = looked_up(file_rows(file), usual(h, fields, columns, strict), false, "_now"@, true);
+    let stage = looked_up(
+        file_rows(file),
+        usual(h, fields, columns, strict, nrows),
+        false,
+        "_now"@,
+        true,
+    );
     let mid = unmarked(s);
     assert(an_order(mid.by)) by {
         assert forall|g: Ground, a: Record, b: Record| #[trigger] (mid.by)(g, a, b) by {}
@@ -722,7 +737,7 @@ proof fn lemma_lookup(
             g,
             events,
             file,
-            usual(h, fields, columns, strict),
+            usual(h, fields, columns, strict, nrows),
             fields,
             columns,
             "_now"@,
@@ -755,6 +770,8 @@ proof fn lemma_lookup(
 proof fn lemma_says_unmatched(
     h: How,
     strict: bool,
+    nrows: nat,
+    array: bool,
     query: Text,
     before: Layout,
     call: Call,
@@ -766,7 +783,13 @@ proof fn lemma_says_unmatched(
 )
     requires
         h.mode is Glob ==> fields.len() == 1,
-        call.name@ == "match"@,
+        call.name@ == if array {
+            "matchAsArray"@
+        } else {
+            "match"@
+        },
+        array ==> h.mode is Exact && argument(args_of(call), "mode"@) is None,
+        rows_given(args_of(call), array) == Some(nrows),
         !call.stray,
         of_parameters(args_of(call), unmatched_parameters()),
         once_each(args_of(call)),
@@ -789,7 +812,13 @@ proof fn lemma_says_unmatched(
             before,
             call,
             depth,
-            looked_up(file_rows(file), usual(h, fields, columns, strict), false, "_now"@, true),
+            looked_up(
+                file_rows(file),
+                usual(h, fields, columns, strict, nrows),
+                false,
+                "_now"@,
+                true,
+            ),
             after,
         ),
 {
@@ -818,6 +847,8 @@ proof fn lemma_says_unmatched(
     reveal_strlit("ignoreCase");
     reveal_strlit("include");
     reveal_strlit("nrows");
+    reveal_strlit("matchAsArray");
+    reveal_strlit("max");
     reveal_strlit("strict");
     reveal_strlit("asArray");
     reveal_strlit("join");
@@ -829,7 +860,7 @@ proof fn lemma_says_unmatched(
     assert("match"@ != "selfJoinFilter"@) by {
         assert("match"@.len() != "selfJoinFilter"@.len());
     }
-    let others = seq!["table"@, "glob"@, "include"@, "nrows"@, "asArray"@];
+    let others = seq!["table"@, "glob"@, "include"@, "asArray"@];
     assert forall|k: int| 0 <= k < others.len() implies argument(
         args,
         #[trigger] others[k],
@@ -845,7 +876,6 @@ proof fn lemma_says_unmatched(
     assert(argument(args, others[1]) is None);
     assert(argument(args, others[2]) is None);
     assert(argument(args, others[3]) is None);
-    assert(argument(args, others[4]) is None);
     let parameters = seq![
         "column"@,
         "field"@,
@@ -864,31 +894,92 @@ proof fn lemma_says_unmatched(
         assert(three.contains(args[k].0));
         let j = choose|j: int| 0 <= j < three.len() && three[j] == args[k].0;
         assert(parameters[2] == three[0] && parameters[1] == three[1] && parameters[0] == three[2]
-            && parameters[7] == three[3] && parameters[5] == three[4] && parameters[9] == three[5]);
+            && parameters[7] == three[3] && parameters[5] == three[4] && parameters[9] == three[5]
+            && parameters[8] == three[6]);
     }
     assert(of_parameters(args, parameters));
+    if array {
+        // The parameters of `matchAsArray()`, which has no `mode`.
+        let listed = seq![
+            "asArray"@,
+            "column"@,
+            "field"@,
+            "file"@,
+            "table"@,
+            "ignoreCase"@,
+            "include"@,
+            "nrows"@,
+            "strict"@,
+        ];
+        assert forall|k: int| 0 <= k < args.len() implies listed.contains(
+            (#[trigger] args[k]).0,
+        ) by {
+            assert(three.contains(args[k].0));
+            let j = choose|j: int| 0 <= j < three.len() && three[j] == args[k].0;
+            if j == 3 {
+                lemma_not_absent(args, "mode"@, k);
+            }
+            assert(listed[3] == three[0] && listed[2] == three[1] && listed[1] == three[2]
+                && listed[5] == three[4] && listed[8] == three[5] && listed[7] == three[6]);
+        }
+        assert(of_parameters(args, listed));
+        assert("matchAsArray"@ != "join"@) by {
+            assert("matchAsArray"@.len() != "join"@.len());
+        }
+        assert("matchAsArray"@ != "selfJoinFilter"@) by {
+            assert("matchAsArray"@.len() != "selfJoinFilter"@.len());
+        }
+        assert("matchAsArray"@ != "match"@) by {
+            assert("matchAsArray"@.len() != "match"@.len());
+        }
+    }
     let rows = file_rows(file);
     assert(rows_tried(rows));
+    // A negated lookup is the same stage whether or not it would build an array.
+    let t = usual(h, fields, columns, strict, nrows);
+    assert(looked_up(rows, t, array, "_now"@, true) =~= looked_up(rows, t, false, "_now"@, true));
     reveal_with_fuel(super::super::super::stages::read::joins::match_says, 2);
     reveal_with_fuel(super::super::super::stages::read::joins::named_rows, 2);
 }
 
+/// An argument that is there is one the call has.
+proof fn lemma_not_absent(args: Seq<(Text, Arg)>, name: Text, k: int)
+    requires
+        argument(args, name) is None,
+        0 <= k < args.len(),
+        args[k].0 == name,
+    ensures
+        false,
+    decreases args.len(),
+{
+    if k > 0 && args[0].0 != name {
+        assert(args.skip(1)[k - 1] == args[k]);
+        lemma_not_absent(args.skip(1), name, k - 1);
+    }
+}
+
 /// The lookup of the usual form.
-pub open spec fn usual(h: How, fields: Seq<Text>, columns: Seq<Text>, strict: bool) -> Lookup {
+pub open spec fn usual(
+    h: How,
+    fields: Seq<Text>,
+    columns: Seq<Text>,
+    strict: bool,
+    nrows: nat,
+) -> Lookup {
     Lookup {
         fields: fields,
         columns: columns,
         mode: h.mode,
         ignore_case: h.ignore,
         include: Include::All,
-        nrows: match_rows(),
+        nrows: nrows,
         strict: strict,
     }
 }
 
 /// The parameters of the calls of this form.
 spec fn unmatched_parameters() -> Seq<Text> {
-    seq!["file"@, "field"@, "column"@, "mode"@, "ignoreCase"@, "strict"@]
+    seq!["file"@, "field"@, "column"@, "mode"@, "ignoreCase"@, "strict"@, "nrows"@]
 }
 
 /// Where no argument is of a parameter, it has none.
@@ -1043,6 +1134,97 @@ pub(super) proof fn lemma_first_row(
 }
 
 } // verus!
+/// The number that `nrows` asks for: "max" is 500, `matchAsArray()` has to be given one,
+/// up to 10, and `match()` has 1 without it.
+#[verus_spec(r =>
+    ensures
+        r matches Some(n) ==> rows_given(args_of(*call), array) == Some(n as nat),
+)]
+fn rows_written(call: &Call, array: bool) -> Option<u32> {
+    let Some(arg) = given(call, "nrows") else {
+        return if array { None } else { Some(1) };
+    };
+    let text = text_written(arg)?;
+    proof! { reveal_strlit("max"); }
+    if !array && text.as_str() == "max" {
+        return Some(500);
+    }
+    let most = if array { 10 } else { 500 };
+    let (_, n) = super::joined_args::number_written(call, "nrows", 1, most)?;
+    Some(n)
+}
+
+/// What a negated lookup of this module says: whether it is `matchAsArray()`, its mode and
+/// folding, how many rows, the file, the fields and the columns.
+type Negated<'a> = (bool, (bool, bool, bool), u32, &'a String, Vec<String>, Vec<String>);
+
+/// The words of a `!match()` or a `!matchAsArray()` of the form of this module.
+#[verus_spec(r =>
+    ensures
+        r matches Some((array, (cidr, glob, ignore), rows, file, fields, columns)) ==> {
+            &&& call.name@ == if array { "matchAsArray"@ } else { "match"@ }
+            &&& array ==> mode_of(cidr, glob) is Exact && argument(args_of(*call), "mode"@) is None
+            &&& glob ==> fields@.len() == 1
+            &&& rows_given(args_of(*call), array) == Some(rows as nat)
+            &&& !call.stray
+            &&& of_parameters(args_of(*call), unmatched_parameters())
+            &&& once_each(args_of(*call))
+            &&& argument(args_of(*call), "file"@) matches Some(a) && spelled(a) == Some(file@)
+            &&& names_given(args_of(*call), "field"@) == Some(texts_of(fields@))
+            &&& if argument(args_of(*call), "column"@) is Some {
+                names_given(args_of(*call), "column"@) == Some(texts_of(columns@))
+            } else {
+                texts_of(columns@) == texts_of(fields@)
+            }
+            &&& fields@.len() == columns@.len() > 0
+            &&& super::usual_words::mode_said(args_of(*call), mode_of(cidr, glob))
+            &&& switch(args_of(*call), "ignoreCase"@, false) == Some(ignore)
+            &&& switch(args_of(*call), "strict"@, true) is Some
+        },
+)]
+#[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+fn negated_asked(call: &Call) -> Option<Negated<'_>> {
+    let parameters = ["file", "field", "column", "mode", "ignoreCase", "strict", "nrows"];
+    // A negated `matchAsArray()` adds nothing, so it is the `!match()` of the same words.
+    let array = call.name.as_str() == "matchAsArray";
+    if (!array && call.name.as_str() != "match") || call.stray || !each_once(call, &parameters) {
+        return None;
+    }
+    let (cidr, glob, ignore) = super::usual_words::mode_written(call)?;
+    // `matchAsArray()` has no `mode`.
+    if array && given(call, "mode").is_some() {
+        return None;
+    }
+    // Which rows and how many make no difference to an event that none is for.
+    let rows = rows_written(call, array)?;
+    // `!match()` keeps the events without a row whatever `strict` says.
+    switched(call, "strict", true)?;
+    let file_arg = given(call, "file")?;
+    let file = text_written(file_arg)?;
+    given(call, "field")?;
+    let fields = names_written(call, "field")?;
+    let columns = if given(call, "column").is_some() {
+        names_written(call, "column")?
+    } else {
+        names_written(call, "field")?
+    };
+    // "mode=glob does not support multi-column matching" (functions-match).
+    if fields.is_empty() || columns.len() != fields.len() || (glob && fields.len() != 1) {
+        return None;
+    }
+    proof! {
+        reveal(super::usual_words::mode_said);
+        reveal_strlit("match");
+        reveal_strlit("matchAsArray");
+        assert(parameters@.map_values(|one: &str| one@) =~= seq!["file"@, "field"@, "column"@, "mode"@, "ignoreCase"@, "strict"@, "nrows"@]);
+        if argument(args_of(*call), "column"@) is None {
+            assert(names_given(args_of(*call), "field"@) == Some(texts_of(columns@)));
+            assert(names_given(args_of(*call), "field"@) == Some(texts_of(fields@)));
+        }
+    }
+    Some((array, (cidr, glob, ignore), rows, file, fields, columns))
+}
+
 #[verus_verify]
 impl Lowerer<'_> {
     /// The rows without a column under the name of the mark.
@@ -1248,46 +1430,15 @@ impl Lowerer<'_> {
             let ghost (query, depth, before) = (self.query@, self.depth as nat, flow.cols.layout());
             let ghost (was, plans, start) = (flow.may(), self.plans(), *flow);
         }
-        let parameters = ["file", "field", "column", "mode", "ignoreCase", "strict"];
-        if call.name.as_str() != "match"
-            || call.stray
-            || !each_once(call, &parameters)
-            || !flow.cols.sorted.is_empty()
-        {
-            return false;
-        }
-        let Some((cidr, glob, ignore)) = super::usual_words::mode_written(call) else {
+        let Some((_array, (cidr, glob, ignore), _rows, file, fields, columns)) = negated_asked(call)
+        else {
             return false;
         };
-        // `!match()` keeps the events without a row whatever `strict` says.
-        if switched(call, "strict", true).is_none() {
+        if !flow.cols.sorted.is_empty() {
             return false;
         }
+        proof_decl! { let ghost nrows = _rows as nat; }
         proof_decl! { let ghost strict = switch(args_of(*call), "strict"@, true)->0; }
-        let Some(file_arg) = given(call, "file") else {
-            return false;
-        };
-        let Some(file) = text_written(file_arg) else {
-            return false;
-        };
-        if given(call, "field").is_none() {
-            return false;
-        }
-        let Some(fields) = names_written(call, "field") else {
-            return false;
-        };
-        let columns = if given(call, "column").is_some() {
-            names_written(call, "column")
-        } else {
-            names_written(call, "field")
-        };
-        let Some(columns) = columns else {
-            return false;
-        };
-        // "mode=glob does not support multi-column matching" (functions-match).
-        if fields.is_empty() || columns.len() != fields.len() || (glob && fields.len() != 1) {
-            return false;
-        }
         if file.as_str().unicode_len() == 0
             || !all_named(&fields)
             || !all_named(&columns)
@@ -1321,7 +1472,7 @@ impl Lowerer<'_> {
         proof! {
             let (file_, field_, column) = (file@, texts_of(fields@), texts_of(columns@));
             let shape = start.shape(query);
-            let stage = looked_up(file_rows(file_), usual(h, field_, column, strict), false, "_now"@, true);
+            let stage = looked_up(file_rows(file_), usual(h, field_, column, strict, nrows), false, "_now"@, true);
             let last = flow.plan.formal();
             assert(self.plans() == plans);
             lemma_plans_vendors(*self);
@@ -1355,19 +1506,12 @@ impl Lowerer<'_> {
             lemma_marks_said(last, input, marked, none_found, keys, params_said);
             assert(row_found(true) == super::super::super::unmatched::mark());
             lemma_look_up(last, input, marked, plans, none_found, cond, file_, keys);
-            lemma_lookup(h, strict, last, main_plan, input, plans, shape, was, none_found, cond, file_, column, field_, keys);
+            lemma_lookup(h, strict, nrows, last, main_plan, input, plans, shape, was, none_found, cond, file_, column, field_, keys);
             flow.said@ = behind(was, stage);
             lemma_behind_closed(was, stage);
 
             // The stage is what the pages say of the call.
-            assert(parameters@.map_values(|one: &str| one@) =~= seq!["file"@, "field"@, "column"@, "mode"@, "ignoreCase"@, "strict"@]);
-            if argument(args_of(*call), "column"@) is None {
-                assert(names_given(args_of(*call), "field"@) == Some(texts_of(columns@)));
-                assert(names_given(args_of(*call), "field"@) == Some(texts_of(fields@)));
-                assert(column == field_);
-            }
-            reveal_strlit("match");
-            lemma_says_unmatched(h, strict, query, before, *call, depth, file_, field_, column, flow.cols.layout());
+            lemma_says_unmatched(h, strict, nrows, _array, query, before, *call, depth, file_, field_, column, flow.cols.layout());
         }
         true
     }
