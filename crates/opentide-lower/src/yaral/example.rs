@@ -60,26 +60,31 @@ use opentide_semantics::value::Text;
 verus! {
 
 /// Whether a part is a field of a variable.
-spec fn is_read(part: Part, var: &str) -> bool {
+pub(super) open spec fn is_read(part: Part, var: &str) -> bool {
     part.is matches Kind::Field(path) && path.known && path.of@ == var@
 }
 
-fn field(var: &str, a: &str, b: &str, at: ByteSpan) -> (r: Part)
+pub(super) fn field(var: &str, a: &str, b: &str, at: ByteSpan) -> (r: Part)
     ensures
         is_read(r, var),
+        r.at == at,
+        r.is matches Kind::Field(path) && path.known && path.of@ == var@ && path.steps@.len() == 2
+            && (path.steps@[0] matches Step::Name(x) && x@ == a@) && (
+        path.steps@[1] matches Step::Name(y) && y@ == b@),
 {
     let steps = vec![Step::Name(a.to_owned()), Step::Name(b.to_owned())];
     Part { at, is: Kind::Field(Path { of: var.to_owned(), steps, known: true }) }
 }
 
-fn variable(name: &str, at: ByteSpan) -> (r: Part)
+pub(super) fn variable(name: &str, at: ByteSpan) -> (r: Part)
     ensures
+        r.at == at,
         r.is matches Kind::Variable(x) && x@ == name@,
 {
     Part { at, is: Kind::Variable(name.to_owned()) }
 }
 
-fn compared(left: Part, sign: Sign, right: Part, at: ByteSpan) -> (r: Part)
+pub(super) fn compared(left: Part, sign: Sign, right: Part, at: ByteSpan) -> (r: Part)
     ensures
         r.at == at,
         r.is matches Kind::Compare(a, by, b, nocase) && *a == left && by == sign && *b == right
@@ -88,7 +93,7 @@ fn compared(left: Part, sign: Sign, right: Part, at: ByteSpan) -> (r: Part)
     Part { at, is: Kind::Compare(Box::new(left), sign, Box::new(right), false) }
 }
 
-fn line(at: ByteSpan, part: Part) -> (r: Line)
+pub(super) fn line(at: ByteSpan, part: Part) -> (r: Line)
     ensures
         r.at == at,
         r.says == Says::Part(part),

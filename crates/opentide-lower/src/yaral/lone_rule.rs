@@ -70,7 +70,7 @@ pub(super) open spec fn is_field(path: Path) -> bool {
 }
 
 /// Whether a line of `outcome` is this variable, `=` and an expression.
-spec fn gives(line: Line, name: Text) -> bool {
+pub(super) open spec fn gives(line: Line, name: Text) -> bool {
     &&& assigned(line) is Some
     &&& name_in(line) == name
     &&& line.says is Part
@@ -80,7 +80,7 @@ spec fn gives(line: Line, name: Text) -> bool {
 
 /// Whether a query is the rule: `host` is the field that is `$ip`, `kind` the one that is compared
 /// and `id` the one that is counted.
-pub(super) closed spec fn is_lone_rule(query: Query, host: Path, kind: Path, id: Path) -> bool {
+pub(super) open spec fn is_lone_rule(query: Query, host: Path, kind: Path, id: Path) -> bool {
     let lines = query.outcome@;
     let at = part_in(lines[0]).at;
     &&& is_field(host) && is_field(kind) && is_field(id)
@@ -514,6 +514,25 @@ proof fn lemma_none_read(query: Query, w: Want)
             assert(is_node(preorder(part)[k], fields, names));
         }
     }
+}
+
+/// So the rows of `$e` are those of events: no read names another source.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_rule_of_events(query: Query, host: Path, kind: Path, id: Path)
+    requires
+        is_lone_rule(query, host, kind, id),
+    ensures
+        !reads_root(query, "e"@, Root::Graph),
+        !reads_root(query, "e"@, Root::Detection),
+        !is_table("e"@),
+{
+    hide(is_lone_rule);
+    lemma_rule_trees(query, host, kind, id);
+    lemma_lone_rule(query, host, kind, id);
+    lemma_short_names();
+    lemma_none_read(query, Want::From("e"@, Root0::Graph));
+    lemma_none_read(query, Want::From("e"@, Root0::Detection));
+    lemma_root_read(query, "e"@);
 }
 
 /// No part of `outcome` or `condition` is counted but `$n`, which is none of `events`.

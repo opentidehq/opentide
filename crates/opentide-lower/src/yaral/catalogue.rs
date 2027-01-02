@@ -235,4 +235,21 @@ mod tests {
         );
         assert_eq!(zero_at(&nowhere(), true), Zero::Text);
     }
+
+    #[test]
+    fn the_fields_of_the_example_are_texts() {
+        // `lone_example::schema_told` asks this of the schema, which no proof reads.
+        let event = start_at(Root::Event);
+        for (message, name) in [
+            ("principal", "hostname"),
+            ("metadata", "product_name"),
+            ("metadata", "product_log_id"),
+        ] {
+            let (repeated, message) = field_of(&event, message);
+            assert!(!repeated, "{name}");
+            let (repeated, field) = field_of(&message, name);
+            assert!(!repeated, "{name}");
+            assert_eq!(zero_at(&field, false), Zero::Text, "{name}");
+        }
+    }
 }

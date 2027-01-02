@@ -133,6 +133,8 @@ mod lone_above;
 #[cfg(verus_keep_ghost)]
 mod lone_answers;
 #[cfg(verus_keep_ghost)]
+mod lone_example;
+#[cfg(verus_keep_ghost)]
 mod lone_fed;
 #[cfg(verus_keep_ghost)]
 mod lone_free;

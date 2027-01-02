@@ -77,7 +77,7 @@ pub(super) proof fn lemma_spread_has<A, B>(xs: Seq<A>, f: spec_fn(A) -> Seq<B>, 
 }
 
 /// Some things each once are the same things.
-proof fn lemma_once_has<T>(xs: Seq<T>, x: T)
+pub(super) proof fn lemma_once_has<T>(xs: Seq<T>, x: T)
     ensures
         once(xs).contains(x) <==> xs.contains(x),
     decreases xs.len(),
