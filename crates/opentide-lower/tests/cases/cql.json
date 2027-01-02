@@ -30205,5 +30205,34 @@
     "_min": 9007199254740992
    }
   ]
+ },
+ {
+  "name": "top() with max= reads a whole number above 2^53 exactly",
+  "query": "top(u, max=n, as=m)",
+  "covers": [
+   "function::top"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-top.html",
+  "events": [
+   {
+    "fields": {
+     "u": "a",
+     "n": "9007199254740992"
+    }
+   },
+   {
+    "fields": {
+     "u": "a",
+     "n": "9007199254740993"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "u": "a",
+    "m": 9007199254740993
+   }
+  ]
  }
 ]

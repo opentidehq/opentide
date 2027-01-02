@@ -1040,12 +1040,14 @@ impl Lowerer<'_> {
                 let Some(field) = field.literal().filter(|field| !field.is_empty()) else {
                     return self.box_call(call, flow, at);
                 };
-                let (read, _) = self.read(&field, &flow.cols, at);
-                let number = self.real_of_key(&read, at);
+                let (read, numeric) = self.read(&field, &flow.cols, at);
                 let agg = if column == "_sum" {
-                    Agg::Sum(number)
+                    Agg::Sum(self.real_of_key(&read, at))
+                } else if numeric {
+                    Agg::Max(read)
                 } else {
-                    Agg::Max(number)
+                    // A whole number stays exact, as for max().
+                    Agg::Max(self.number_of_key(&read, at))
                 };
                 let column = named(column);
                 let aggregate = Aggregate::new(&stored(&column), agg);
