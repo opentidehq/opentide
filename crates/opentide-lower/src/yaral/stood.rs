@@ -67,8 +67,8 @@ use super::members::{each_holds, lemma_key_equal, member_of, options_of, row_of_
 use super::paired::{Link, spine, vars_of};
 use super::parts::pointed;
 use super::query::{Events, Window, all_conjuncts, are_sorted, sorted_from};
-use super::sourced::sources_plain;
 use super::sorting::{Place, Sorting, among, filters_on, is_sorted, sorts};
+use super::sourced::sources_plain;
 use super::spans::Lie;
 use super::windowed::starts_some;
 use crate::made::says_plan;

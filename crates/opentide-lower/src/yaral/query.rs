@@ -37,6 +37,8 @@ use super::compare::swapped;
 use super::expr::only_told;
 use super::fields::{self, Raw, Source};
 #[cfg(verus_keep_ghost)]
+use super::fits::comes_from;
+#[cfg(verus_keep_ghost)]
 use super::given::{gives_field, used_told};
 #[cfg(verus_keep_ghost)]
 use super::keyed::{names_part, names_parts};
@@ -46,23 +48,21 @@ use super::lines::assigned;
 #[cfg(verus_keep_ghost)]
 use super::marked::{definitions_told, names_in};
 #[cfg(verus_keep_ghost)]
+use super::meaning::asked::From;
+#[cfg(verus_keep_ghost)]
 use super::meaning::stages::conditions::{forces, holds_without, stands_for};
+#[cfg(verus_keep_ghost)]
+use super::meaning::stages::reads::{from_of, is_table, table_var};
 use super::named::Named;
 use super::parts::parts_of;
 #[cfg(verus_keep_ghost)]
 use super::parts::{children, lemma_pointed_push, lemma_preorder, pointed, preorder};
 #[cfg(verus_keep_ghost)]
+use super::read_vars::{lemma_crossed, lemma_uses_wanted};
+#[cfg(verus_keep_ghost)]
 use super::shape::is_a_box;
 #[cfg(verus_keep_ghost)]
 use super::sorting::is_sorted;
-#[cfg(verus_keep_ghost)]
-use super::fits::comes_from;
-#[cfg(verus_keep_ghost)]
-use super::meaning::asked::From;
-#[cfg(verus_keep_ghost)]
-use super::meaning::stages::reads::{from_of, is_table, table_var};
-#[cfg(verus_keep_ghost)]
-use super::read_vars::{lemma_crossed, lemma_uses_wanted};
 #[cfg(verus_keep_ghost)]
 use super::sourced::{
     Want, all_shaped, from_found, from_one, inputs_sourced, is_pair, lemma_found_sources,
@@ -73,10 +73,11 @@ use super::sourced::{
 #[cfg(verus_keep_ghost)]
 use super::started::{
     all_differ, are_added, are_found, gives_name, groups_first, has_name, has_named, has_part,
-    is_found, is_named_by, is_sourced, is_taken, lemma_all_events, lemma_are_found, lemma_one_added,
-    lemma_one_found, lemma_one_named, lemma_one_sourced, lemma_same_sourced, line_assigns,
-    lines_assign, lines_cross, lines_name, match_names_one, may_name, names_apart, names_first,
-    names_input, names_one, names_told, no_stages, nothing_later, one_names, parts_name, reads_name, said_by,
+    is_found, is_named_by, is_sourced, is_taken, lemma_all_events, lemma_are_found,
+    lemma_one_added, lemma_one_found, lemma_one_named, lemma_one_sourced, lemma_same_sourced,
+    line_assigns, lines_assign, lines_cross, lines_name, match_names_one, may_name, names_apart,
+    names_first, names_input, names_one, names_told, no_stages, nothing_later, one_names,
+    parts_name, reads_name, said_by,
 };
 #[cfg(verus_keep_ghost)]
 use super::whole::{

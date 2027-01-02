@@ -7,7 +7,7 @@
 //!
 //! Only ghost code: a normal build has none of it.
 use opentide_semantics::value::Text;
-use opentide_yaral::reading::{Line, Kind, Part, Path, Query};
+use opentide_yaral::reading::{Kind, Line, Part, Path, Query};
 use vstd::prelude::*;
 
 use super::fields::{Input, Source};
@@ -16,10 +16,10 @@ use super::meaning::asked::{From, Root};
 use super::meaning::stages::reads::{
     Use, all_uses, crossed, from_of, is_table, parts_of, reading_parts, reads_root, table_var,
 };
-use super::parts::preorder;
+use super::parts::{children, lemma_preorder, preorder, preorders};
 use super::query::{Root0, source_named, without_signs};
 use super::read_vars::{has_use, lemma_uses_wanted, lists_plain};
-use super::started::{all_differ, is_found, is_sourced, said_by};
+use super::started::{all_differ, is_found, is_sourced, lemma_read_of, said_by};
 
 verus! {
 
@@ -63,10 +63,7 @@ pub(super) open spec fn use_wanted(u: Use, w: Want) -> bool {
 /// Whether a part is such a read itself.
 pub(super) open spec fn part_wanted(part: Part, w: Want) -> bool {
     match part.is {
-        Kind::Field(path) => use_wanted(
-            Use { var: path.of@, path: Some(path), listed: false },
-            w,
-        ),
+        Kind::Field(path) => use_wanted(Use { var: path.of@, path: Some(path), listed: false }, w),
         Kind::Column(table, _) => use_wanted(
             Use { var: table_var(table@), path: None, listed: false },
             w,
@@ -130,6 +127,33 @@ pub(super) proof fn lemma_one_more_wanted(parts: Seq<Part>, n: int)
         if one_wanted(parts, n + 1, w) {
             let k = choose|k: int| 0 <= k < n + 1 && part_wanted(#[trigger] parts[k], w);
             assert(k < n || k == n);
+        }
+    }
+}
+
+/// No read is wanted in a part that is none itself and has none right under it.
+pub(super) proof fn lemma_none_wanted(part: Part, w: Want)
+    requires
+        !part_wanted(part, w),
+        forall|i: int|
+            0 <= i < children(part).len() ==> !reads_wanted(#[trigger] children(part)[i], w),
+    ensures
+        !reads_wanted(part, w),
+{
+    lemma_preorder(part);
+    let all = preorder(part);
+    if reads_wanted(part, w) {
+        let k = choose|k: int| 0 <= k < all.len() && part_wanted(#[trigger] all[k], w);
+        if k > 0 {
+            assert(all[k] == preorders(children(part))[k - 1]);
+            lemma_read_of(children(part), k - 1);
+            let (i, n) = choose|i: int, n: int|
+                0 <= i < children(part).len() && 0 <= n < preorder(children(part)[i]).len()
+                    && #[trigger] preorder(children(part)[i])[n] == all[k];
+            assert(part_wanted(preorder(children(part)[i])[n], w));
+            assert(reads_wanted(children(part)[i], w));
+        } else {
+            assert(all[0] == part);
         }
     }
 }
@@ -302,10 +326,7 @@ pub(super) open spec fn names_found(
     found: Seq<(String, Option<Root0>)>,
 ) -> bool {
     forall|i: int|
-        0 <= i < names.len() ==> comes_from(
-            (#[trigger] names[i]).1,
-            from_found(found, names[i].0@),
-        )
+        0 <= i < names.len() ==> comes_from((#[trigger] names[i]).1, from_found(found, names[i].0@))
 }
 
 /// What one more found name changes, where its own source is `own`.
@@ -354,7 +375,8 @@ proof fn lemma_from_next(found: Seq<(String, Option<Root0>)>, n: int, own: Sourc
         v,
         root,
     ) by {
-        let k = choose|k: int| 0 <= k < now.len() && (#[trigger] now[k]).0@ == v && now[k].1 == root;
+        let k = choose|k: int|
+            0 <= k < now.len() && (#[trigger] now[k]).0@ == v && now[k].1 == root;
         assert(found[k] == now[k]);
     }
 }
@@ -463,9 +485,10 @@ proof fn lemma_prefix_named(path: Path)
 }
 
 /// So the meaning reads a variable as `graph.` or `detection.` where the code does.
-proof fn lemma_root_read(query: Query, v: Text)
+pub(super) proof fn lemma_root_read(query: Query, v: Text)
     requires
-        sources_plain(query),
+        lists_plain(query),
+        !has_use(all_uses(reading_parts(query) + parts_of(query.condition@)), Want::Misshapen),
         query.matched@.len() <= 1,
     ensures
         reads_root(query, v, Root::Graph) == query_wanted(query, Want::From(v, Root0::Graph)),
@@ -506,10 +529,7 @@ proof fn lemma_root_read(query: Query, v: Text)
         }
         if has_use(read, Want::From(v, Root0::Graph)) {
             let i = choose|i: int|
-                0 <= i < read.len() && use_wanted(
-                    #[trigger] read[i],
-                    Want::From(v, Root0::Graph),
-                );
+                0 <= i < read.len() && use_wanted(#[trigger] read[i], Want::From(v, Root0::Graph));
             assert(read[i].var == v);
         }
     }

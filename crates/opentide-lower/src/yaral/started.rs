@@ -787,7 +787,7 @@ proof fn lemma_input_from(inputs: Seq<Input>, v: Text, from: int)
 }
 
 /// A name in the parts of some parts is in those of one of them.
-proof fn lemma_read_of(parts: Seq<Part>, k: int)
+pub(super) proof fn lemma_read_of(parts: Seq<Part>, k: int)
     requires
         0 <= k < preorders(parts).len(),
     ensures

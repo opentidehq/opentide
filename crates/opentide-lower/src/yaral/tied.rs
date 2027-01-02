@@ -34,8 +34,8 @@ use super::ordinary::{
 use super::paired::{spine, vars_of};
 use super::plans::zeros_put;
 use super::query::{Read, are_sorted, has_joins, read_by};
-use super::sourced::{inputs_sourced, sources_plain};
 use super::read_rows::Reads;
+use super::sourced::{inputs_sourced, sources_plain};
 use super::started::{
     are_found, asks_each, groups_first, is_new, joins_some, keys_said, lemma_joins_plainly,
     lemma_names_read, lemma_none_absent, lemma_starts, nothing_later, outcomes_said,
@@ -304,11 +304,7 @@ pub(super) proof fn lemma_query_made<'a, 's, 'p>(
             assert(inputs_sourced(query, first.inputs@));
             assert forall|i: int| 0 <= i < join.l.inputs@.len() implies super::fits::comes_from(
                 (#[trigger] join.l.inputs@[i]).source,
-                super::meaning::stages::reads::from_of(
-                    query,
-                    Set::empty(),
-                    join.l.inputs@[i].var@,
-                ),
+                super::meaning::stages::reads::from_of(query, Set::empty(), join.l.inputs@[i].var@),
             ) by {
                 assert(input_grows(made.last.inputs@[i], join.l.inputs@[i]));
                 assert(made.last.inputs@[i].var == made.first.inputs@[i].var);

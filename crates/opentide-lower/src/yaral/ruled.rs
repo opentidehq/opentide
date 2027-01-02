@@ -130,12 +130,12 @@ use super::single::{
     lemma_lone_events, lemma_lone_windows, lone_all_given, lone_all_own, lone_given, lone_in,
     lone_lines,
 };
+use super::sourced::{inputs_sourced, sources_plain};
 use super::spans::Lie;
 use super::started::{
     asks_each, is_new, joins_some, keys_said, lemma_groups, lemma_named_apart, names_apart,
     names_plain, outcomes_said, starts_plainly,
 };
-use super::sourced::{inputs_sourced, sources_plain};
 use super::stood::{all_given, assigns, keeps_case, plain_lines, plain_query};
 use super::tail::After;
 use super::tied::{

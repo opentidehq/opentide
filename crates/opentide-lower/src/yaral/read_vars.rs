@@ -26,8 +26,8 @@ use super::parts::{
     preorders, values_of,
 };
 use super::sourced::{
-    Want, match_wanted, one_wanted, part_wanted, parts_wanted, query_wanted, reads_wanted,
-    use_wanted, lines_wanted,
+    Want, lines_wanted, match_wanted, one_wanted, part_wanted, parts_wanted, query_wanted,
+    reads_wanted, use_wanted,
 };
 use super::started::{
     are_found, is_of, joins_some, lines_cross, lines_name, match_names_one, names_input, names_one,
