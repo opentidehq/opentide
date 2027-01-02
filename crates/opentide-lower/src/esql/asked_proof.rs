@@ -25,7 +25,7 @@ use opentide_semantics::meaning::{
 };
 use opentide_semantics::module as means;
 use opentide_semantics::spelled::{lemma_arguments, nth_argument};
-use opentide_semantics::value::{Record, Text, Value, holds, over, own, value_at};
+use opentide_semantics::value::{Record, Text, Value, holds, one, over, own, value_at};
 use opentide_semantics::words::{BoxRows, Word};
 use vstd::prelude::*;
 
@@ -371,6 +371,69 @@ proof fn lemma_filled_columns(cols: Columns, names: Seq<Text>, name: Text)
     }
 }
 
+/// What the two know of a column after a command that sets some: `stages` has each where the
+/// row had it, and the lowering under its own name, both of one type. Every other is as it was.
+pub(super) open spec fn fills_at(
+    cols: Columns,
+    names: Seq<Text>,
+    meant: Columns,
+    after: Columns,
+    name: Text,
+) -> bool {
+    &&& meant.open == cols.open && meant.clock == cols.clock && meant.ecs == cols.ecs
+    &&& after.open == cols.open && after.clock == cols.clock && after.ecs == cols.ecs
+    &&& meant.known.contains_key(name) == (names.contains(name) || cols.known.contains_key(name))
+    &&& after.known.contains_key(name) == meant.known.contains_key(name)
+    &&& stored(meant, name) == stored(cols, name)
+    &&& if names.contains(name) {
+        &&& after.known[name].stored == doubled(name)
+        &&& meant.known[name].ty == after.known[name].ty
+        &&& meant.known[name].single == after.known[name].single
+    } else {
+        cols.known.contains_key(name) ==> meant.known[name] == cols.known[name] && after.known[name]
+            == cols.known[name]
+    }
+}
+
+/// The same of every name.
+pub(super) open spec fn fills(
+    cols: Columns,
+    names: Seq<Text>,
+    meant: Columns,
+    after: Columns,
+) -> bool {
+    forall|name: Text| #[trigger] fills_at(cols, names, meant, after, name)
+}
+
+/// What a row is made with, beside what `stages` says of it: the same up to a list of one,
+/// each value flat.
+pub(super) open spec fn says_same(
+    names: Seq<Text>,
+    said: spec_fn(Record) -> Value,
+    had: spec_fn(Record) -> Value,
+) -> bool {
+    forall|row: Record, i: int|
+        0 <= i < names.len() ==> flat(#[trigger] value_at(as_record(had(row)), names[i])) && one(
+            value_at(as_record(had(row)), names[i]),
+        ) == one(value_at(as_record(said(row)), names[i]))
+}
+
+/// What is said to hold no list holds none, of a row where the columns before hold what is
+/// said of them.
+pub(super) open spec fn singles_kept(
+    t: Told,
+    cols: Columns,
+    names: Seq<Text>,
+    after: Columns,
+    had: spec_fn(Record) -> Value,
+    row: Record,
+) -> bool {
+    tidy_row(cols, row) && singles_hold(asked(t, cols, row)) ==> forall|i: int|
+        0 <= i < names.len() && after.known[#[trigger] names[i]].single ==> !(one(
+            value_at(as_record(had(unsorted(row))), names[i]),
+        ) is List)
+}
+
 /// What `stages` makes of a row has under each name that the command sets what it is told,
 /// and the others as they were.
 proof fn lemma_filled_at(row: Record, cols: Columns, names: Seq<Text>, said: Record, name: Text)
@@ -449,43 +512,45 @@ proof fn lemma_told_at(row: Record, names: Seq<Text>, said: Record, s: Text)
 
 /// A row that the box filled reads as the one that `stages` filled.
 #[verifier::spinoff_prover]
-proof fn lemma_told_row(
+pub(super) proof fn lemma_told_row(
     t: Told,
     by: Turns,
     cols: Columns,
     names: Seq<Text>,
+    meant: Columns,
+    after: Columns,
     said: spec_fn(Record) -> Value,
+    had: spec_fn(Record) -> Value,
     row: Record,
 )
     requires
         apart(cols),
         named_turns(by),
-        forall|row: Record, i: int|
-            0 <= i < names.len() ==> flat(
-                value_at(as_record(#[trigger] said(row)), #[trigger] names[i]),
-            ),
+        fills(cols, names, meant, after),
+        says_same(names, said, had),
+        singles_kept(t, cols, names, after, had, row),
     ensures
         row_moves(
             t,
             by,
             cols,
-            with_unknown(cols, names),
-            filled_columns(cols, names),
+            meant,
+            after,
             |r: Record| filled(r, cols, names, as_record(said(r))),
-            told_row(names, said),
+            told_row(names, had),
             row,
         ),
-        tidy_row(cols, row) ==> tidy_row(filled_columns(cols, names), told_row(names, said)(row)),
+        tidy_row(cols, row) ==> tidy_row(after, told_row(names, had)(row)),
 {
     if tidy_row(cols, row) {
-        let (meant, after) = (with_unknown(cols, names), filled_columns(cols, names));
-        let of = as_record(said(unsorted(row)));
+        let of = as_record(had(unsorted(row)));
+        let meant_of = as_record(said(unsorted(row)));
         let set = told_columns(names, of);
         let made = over(row, set);
-        let sem = filled(unsorted(row), cols, names, of);
+        let sem = filled(unsorted(row), cols, names, meant_of);
         assert(flat_row(set)) by {
             assert forall|i: int| 0 <= i < set.len() implies flat((#[trigger] set[i]).1) by {
-                assert(flat(value_at(as_record(said(unsorted(row))), names[i])));
+                assert(flat(value_at(as_record(had(unsorted(row))), names[i])));
             }
         }
         lemma_over_flat(row, set);
@@ -523,14 +588,19 @@ proof fn lemma_told_row(
         assert forall|name: Text| #[trigger]
             known_to(after, name) && seen(meant, sem, name) == seen(after, own_row, name)
                 || !known_to(after, name) && value_at(own_row, doubled(name)) is Missing by {
-            lemma_filled_columns(cols, names, name);
+            assert(fills_at(cols, names, meant, after, name));
             lemma_stored_kinds(cols, name);
-            lemma_filled_at(unsorted(row), cols, names, of, name);
+            lemma_filled_at(unsorted(row), cols, names, meant_of, name);
             lemma_unsorted_at(made, stored(after, name));
             lemma_unsorted_at(made, doubled(name));
             lemma_unsorted_at(row, stored(cols, name));
             if names.contains(name) {
                 lemma_told_at(row, names, of, doubled(name));
+                let i = names.index_of(name);
+                assert(names[i] == name);
+                assert(one(value_at(as_record(had(unsorted(row))), names[i])) == one(
+                    value_at(meant_of, names[i]),
+                ));
             }
         }
         assert(row_stands(meant, sem, after, own_row));
@@ -539,7 +609,7 @@ proof fn lemma_told_row(
             made,
             #[trigger] doubled(name),
         ) is Missing by {
-            lemma_filled_columns(cols, names, name);
+            assert(fills_at(cols, names, meant, after, name));
         }
         assert(no_other(after, made));
         if singles_hold(asked(t, cols, row)) {
@@ -547,47 +617,58 @@ proof fn lemma_told_row(
                 asked(t, after, made),
                 name,
             ) is List) by {
-                lemma_filled_columns(cols, names, name);
-                assert(said_single(cols, name));
-                assert(!(read(asked(t, cols, row), name) is List));
-                lemma_flat_reads(made, stored(cols, name));
-                lemma_flat_reads(row, stored(cols, name));
+                assert(fills_at(cols, names, meant, after, name));
+                if names.contains(name) {
+                    let i = names.index_of(name);
+                    assert(names[i] == name);
+                    lemma_told_at(row, names, of, doubled(name));
+                    lemma_flat_reads(made, doubled(name));
+                } else {
+                    assert(said_single(cols, name));
+                    assert(!(read(asked(t, cols, row), name) is List));
+                    lemma_flat_reads(made, stored(cols, name));
+                    lemma_flat_reads(row, stored(cols, name));
+                }
             }
         }
     }
 }
 
 /// The columns after such a command are as `stages` knows them, and apart.
-proof fn lemma_filled_apart(cols: Columns, names: Seq<Text>)
+pub(super) proof fn lemma_filled_apart(
+    cols: Columns,
+    names: Seq<Text>,
+    meant: Columns,
+    after: Columns,
+)
     requires
         apart(cols),
+        fills(cols, names, meant, after),
     ensures
-        cols_stand(with_unknown(cols, names), filled_columns(cols, names)),
-        apart(filled_columns(cols, names)),
+        cols_stand(meant, after),
+        apart(after),
 {
-    let after = filled_columns(cols, names);
-    assert forall|name: Text| #[trigger] known_to(with_unknown(cols, names), name) implies known_to(
+    assert forall|name: Text| #[trigger] known_to(meant, name) implies known_to(after, name) by {
+        assert(fills_at(cols, names, meant, after, name));
+    }
+    assert forall|name: Text| #[trigger] known_to(after, name) implies super::fits::named_type(
+        meant,
+        name,
+    ) == super::fits::named_type(after, name) && said_single(meant, name) == said_single(
         after,
         name,
     ) by {
-        lemma_filled_columns(cols, names, name);
-    }
-    assert forall|name: Text| #[trigger] known_to(after, name) implies super::fits::named_type(
-        with_unknown(cols, names),
-        name,
-    ) == super::fits::named_type(after, name) && said_single(with_unknown(cols, names), name)
-        == said_single(after, name) by {
-        lemma_filled_columns(cols, names, name);
+        assert(fills_at(cols, names, meant, after, name));
     }
     assert forall|name: Text| after.known.contains_key(name) implies (
     #[trigger] after.known[name]).stored == doubled(name) || own(after.known[name].stored)
         && !is_own(after.known[name].stored) by {
-        lemma_filled_columns(cols, names, name);
+        assert(fills_at(cols, names, meant, after, name));
     }
     assert forall|a: Text, b: Text| #[trigger]
         stored(after, a) == #[trigger] stored(after, b) implies a == b by {
-        lemma_filled_columns(cols, names, a);
-        lemma_filled_columns(cols, names, b);
+        assert(fills_at(cols, names, meant, after, a));
+        assert(fills_at(cols, names, meant, after, b));
         lemma_stored_kinds(cols, a);
         lemma_stored_kinds(cols, b);
         lemma_doubled_one(a, b);
@@ -885,8 +966,6 @@ pub(super) proof fn lemma_gives_told(
 {
     let cols = cols_of(l.env);
     let (meant, after) = (with_unknown(cols, names), filled_columns(cols, names));
-    let made = told_row(names, said);
-    let sem = |r: Record| filled(r, cols, names, as_record(said(r)));
     lemma_gives_more(input, h, more, cols, series, turned(by, may));
     lemma_parts_more(input, h, more, cols, parts);
     lemma_box_remakes(
@@ -902,16 +981,113 @@ pub(super) proof fn lemma_gives_told(
         series,
         turned(by, may),
     );
+    assert(says_same(names, said, said)) by {
+        reveal(answers_rows);
+    }
+    assert(fills(cols, names, meant, after)) by {
+        assert forall|name: Text| #[trigger] fills_at(cols, names, meant, after, name) by {
+            lemma_filled_columns(cols, names, name);
+        }
+    }
+    assert forall|row: Record| #[trigger] singles_kept(h.t, cols, names, after, said, row) by {
+        assert forall|i: int|
+            0 <= i < names.len() implies !after.known[#[trigger] names[i]].single by {
+            lemma_filled_columns(cols, names, names[i]);
+        }
+    }
+    assert forall|before: Flow, out: Flow|
+        before.cols == cols && columns_filled(
+            said,
+            names,
+            meant,
+            before,
+            out,
+        ) implies #[trigger] step(before, out) by {
+        assert(step(before, out) == columns_command(said, Some(names), before, out) || before.cols
+            != cols_of(l.env));
+        let set = Some(names);
+        assert(out.rows =~= before.rows.map_values(
+            |r: Tuple|
+                of_events(
+                    r,
+                    match set {
+                        Some(names) => filled(r.row, before.cols, names, as_record(said(r.row))),
+                        None => over(r.row, as_record(said(r.row))),
+                    },
+                ),
+        ));
+    }
+    lemma_gives_filled(
+        input,
+        node,
+        names,
+        cols,
+        meant,
+        after,
+        said,
+        said,
+        step,
+        more,
+        series,
+        by,
+        may,
+    );
+}
+
+/// Each row with the columns that a command sets, known so.
+pub(super) open spec fn columns_filled(
+    said: spec_fn(Record) -> Value,
+    names: Seq<Text>,
+    meant: Columns,
+    before: Flow,
+    after: Flow,
+) -> bool {
+    &&& after.cols == meant
+    &&& after.series == before.series
+    &&& after.rows == before.rows.map_values(
+        |r: Tuple| of_events(r, filled(r.row, before.cols, names, as_record(said(r.row)))),
+    )
+}
+
+/// A plan that gives each row the columns of a command, under their own names, gives what
+/// the command gives.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_gives_filled(
+    input: Json,
+    node: Json,
+    names: Seq<Text>,
+    cols: Columns,
+    meant: Columns,
+    after: Columns,
+    said: spec_fn(Record) -> Value,
+    had: spec_fn(Record) -> Value,
+    step: spec_fn(Flow, Flow) -> bool,
+    h: How,
+    series: bool,
+    by: Turns,
+    may: spec_fn(Flow) -> bool,
+)
+    requires
+        gives(input, h, cols, series, turned(by, may)),
+        tidy(input, h, cols),
+        named_turns(by),
+        remakes(input, node, h, told_row(names, had)),
+        fills(cols, names, meant, after),
+        says_same(names, said, had),
+        forall|row: Record| #[trigger] singles_kept(h.t, cols, names, after, had, row),
+        forall|before: Flow, out: Flow|
+            before.cols == cols && columns_filled(said, names, meant, before, out)
+                ==> #[trigger] step(before, out),
+    ensures
+        gives(node, h, after, series, turned(by, then(may, standing(step)))),
+        tidy(node, h, after),
+{
+    let made = told_row(names, had);
+    let sem = |r: Record| filled(r, cols, names, as_record(said(r)));
     assert(apart(cols)) by {
         reveal(tidy);
     }
-    lemma_filled_apart(cols, names);
-    assert(forall|row: Record, i: int|
-        0 <= i < names.len() ==> flat(
-            value_at(as_record(#[trigger] said(row)), #[trigger] names[i]),
-        )) by {
-        reveal(answers_rows);
-    }
+    lemma_filled_apart(cols, names, meant, after);
     assert forall|row: Record| true implies #[trigger] row_moves(
         h.t,
         by,
@@ -922,15 +1098,17 @@ pub(super) proof fn lemma_gives_told(
         made,
         row,
     ) by {
-        lemma_told_row(h.t, by, cols, names, said, row);
+        assert(singles_kept(h.t, cols, names, after, had, row));
+        lemma_told_row(h.t, by, cols, names, meant, after, said, had, row);
     }
     assert forall|row: Record| #[trigger] tidy_row(cols, row) implies tidy_row(
         after,
         made(row),
     ) by {
-        lemma_told_row(h.t, by, cols, names, said, row);
+        assert(singles_kept(h.t, cols, names, after, had, row));
+        lemma_told_row(h.t, by, cols, names, meant, after, said, had, row);
     }
-    lemma_tidy_remade(input, node, made, more, cols, after);
+    lemma_tidy_remade(input, node, made, h, cols, after);
     assert forall|rows: Table| #[trigger]
         step(
             Flow { cols, rows, series },
@@ -938,32 +1116,12 @@ pub(super) proof fn lemma_gives_told(
         ) by {
         let before = Flow { cols, rows, series };
         let out = Flow { cols: meant, rows: super::columns_proof::each_meant(sem, rows), series };
-        assert(columns_command(said, Some(names), before, out)) by {
-            let set = Some(names);
-            let each = |r: Tuple|
-                of_events(
-                    r,
-                    match set {
-                        Some(names) => filled(r.row, before.cols, names, as_record(said(r.row))),
-                        None => over(r.row, as_record(said(r.row))),
-                    },
-                );
-            assert forall|i: int| 0 <= i < rows.len() implies out.rows[i] == #[trigger] each(
-                rows[i],
-            ) by {
-                assert(sem(rows[i].row) == filled(
-                    rows[i].row,
-                    cols,
-                    names,
-                    as_record(said(rows[i].row)),
-                ));
-            }
-            assert(out.rows =~= before.rows.map_values(each));
-        }
-        assert(step(before, out) == columns_command(said, Some(names), before, out) || before.cols
-            != cols_of(l.env));
+        assert(out.rows =~= before.rows.map_values(
+            |r: Tuple| of_events(r, filled(r.row, before.cols, names, as_record(said(r.row)))),
+        ));
+        assert(columns_filled(said, names, meant, before, out));
     }
-    lemma_gives_remade(input, node, made, more, cols, meant, after, series, by, sem, step, may);
+    lemma_gives_remade(input, node, made, h, cols, meant, after, series, by, sem, step, may);
 }
 
 // SAMPLE --------------------------------------------------------------------------------------
