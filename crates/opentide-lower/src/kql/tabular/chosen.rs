@@ -2,7 +2,6 @@
 //! proved (#5243). What the proof is said of is in `kql::projected`.
 //!
 //! Verus: pending #5243
-
 use vstd::prelude::*;
 
 use super::reads;
@@ -137,6 +136,7 @@ impl Kql<'_> {
             all_own(of@),
         ensures
             walks_project(*old(self), table, *final(self), r, of@),
+        decreases of@,
     )]
     pub(super) fn chosen(&mut self, table: Table, of: &[Item]) -> Table {
         proof_decl! { let ghost was = table; }

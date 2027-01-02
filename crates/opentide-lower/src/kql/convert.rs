@@ -1631,6 +1631,7 @@ pub(super) fn member(of: Term, name: Term) -> Term {
 // unproved(pending #5243)
 /// A column as the values of a list: converted where its type is another than
 /// the tested value's. A null stays none, also as a text.
+#[verus_verify(external_body)]
 pub(super) fn column(profile: &Profile, name: &str, ty: Type, to: Option<Type>) -> (Term, Type) {
     let field = Term::field(name, None);
     let Some(to) = to.filter(|to| converts(ty, *to)) else {
@@ -1642,6 +1643,8 @@ pub(super) fn column(profile: &Profile, name: &str, ty: Type, to: Option<Type>) 
 }
 
 /// The aggregate that makes a list of a column's values.
+// unproved(pending #5243): a member of another type
+#[verus_verify(external_body)]
 pub(super) fn set_of(name: &str, of: Term, ty: Type) -> Aggregate {
     let of = Aggregate::new(name, Agg::Set(of));
     if ty.is_loose() {

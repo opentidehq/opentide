@@ -39,7 +39,7 @@ use super::meaning::tables::finds::{searched, searched_name, tags};
 #[cfg(verus_keep_ghost)]
 use super::meaning::tables::named::items_of;
 use super::meaning::tables::rows::{
-    Rows, events_of, exactly, has_column, in_any_order, in_order_of, reorders,
+    Rows, any_order, events_of, exactly, has_column, in_any_order, in_order_of, reorders,
 };
 use super::meaning::tables::shapes::{item_types, shape_step};
 use super::meaning::tables::{
@@ -47,7 +47,7 @@ use super::meaning::tables::{
     on_row, own_kept, part_columns, source, staged, step, tabled, texts_kept, unbound,
     with_suffixed, workspace, workspace_columns,
 };
-use super::meaning::{Asked, Bound, Tabled, found, kept_as, outside};
+use super::meaning::{Asked, Bound, Tabled, found, kept_as, loose, outside};
 #[cfg(verus_keep_ghost)]
 use super::printed::{covers_print, lemma_print_shape, printable};
 use super::projected::lemma_made_columns;
@@ -84,6 +84,8 @@ use crate::told::{
     gives as term_gives, lemma_all_stay, lemma_plain_gives, lemma_text_worth, worth,
 };
 
+#[cfg(verus_keep_ghost)]
+use super::frame::goes_with;
 verus! {
 
 // ------------------------------------------------------------------ what the lowering knows
@@ -145,52 +147,252 @@ pub(in crate::kql) open spec fn remembers(
     forall|i: int| 0 <= i < made.len() ==> is_kept_so(named, q, #[trigger] made[i])
 }
 
-/// Whether a meaning is asked with what the lowering knows.
-pub(in crate::kql) open spec fn knows(k: Kql, q: Asked) -> bool {
-    &&& remembers(k.s.named(), k.made@, q)
-    &&& q.rows == k.s.follows().says().rows
-    &&& q.names == names_of_query(k.names)
-    &&& k.ordered == order_is_read(q.names)
-    &&& q.fields == own_fields(hunts(k.catalog))
-    &&& forall|name: Text| #[trigger] (q.catalog)(name) == catalog_says(k.catalog, name)
-    &&& forall|name: Text| #[trigger] (q.listed)(name) == catalog_lists(k.catalog, name)
-    &&& q.spelled == spelled_of(k.told)
-    &&& q.told == names_of_query(k.told)
-    &&& given_everywhere(k.given@, q.given, q)
+/// Whether each body that the reader of the theorem gives as covered is so: it sorts
+/// nothing and its pipeline is covered. Asked of [`unbound`], which is the same wherever in
+/// a query a meaning is asked.
+#[verifier::opaque]
+pub(in crate::kql) open spec fn sound(u: Asked) -> bool {
+    forall|given: Map<nat, Bound>, t: Tabular| #[trigger]
+        (u.reads)(given, t) ==> reads_well(Asked { given, ..u }, t)
 }
 
-/// What it knows it knows still, once more plans have names.
+/// Whether the first column of a pipeline may be read in an expression: the pipeline is
+/// covered and sorts nothing, no parameter of a function with a value is at hand, its rows may
+/// come in any order, since the engine picks any of several, and its first column is known, of
+/// one type, and among the names of the query where it is a `string`. Of a `dynamic` column a
+/// list of one value would be that value.
+pub(in crate::kql) open spec fn reads_well(q: Asked, t: Tabular) -> bool {
+    let u = piped(q, t);
+    &&& !super::sorted::sorts(t.stages@)
+    &&& covers_tabular(q, t)
+    &&& gives_no_value(q.given)
+    &&& any_order(u)
+    &&& !u.untold
+    &&& u.columns.len() > 0
+    &&& !loose(u.columns[0].1)
+    &&& doubled(u.columns[0].0) == u.columns[0].0
+    &&& u.columns[0].1 == Type::Str ==> q.names.contains(u.columns[0].0)
+}
+
+/// Whether no number of the query stands for a value.
+pub(in crate::kql) open spec fn gives_no_value(given: Map<nat, Bound>) -> bool {
+    forall|n: nat| #[trigger] given.dom().contains(n) ==> !(given[n] is Value)
+}
+
+/// What the walk of a pipeline that an expression reads promises, where it had room: the walk
+/// of the expression goes on, and the plan gives what the pipeline means outside of any row.
+pub(in crate::kql) open spec fn walks_body(before: Kql, after: Kql, r: Table, of: Tabular) -> bool {
+    forall|q: Asked, w: World|
+        #![trigger at_hand(hand(before), unbound(q)), sees(q, w)]
+        at_hand(hand(before), unbound(q)) && sees(q, w) && gives_no_value(q.given)
+            && covers_tabular(outside(q), of) ==> {
+            let u = piped(outside(q), of);
+            &&& goes_with(unbound(q), before, after)
+            &&& u.columns == known(r.columns@)
+            &&& u.stored == Map::<Text, Text>::empty()
+            &&& r.order@.len() == 0
+            &&& gives(r.plan.formal(), after.s.named(), outside(q), u)
+        }
+}
+
+/// What the tables of a query are read by, as a walk holds it: the plans with a name, the
+/// tables of `let`s that are made, the names, whether their order is read, the catalogue and
+/// the rows of the profile.
+pub(in crate::kql) type Hand = (
+    Seq<(Text, formal::Json)>,
+    Seq<(usize, Made)>,
+    BTreeSet<String>,
+    bool,
+    CatalogRef,
+    crate::profile::RowsSay,
+    BTreeSet<String>,
+);
+
+/// That of a walk.
+pub(in crate::kql) open spec fn hand(k: Kql) -> Hand {
+    (k.s.named(), k.made@, *k.names, k.ordered, *k.catalog, k.s.follows().says().rows, *k.told)
+}
+
+/// Whether what a walk holds is what a query, asked as [`unbound`], has of its tables: all
+/// that [`knows`] asks but the parameters. An expression is asked with it, so that a
+/// `toscalar` in it may read a table.
+#[verifier::opaque]
+pub(in crate::kql) open spec fn at_hand(h: Hand, u: Asked) -> bool {
+    &&& sound(u)
+    &&& remembers(h.0, h.1, u)
+    &&& u.rows == h.5
+    &&& u.names == names_of_query(h.2)
+    &&& h.3 == order_is_read(u.names)
+    &&& u.fields == own_fields(hunts(h.4))
+    &&& forall|name: Text| #[trigger] (u.catalog)(name) == catalog_says(h.4, name)
+    &&& forall|name: Text| #[trigger] (u.listed)(name) == catalog_lists(h.4, name)
+    &&& u.spelled == spelled_of(h.6)
+    &&& u.told == names_of_query(h.6)
+}
+
+/// A walk that knows what a meaning is asked with has it at hand.
+pub(in crate::kql) proof fn lemma_at_hand(k: Kql, q: Asked)
+    requires
+        knows(k, q),
+    ensures
+        at_hand(hand(k), unbound(q)),
+{
+    reveal(at_hand);
+    lemma_remembers_alike(k.s.named(), k.made@, q, unbound(q));
+    let u = unbound(q);
+    assert forall|name: Text| #[trigger] (u.catalog)(name) == catalog_says(*k.catalog, name) by {
+        assert((q.catalog)(name) == catalog_says(*k.catalog, name));
+    }
+    assert forall|name: Text| #[trigger] (u.listed)(name) == catalog_lists(*k.catalog, name) by {
+        assert((q.listed)(name) == catalog_lists(*k.catalog, name));
+    }
+}
+
+/// The other way, with the parameters.
+pub(in crate::kql) proof fn lemma_knows_at_hand(k: Kql, q: Asked)
+    requires
+        at_hand(hand(k), unbound(q)),
+        given_everywhere(k.given@, q.given, q, k.s.named()),
+    ensures
+        knows(k, q),
+{
+    reveal(at_hand);
+    lemma_remembers_alike(k.s.named(), k.made@, unbound(q), q);
+    let u = unbound(q);
+    assert forall|name: Text| #[trigger] (q.catalog)(name) == catalog_says(*k.catalog, name) by {
+        assert((u.catalog)(name) == catalog_says(*k.catalog, name));
+    }
+    assert forall|name: Text| #[trigger] (q.listed)(name) == catalog_lists(*k.catalog, name) by {
+        assert((u.listed)(name) == catalog_lists(*k.catalog, name));
+    }
+}
+
+/// What is at hand is so still once more plans have names.
+pub(in crate::kql) proof fn lemma_hand_on(was: Hand, is: Hand, u: Asked)
+    requires
+        at_hand(was, u),
+        extends(was.0, is.0),
+        is == (is.0, was.1, was.2, was.3, was.4, was.5, was.6),
+    ensures
+        at_hand(is, u),
+{
+    reveal(at_hand);
+    lemma_remembers_on(was.0, is.0, was.1, u);
+}
+
+/// A step that only gives more plans names keeps whatever was at hand.
+pub(in crate::kql) proof fn lemma_hand_kept(before: Kql, after: Kql)
+    requires
+        extends(before.s.named(), after.s.named()),
+        after.s.follows() == before.s.follows(),
+        after.made@ == before.made@,
+        after.names == before.names,
+        after.told == before.told,
+        after.ordered == before.ordered,
+        after.catalog == before.catalog,
+    ensures
+        super::frame::keeps_hand(before, after),
+{
+    assert forall|u: Asked| at_hand(hand(before), u) implies #[trigger] at_hand(hand(after), u) by {
+        lemma_hand_on(hand(before), hand(after), u);
+    }
+}
+
+/// What was at hand before a body was walked is at hand after it: by the names, catalogue and
+/// order of before, with the tables that the walk of the body made, or none of them.
+pub(in crate::kql) proof fn lemma_hand_back(before: Kql, done: Kql, after: Kql, u: Asked)
+    requires
+        at_hand(hand(before), u),
+        at_hand(hand(done), u),
+        after.made@.len() == 0 || after.made@ == done.made@,
+        after.s.named() == done.s.named(),
+        after.s.follows() == before.s.follows(),
+        after.names == before.names,
+        after.told == before.told,
+        after.ordered == before.ordered,
+        after.catalog == before.catalog,
+    ensures
+        at_hand(hand(after), u),
+{
+    reveal(at_hand);
+    reveal(remembers);
+}
+
+/// Where the reader gives no body, that holds: so the theorem says what it did of a query
+/// that reads no table in an expression.
+proof fn check_no_body_is_sound(q: Asked)
+    requires
+        forall|given: Map<nat, Bound>, t: Tabular| !#[trigger] (q.reads)(given, t),
+    ensures
+        sound(q),
+        sound(unbound(q)),
+{
+    reveal(sound);
+}
+
+/// Whether a meaning is asked with what the lowering knows.
+pub(in crate::kql) open spec fn knows(k: Kql, q: Asked) -> bool {
+    &&& sound(unbound(q))
+    &&& remembers(k.s.named(), k.made@, q)
+    &&& q.rows == k.s.follows().says().rows
+    &&& q.names == names_of_query(*k.names)
+    &&& k.ordered == order_is_read(q.names)
+    &&& q.fields == own_fields(hunts(*k.catalog))
+    &&& forall|name: Text| #[trigger] (q.catalog)(name) == catalog_says(*k.catalog, name)
+    &&& forall|name: Text| #[trigger] (q.listed)(name) == catalog_lists(*k.catalog, name)
+    &&& q.spelled == spelled_of(*k.told)
+    &&& q.told == names_of_query(*k.told)
+    &&& given_everywhere(k.given@, q.given, q, k.s.named())
+}
+
+/// The tables that are made are what they were, once more plans have names.
+proof fn lemma_remembers_on(
+    was: Seq<(Text, formal::Json)>,
+    is: Seq<(Text, formal::Json)>,
+    made: Seq<(usize, Made)>,
+    q: Asked,
+)
+    requires
+        remembers(was, made, q),
+        extends(was, is),
+    ensures
+        remembers(is, made, q),
+{
+    reveal(remembers);
+    assert forall|i: int| 0 <= i < made.len() implies is_kept_so(is, q, #[trigger] made[i]) by {
+        assert(is_kept_so(was, q, made[i]));
+        let t = let_table(q, q.lets[made[i].0 as int]);
+        assert forall|j: formal::Json| #[trigger] refers(j, made[i].1.plan@) implies gives(
+            j,
+            is,
+            q,
+            t,
+        ) by {
+            lemma_more_named(j, was, is, q, t);
+        }
+    }
+}
+
+/// What it knows it knows still, once more plans have names and more tables are made.
 pub(in crate::kql) proof fn lemma_knows_on(before: Kql, after: Kql, q: Asked)
     requires
         knows(before, q),
-        reads_alike(before, after),
+        after.names == before.names,
+        after.told == before.told,
+        after.ordered == before.ordered,
+        after.catalog == before.catalog,
+        super::frame::hand_goes(unbound(q), before, after),
+        after.given@ == before.given@,
         after.s.follows() == before.s.follows(),
         extends(before.s.named(), after.s.named()),
     ensures
         knows(after, q),
 {
-    let (was, is, made) = (before.s.named(), after.s.named(), before.made@);
-    assert(remembers(is, made, q)) by {
-        reveal(remembers);
-        assert forall|i: int| 0 <= i < made.len() implies is_kept_so(is, q, #[trigger] made[i]) by {
-            assert(is_kept_so(was, q, made[i]));
-            let t = let_table(q, q.lets[made[i].0 as int]);
-            assert forall|j: formal::Json| #[trigger] refers(j, made[i].1.plan@) implies gives(
-                j,
-                is,
-                q,
-                t,
-            ) by {
-                lemma_more_named(j, was, is, q, t);
-            }
-        }
-    }
-    assert forall|name: Text| #[trigger] (q.catalog)(name) == catalog_says(after.catalog, name) by {
-        assert((q.catalog)(name) == catalog_says(before.catalog, name));
-    }
-    assert forall|name: Text| #[trigger] (q.listed)(name) == catalog_lists(after.catalog, name) by {
-        assert((q.listed)(name) == catalog_lists(before.catalog, name));
-    }
+    lemma_at_hand(before, q);
+    let (was, is) = (before.s.named(), after.s.named());
+    super::frame::lemma_given_always_later(before.given@, q.given, q, was, is);
+    assert(at_hand(hand(after), unbound(q)));
+    lemma_knows_at_hand(after, q);
 }
 
 /// The tables that are made are the same to whatever asks their `let`s the same: what a
@@ -252,11 +454,11 @@ pub(in crate::kql) proof fn lemma_remembers_alike(
 }
 
 /// Where nothing is given, whatever a walk holds will do.
-proof fn lemma_nothing_given(given: Seq<(usize, Held)>, q: Asked)
+proof fn lemma_nothing_given(given: Seq<(usize, Held)>, q: Asked, named: Seq<(Text, formal::Json)>)
     requires
         q.given == Map::<nat, Bound>::empty(),
     ensures
-        given_everywhere(given, q.given, q),
+        given_everywhere(given, q.given, q, named),
 {
     reveal(given_always);
     reveal(given_holds);
@@ -485,13 +687,13 @@ pub(in crate::kql) proof fn lemma_own_first(
     set: Seq<(String, Term)>,
 )
     requires
-        clock == if hunts(k.catalog) && has_column(columns, "Timestamp"@) {
+        clock == if hunts(*k.catalog) && has_column(columns, "Timestamp"@) {
             "Timestamp"@
         } else {
             "TimeGenerated"@
         },
         ({
-            let names = names_of_query(k.names);
+            let names = names_of_query(*k.names);
             let a = names.contains(clock) && has_column(columns, clock);
             let b = names.contains("Type"@) && has_column(columns, "Type"@);
             let n = if a {
@@ -525,7 +727,7 @@ pub(in crate::kql) proof fn lemma_own_first(
         set,
         first_kept(q, columns) + texts_kept(q, columns, 0),
     ) by {
-        assert(q.fields.dom().contains("Timestamp"@) == hunts(k.catalog));
+        assert(q.fields.dom().contains("Timestamp"@) == hunts(*k.catalog));
         assert(clock_name(q, columns) == clock);
         assert(q.fields[clock] == "$time"@ && q.fields["Type"@] == "$source"@);
         assert(q.fields.dom().contains(clock) && q.fields.dom().contains("Type"@));
@@ -551,13 +753,13 @@ pub(in crate::kql) proof fn lemma_own_named(
     made: Seq<(Text, Type)>,
 )
     requires
-        clock == if hunts(k.catalog) && has_column(listed, "Timestamp"@) {
+        clock == if hunts(*k.catalog) && has_column(listed, "Timestamp"@) {
             "Timestamp"@
         } else {
             "TimeGenerated"@
         },
         ({
-            let names = names_of_query(k.names);
+            let names = names_of_query(*k.names);
             let timed = if names.contains(clock) && !has_column(listed, clock) {
                 listed.push((clock, Type::Time))
             } else {
@@ -586,7 +788,7 @@ pub(in crate::kql) proof fn lemma_own_named(
         made,
         q.spelled.len(),
     ) by {
-        assert(q.fields.dom().contains("Timestamp"@) == hunts(k.catalog));
+        assert(q.fields.dom().contains("Timestamp"@) == hunts(*k.catalog));
         assert(clock_name(q, listed) == clock);
     }
 }
@@ -605,7 +807,7 @@ pub(in crate::kql) proof fn lemma_one_text(
             knows(k, q) ==> sets_kept(before, first_kept(q, columns) + texts_kept(q, columns, n)),
         ({
             let (name, ty) = columns[n as int];
-            if ty == Type::Str && name != "Type"@ && names_of_query(k.names).contains(name) {
+            if ty == Type::Str && name != "Type"@ && names_of_query(*k.names).contains(name) {
                 &&& after.len() == before.len() + 1
                 &&& after.drop_last() == before
                 &&& after.last().0@ == name
@@ -1258,7 +1460,7 @@ pub(in crate::kql) proof fn lemma_workspace(
         forall|q: Asked| #[trigger]
             knows(k, q) ==> workspace_columns(q, name) == Some(known(columns)),
         r.columns@ == columns,
-        r.open == (catalog_says(k.catalog, name) is None),
+        r.open == (catalog_says(*k.catalog, name) is None),
         r.order@.len() == 0,
         r.split@.len() == 0,
         r.copies.keeps_none(),
@@ -1276,9 +1478,10 @@ pub(in crate::kql) proof fn lemma_workspace(
         q,
         source(q, of),
     ) by {
-        assert((q.catalog)(name) == catalog_says(k.catalog, name));
+        assert((q.catalog)(name) == catalog_says(*k.catalog, name));
         assert(source(q, of) == workspace(q, name));
-        lemma_events_give(k, q, r.plan.formal(), k.s.named(), name, known(columns));
+        lemma_knows_on(k, after, q);
+        lemma_events_give(k, q, r.plan.formal(), after.s.named(), name, known(columns));
         assert(at_work(after, r, q, workspace(q, name)));
     }
 }
@@ -1288,8 +1491,8 @@ pub(in crate::kql) proof fn lemma_not_covered(k: Kql, of: Source)
     requires
         match of.is {
             Primary::Named(n) => match n.stands {
-                Stands::Nothing => catalog_says(k.catalog, n.text@) is None && catalog_lists(
-                    k.catalog,
+                Stands::Nothing => catalog_says(*k.catalog, n.text@) is None && catalog_lists(
+                    *k.catalog,
                     n.text@,
                 ) is None,
                 Stands::Let(one) => !(one.of is Table),
@@ -1310,8 +1513,8 @@ pub(in crate::kql) proof fn lemma_not_covered(k: Kql, of: Source)
 {
     assert forall|q: Asked| #[trigger] knows(k, q) implies !covers_source(q, of) by {
         if let Primary::Named(n) = of.is {
-            assert((q.catalog)(n.text@) == catalog_says(k.catalog, n.text@));
-            assert((q.listed)(n.text@) == catalog_lists(k.catalog, n.text@));
+            assert((q.catalog)(n.text@) == catalog_says(*k.catalog, n.text@));
+            assert((q.listed)(n.text@) == catalog_lists(*k.catalog, n.text@));
         }
     }
 }
@@ -1548,6 +1751,7 @@ proof fn lemma_name_gives(
             ) && says_plan(named[i].1, deeper.module.plans[named[i].0]) by {
                 assert(named[i] == more[i]);
             }
+            super::frame::lemma_said(named, deeper);
         }
         assert(p matches means_as::Plan::Ref { plan } && plan == name);
         let there = if w.module.once.contains(name) {
@@ -1616,6 +1820,7 @@ proof fn lemma_gives_alike(
         plan,
         at,
     ) by {
+        super::frame::lemma_said(named, w);
         assert(runs(q, w, named));
         assert(gives_so(q, t, w, plan, at));
         if let Ok(rows) = table(w, plan, at) {
@@ -1628,7 +1833,11 @@ proof fn lemma_gives_alike(
 }
 
 /// One plan more has a name that none had.
-proof fn lemma_one_more_named(named: Seq<(Text, formal::Json)>, name: Text, j: formal::Json)
+pub(in crate::kql) proof fn lemma_one_more_named(
+    named: Seq<(Text, formal::Json)>,
+    name: Text,
+    j: formal::Json,
+)
     requires
         all_apart(named),
         !is_named(named, name),
@@ -1690,14 +1899,48 @@ pub(in crate::kql) proof fn lemma_table_named(
         if after.s.large().len() == k.s.large().len() {
             assert(works(before, was, q, t));
             if after.work < super::MOST_WORK {
-                lemma_one_more_named(before.s.named(), name, was.plan.formal());
-                lemma_knows_on(before, after, q);
-                assert(at_work(after, r, q, t));
                 assert(had_room(k, before));
-                lemma_name_gives(was.plan.formal(), r.plan.formal(), name, before.s.named(), q, t);
+                lemma_named_at_work(before, was, after, r, name, q, t);
             }
         }
     }
+}
+
+/// What a table was at work with, it is once its plan has a name, and it is read by that.
+proof fn lemma_named_at_work(
+    before: Kql,
+    was: Table,
+    after: Kql,
+    r: Table,
+    name: Text,
+    q: Asked,
+    t: Tabled,
+)
+    requires
+        at_work(before, was, q, t),
+        gives(was.plan.formal(), before.s.named(), q, t),
+        after.s.follows() == before.s.follows(),
+        after.s.named() == before.s.named().push((name, was.plan.formal())),
+        !is_named(before.s.named(), name),
+        name != "main"@,
+        refers(r.plan.formal(), name),
+        r == (Table { plan: r.plan, split: r.split, ..was }),
+        typed_split(was.split@) ==> typed_split(r.split@),
+        reads_alike(before, after),
+    ensures
+        at_work(after, r, q, t),
+        stands(after, r, q, t),
+{
+    lemma_one_more_named(before.s.named(), name, was.plan.formal());
+    lemma_knows_on(before, after, q);
+    super::frame::lemma_given_always_later(
+        before.given@,
+        t.given,
+        q,
+        before.s.named(),
+        after.s.named(),
+    );
+    lemma_name_gives(was.plan.formal(), r.plan.formal(), name, before.s.named(), q, t);
 }
 
 /// The table of a `let` is its pipeline, asked outside of every row. It is kept for the places
@@ -1746,8 +1989,8 @@ pub(in crate::kql) proof fn lemma_let_table(
         let (o, t, u) = (unbound(q), tabled(unbound(q), of), let_table(q, of));
         lemma_knows_on(k, begun, q);
         lemma_remembers_alike(begun.s.named(), begun.made@, q, o);
-        assert(given_everywhere(begun.given@, o.given, o)) by {
-            lemma_nothing_given(begun.given@, o);
+        assert(given_everywhere(begun.given@, o.given, o, begun.s.named())) by {
+            lemma_nothing_given(begun.given@, o, begun.s.named());
         }
         assert(knows(begun, o));
         assert(sees(o, w));
@@ -1770,6 +2013,8 @@ pub(in crate::kql) proof fn lemma_let_table(
             lemma_remembers_alike(named, done.made@, q, o);
             assert(is_kept_so(named, q, kept));
             lemma_remembers_one(named, done.made@, q, kept);
+            assert(extends(k.s.named(), named));
+            super::frame::lemma_given_always_later(k.given@, q.given, q, k.s.named(), named);
             assert(knows(after, q));
             lemma_gives_alike(r.plan.formal(), named, o, q, t, u);
         }
@@ -1831,7 +2076,8 @@ pub(in crate::kql) proof fn lemma_read_again(k: Kql, after: Kql, r: Table, one: 
                 r.plan.formal(),
                 k.made@[i].1.plan@,
             ) && is_made_of(k.made@[i].1, k.made@[i].1.plan@, r) && reads_made(k.made@[i].1, r);
-        assert(is_kept_so(k.s.named(), q, k.made@[i]));
+        lemma_remembers_on(k.s.named(), after.s.named(), k.made@, q);
+        assert(is_kept_so(after.s.named(), q, k.made@[i]));
     }
 }
 
@@ -2806,6 +3052,7 @@ pub(in crate::kql) proof fn lemma_answers(
                 assert(r == from);
                 lemma_plans_there(w.module, named, main);
                 lemma_enough(w.module, named);
+                super::frame::lemma_said(named, w);
                 assert(runs(q, w, named));
                 lemma_gives(main, named, q, t, w, w.module.plans["main"@], at);
             }

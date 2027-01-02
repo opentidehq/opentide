@@ -45,6 +45,11 @@ use crate::told::outcomes::drafts::lemma_wider_worth_any;
 use crate::told::outcomes::{Comes, called, drawn, just, nothing_own, worth_any};
 use crate::told::{lemma_each, value_in};
 
+#[cfg(verus_keep_ghost)]
+use super::frame::goes_with;
+#[cfg(verus_keep_ghost)]
+use super::meaning::tables::unbound;
+
 verus! {
 
 // ------------------------------------------------------------------ which calls
@@ -340,9 +345,9 @@ pub(in crate::kql) open spec fn walks_word(
         #![trigger asked(before, row0, q), asks(q, w, at)]
         asked(before, row0, q) && asks(q, w, at) && (forall|i: int|
             0 <= i < of.len() ==> covered(q, #[trigger] of[i])) ==> {
-            &&& goes_on(before, after)
+            &&& goes_with(unbound(q), before, after)
             &&& row1 == row0
-            &&& ready(q, before, after) && fits_word(
+            &&& ready(q, w, before, after) && fits_word(
                 q,
                 word,
                 values_said(q, of),

@@ -928,13 +928,18 @@ fn dropping(wide: Table, gone: Vec<String>) -> Table {
 impl Kql<'_> {
     /// The walk of an `mv-apply` that ends in a `project`, after the expansion of its list.
     #[verus_spec(r =>
+        with
+            Ghost(whole): Ghost<Stage>,
         requires
+            whole.is matches Does::Apply(_, then, _) && then@.len() > 0 && adds@ == then@.drop_last()
+                && (then@.last().is matches Does::Project(items) && items@ == of@),
             adds_new(adds@),
             adds_only(adds@),
             all_new(of@),
         ensures
             walks_projected(*old(self), table, *final(self), r, adds@, of@, new@, ordered),
             final(self).s.large().len() >= old(self).s.large().len(),
+        decreases whole, 4nat,
     )]
     pub(super) fn projected_in_place(
         &mut self,
@@ -946,6 +951,13 @@ impl Kql<'_> {
         ordered: bool,
     ) -> Table {
         proof_decl! { let ghost (mid, between) = (*self, table); }
+        proof! {
+            if let Does::Apply(_, then, _) = whole.is {
+                // The stages before the last and its items are parts of the whole.
+                vstd::seq::lemma_seq_subrange_decreases(then@, 0, then@.len() - 1);
+                vstd::seq::lemma_seq_index_decreases(then@, then@.len() - 1);
+            }
+        }
         let gone = names_dropped(new, adds, of);
         let made = self.stages_in_place(adds, table, ordered);
         proof_decl! { let ghost (k2, walked_adds) = (*self, made); }
@@ -996,6 +1008,7 @@ impl Kql<'_> {
         proof_decl! { let ghost eased = to; }
         let r = Self::without_order(to);
         proof! {
+            crate::kql::sourced::lemma_hand_kept(done0, done);
             lemma_projected_walk(
                 mid, between, k2, walked_adds, clean, done0, widened, bare, gone@, set, done,
                 eased, *self, r, adds@, of@, new@, ordered,

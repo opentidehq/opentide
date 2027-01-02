@@ -48,6 +48,10 @@ use crate::told::outcomes;
 use crate::told::outcomes::{comes, worth_any};
 use crate::told::rows::{lemma_map_each, mapped, set_fates, set_on};
 
+#[cfg(verus_keep_ghost)]
+use super::frame::goes_with;
+#[cfg(verus_keep_ghost)]
+use super::meaning::tables::unbound;
 verus! {
 
 // ------------------------------------------------------------------ what the lowering makes
@@ -306,9 +310,9 @@ proof fn lemma_values_mean(
         values_covered(q, t, x, row),
         asks(on_row(q, t, row), w, here),
     ensures
-        goes_on(k, after),
+        goes_with(unbound(q), k, after),
         row1 == row0,
-        had_room(k, after) ==> forall|n: int|
+        had_room(k, after) && super::frame::plans_said(after.s.named(), w) ==> forall|n: int|
             0 <= n < made.len() ==> means_term(
                 #[trigger] made[n],
                 on_row(q, t, row),
@@ -320,13 +324,14 @@ proof fn lemma_values_mean(
     let one = on_row(q, t, row);
     let of = computed_values(x);
     lemma_fits(q, t, row);
-    super::frame::lemma_given_here(k.given@, t.given, q, one.row);
+    super::frame::lemma_given_here(k.given@, t.given, q, one.row, k.s.named());
     assert(asked(k, row0, one));
     assert forall|m: int| 0 <= m < of.len() implies covered(one, #[trigger] of[m]) by {
         assert(x.lists@[m] == x.lists@[m]);
         assert(of[m] == list_value(x, m));
     }
-    if had_room(k, after) {
+    if had_room(k, after) && super::frame::plans_said(after.s.named(), w) {
+        assert(super::frame::ready(one, w, k, after));
         assert forall|n: int| 0 <= n < made.len() implies means_term(
             #[trigger] made[n],
             one,
@@ -361,11 +366,13 @@ proof fn lemma_first(
         gives(j, k.s.named(), q, t),
         sets_lists(set, x, made, x.lists@.len()),
         is_node(r, "map"@, seq![("input"@, j), ("set"@, each_pair(set))]),
+        super::frame::extends(k.s.named(), after.s.named()),
     ensures
-        gives(r, k.s.named(), q, listed_table(q, t, x)),
+        gives(r, after.s.named(), q, listed_table(q, t, x)),
 {
+    super::staged::lemma_more_named(j, k.s.named(), after.s.named(), q, t);
     reveal(gives);
-    let named = k.s.named();
+    let named = after.s.named();
     assert forall|w: World, p: means_as::Plan, at: Scope|
         says_plan(r, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
         q,
@@ -374,6 +381,7 @@ proof fn lemma_first(
         p,
         at,
     ) by {
+        super::frame::lemma_fewer_plans(k.s.named(), after.s.named(), w);
         lemma_map_read(r, j, set, p);
         if let means_as::Plan::Map { input, set: sets, keep, drop } = p {
             assert(gives_so(q, t, w, *input, at.part(0)));
@@ -539,6 +547,7 @@ pub(in crate::kql) proof fn lemma_computed_stage(
         assert(after_stage(q, t, s) == u);
         lemma_not_columns(t.columns, x);
         assert(covers_computed(q, t, x));
+        super::sourced::lemma_at_hand(k, q);
         assert(super::staged::reads_table(k, row0, q, t));
         let row = choose|row: Record| #[trigger]
             fits_row(q, t, row) && values_covered(q, t, x, row);
@@ -551,11 +560,15 @@ pub(in crate::kql) proof fn lemma_computed_stage(
         };
         assert(asks(on_row(q, t, row), w, here));
         lemma_values_mean(k, row0, after, row1, x, made, q, t, row, w, here);
+        let v = super::frame::lemma_run_with(q, w, after.s.named());
+        assert(asks(on_row(q, t, row), v, here));
+        lemma_values_mean(k, row0, after, row1, x, made, q, t, row, v, here);
         lemma_computed_fits(q, t, s, x, y, Seq::empty());
         lemma_listed_columns(t, x, y, n);
+        super::staged::lemma_at_work_on(k, after, from, q, t);
         assert(at_work(after, to, q, u));
         if had_room(k, after) && stands(k, from, q, t) {
-            let named = k.s.named();
+            let named = after.s.named();
             lemma_first(k, row0, after, row1, x, set, made, from.plan.formal(), first, q, t);
             assert(covers_expand(q, listed_table(q, t, x), y));
             lemma_spread_plan(q, listed_table(q, t, x), y, named, first, second);

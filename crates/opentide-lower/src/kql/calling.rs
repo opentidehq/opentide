@@ -741,7 +741,7 @@ impl Kql<'_> {
             return Expressed::Value(term, ty);
         }
         let table = self.tabular(body);
-        if let Some(value) = self.scalar(table) {
+        if let Some(value) = self.scalar(table, body.at) {
             return value;
         }
         let of = self.lost(body.at, "toscalar");
