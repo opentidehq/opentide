@@ -209,9 +209,8 @@ shards and time box (#4122). Its `$CARGO` is `scripts/ci/mutants-spec-cargo.sh`,
 mutated file (`cargo run -p xtask-verus -- -p <crate> --file <file>`) before the tests: what calls
 the function knows its contract alone, so no other module can refuse the mutant. A mutant that no
 longer verifies is caught, **one that verifies and passes the tests is missed: a spec gap**, in the
-report's "Proved code" part, with its own key marker (`spec-gap-keys`). The plan seeds each crate's
-cost from its proving time (`[seconds]` in `tests/bench/verus.toml`) and its tests' time. By hand:
-set `OPENTIDE_REAL_CARGO="$(command -v cargo)"` and `CARGO="$PWD/scripts/ci/mutants-spec-cargo.sh"`,
+report's "Proved code" part (key marker `spec-gap-keys`). By hand: set
+`OPENTIDE_REAL_CARGO="$(command -v cargo)"` and `CARGO="$PWD/scripts/ci/mutants-spec-cargo.sh"`,
 with Verus on `PATH` (`scripts/verus-install.sh`), and run `cargo-mutants mutants --in-place -p
 <crate> -f <file>` (the issue's own command). Answer one as in section 5, except that the kill is
 usually in the **contract** (see the [`verus`](../verus/SKILL.md) skill, "Spec gaps"). Other modules
