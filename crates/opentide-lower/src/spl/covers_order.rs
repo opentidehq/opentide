@@ -20,12 +20,20 @@ use super::meaning::Layout;
 use super::meaning::stages::Searched;
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::rows::{
-    Converted, conversions, field_of, options_in, sort_count, starred, time_format, whole,
+    Converted, blanks, conversions, field_of, is_hex, key_order, number_length, number_start, octets,
+    options_in, rows_order, sort_count, sort_keys as sort_keys_said, sort_number, sort_text, starred,
+    text_order, time_format, whole,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::{column_of, known_of};
 #[cfg(verus_keep_ghost)]
-use super::mixed_told::{sort_in_reach, told_any_sort};
+use super::mixed::{HUGE, LONG_HEX};
+#[cfg(verus_keep_ghost)]
+use super::mixed_order::{kinds_in, looked};
+#[cfg(verus_keep_ghost)]
+use super::mixed_said::lemma_find_char;
+#[cfg(verus_keep_ghost)]
+use super::mixed_told::{goes_together, sort_in_reach, told_any_sort};
 #[cfg(verus_keep_ghost)]
 use super::plain::{Does, Makemv, Sort, Stage, Word, WordKind};
 #[cfg(verus_keep_ghost)]
@@ -40,11 +48,15 @@ use super::staged::{in_reach, runs_for, stands, told_stage};
 #[cfg(verus_keep_ghost)]
 use super::table::Running;
 #[cfg(verus_keep_ghost)]
+use super::text_kinds::{circles, kind_of};
+#[cfg(verus_keep_ghost)]
+use super::text_shapes::{decimal_start, found_by, in_double, is_long, unread};
+#[cfg(verus_keep_ghost)]
 use super::turned::tells_unread;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{digits_value, find, leading, split};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Record, Text, Value};
+use opentide_semantics::value::{Record, Text, Value, two_to};
 use vstd::prelude::*;
 
 verus! {
@@ -310,6 +322,252 @@ proof fn check_from_end(cols: Layout, tail: Stage, reverse: Stage, noop: Stage, 
     reveal_strlit("tail");
     reveal_strlit("reverse");
     reveal_strlit("noop");
+}
+
+// ---- `sort` by a field of no known kind
+/// `9` and `10` are whole numbers that a double holds, where `HUGE` and `LONG_HEX`, which no lemma
+/// reads, are not found in them.
+proof fn check_whole_text(t: Text, n: nat)
+    requires
+        (t == seq!['9'] && n == 9) || (t == seq!['1', '0'] && n == 10),
+        !found_by(HUGE@, t),
+        !found_by(LONG_HEX@, t),
+    ensures
+        in_double(t),
+        kind_of(t) == Some("whole"@),
+        octets(t) is None,
+        sort_number(t) == Some((Value::Int(n as int), true)),
+{
+    assert(blanks(t) == 0);
+    assert(t.skip(0) =~= t);
+    assert(opentide_semantics::text::unsigned(t) == t);
+    assert(t.skip(t.len() as int) =~= Seq::<char>::empty());
+    assert(leading(t) == t.len() && digits_value(t) == n) by {
+        reveal_with_fuel(leading, 3);
+        reveal_with_fuel(digits_value, 3);
+        if n == 10 {
+            assert(t.skip(1) =~= seq!['0']);
+            assert(t.skip(1).skip(1) =~= Seq::<char>::empty());
+            assert(t.drop_last() =~= seq!['1']);
+            assert(seq!['1'].drop_last() =~= Seq::<char>::empty());
+        } else {
+            assert(t.skip(1) =~= Seq::<char>::empty());
+            assert(t.drop_last() =~= Seq::<char>::empty());
+        }
+    }
+    assert(opentide_semantics::text::is_number(t));
+    assert(opentide_semantics::text::read_number(t) == Some(Value::Int(n as int)));
+    assert(t.take(t.len() as int) =~= t);
+    assert(number_length(t, t.len()) == t.len());
+    assert(number_start(t) == Some(t));
+    assert(!is_hex(t));
+    assert(decimal_start(t) == Some(t)) by {
+        assert(super::text_shapes::rest(t) =~= t);
+    }
+    assert(octets(t) is None) by {
+        reveal_strlit(".");
+        assert("."@ =~= seq!['.']);
+        lemma_find_char(t, '.', 0);
+        assert(opentide_semantics::text::find(t, "."@, 0) is None);
+        assert(opentide_semantics::text::split(t, "."@).len() == 1);
+    }
+    let unit = two_to(1074) as int;
+    crate::told::doubles::lemma_two_to_above(1074);
+    assert(0 < n * unit < 0x20_0000_0000_0000 * unit) by (nonlinear_arith)
+        requires
+            unit > 0,
+            0 < n <= 10,
+    ;
+    assert(super::text_shapes::counts(super::text_shapes::past_zeros(t))) by {
+        assert(super::text_shapes::zeros(t) == 0);
+        assert(super::text_shapes::past_zeros(t) =~= t);
+    }
+    assert(!is_long(t));
+    assert(super::text_shapes::plain(t));
+}
+
+/// `b` is a text of no kind that a double holds, where none of the patterns is found in it.
+proof fn check_word_text(t: Text)
+    requires
+        t == seq!['b'],
+        !found_by(HUGE@, t),
+        !found_by(LONG_HEX@, t),
+        !unread(t),
+    ensures
+        in_double(t),
+        kind_of(t) is None,
+        octets(t) is None,
+        sort_number(t) is None,
+{
+    assert(blanks(t) == 0);
+    assert(t.skip(0) =~= t);
+    assert(super::text_shapes::rest(t) =~= t);
+    assert(opentide_semantics::text::unsigned(t) == t);
+    assert(leading(t) == 0);
+    assert(t.skip(0).len() == 1);
+    assert(!opentide_semantics::text::is_number(t));
+    assert(t.take(1) =~= t);
+    assert(opentide_semantics::text::read_number(t) is None);
+    assert(number_length(t, 0) == 0);
+    assert(number_length(t, 1) == 0);
+    assert(number_start(t) is None);
+    assert(!is_hex(t));
+    assert(super::text_shapes::decimal_length(t) == 0);
+    assert(decimal_start(t) is None);
+    assert(octets(t) is None) by {
+        reveal_strlit(".");
+        assert("."@ =~= seq!['.']);
+        lemma_find_char(t, '.', 0);
+        assert(opentide_semantics::text::find(t, "."@, 0) is None);
+        assert(opentide_semantics::text::split(t, "."@).len() == 1);
+    }
+    assert(!is_long(t));
+    assert(!super::text_shapes::plain(t)) by {
+        assert(t != seq!['0']) by {
+            assert(t[0] != seq!['0'][0]);
+        }
+    }
+    assert(!super::text_kinds::spelled(t)) by {
+        reveal_strlit("inf");
+        reveal_strlit("INF");
+        reveal_strlit("Inf");
+        reveal_strlit("Infinity");
+        reveal_strlit("INFINITY");
+    }
+    reveal_strlit("0");
+    assert("0"@ =~= seq!['0']);
+    assert(opentide_semantics::value::texts(t, "0"@) is After);
+}
+
+/// `sort a`, where nothing is known of `a`, is told; rows with the texts `9`, `10` and `b` there,
+/// and one without the field, are told of, alone and together; and the meaning has them in that
+/// order and no other way round: so the theorem allows no other.
+proof fn check_sort_mixed(
+    s: Searched,
+    cols: Layout,
+    of: Stage,
+    sort: Sort,
+    nine: Record,
+    ten: Record,
+    word: Record,
+    bare: Record,
+)
+    requires
+        of.does == Does::Sort(sort),
+        !sort.turned && sort.number is None && sort.keys@.len() == 1 && (sort.keys@[0] matches Some(
+            k,
+        ) && k.name@ == "a"@ && k.how is None && k.sign is None),
+        of.options@.len() == 0,
+        !cols.elements.contains_key("a"@),
+        !cols.known.contains_key("a"@),
+        field_of(s, cols, nine, "a"@) == Value::Str(seq!['9']),
+        field_of(s, cols, ten, "a"@) == Value::Str(seq!['1', '0']),
+        field_of(s, cols, word, "a"@) == Value::Str(seq!['b']),
+        field_of(s, cols, bare, "a"@) == Value::Missing,
+        !found_by(HUGE@, seq!['9']) && !found_by(LONG_HEX@, seq!['9']),
+        !found_by(HUGE@, seq!['1', '0']) && !found_by(LONG_HEX@, seq!['1', '0']),
+        !found_by(HUGE@, seq!['b']) && !found_by(LONG_HEX@, seq!['b']) && !unread(seq!['b']),
+    ensures
+        told_any_sort(cols, of, sort),
+        sort_in_reach(s, cols, sort, nine),
+        sort_in_reach(s, cols, sort, ten),
+        sort_in_reach(s, cols, sort, word),
+        sort_in_reach(s, cols, sort, bare),
+        goes_together(s, cols, sort, seq![nine, ten, word, bare]),
+        ({
+            let by = sort_keys_said(sort.keys@, sort.turned)->0;
+            let rows = seq![nine, ten, word, bare];
+            forall|i: int, j: int|
+                0 <= i < j < 4 ==> #[trigger] rows_order(s, cols, by, 1, rows[i], rows[j]) is Before
+                    && rows_order(s, cols, by, 1, rows[j], rows[i]) is After
+        }),
+{
+    reveal_strlit("a");
+    reveal_strlit("_time");
+    reveal_strlit("_indextime");
+    let name = "a"@;
+    assert(name != "_time"@ && name != "_indextime"@);
+    assert(looked(cols, name));
+    let by = sort_keys_said(sort.keys@, sort.turned)->0;
+    assert(sort_keys_said(sort.keys@, sort.turned) is Some);
+    assert(by.len() == 1 && by[0].0 == name && !by[0].1) by {
+        reveal_with_fuel(super::meaning::stages::rows::sign_before, 2);
+    }
+    assert(told_any_sort(cols, of, sort)) by {
+        reveal(told_any_sort);
+        check_no_number(of, sort);
+    }
+    let (a, b, c) = (seq!['9'], seq!['1', '0'], seq!['b']);
+    check_whole_text(a, 9);
+    check_whole_text(b, 10);
+    check_word_text(c);
+    assert(sort_text(Value::Str(a)) == Some(a));
+    assert(sort_text(Value::Str(b)) == Some(b));
+    assert(sort_text(Value::Str(c)) == Some(c));
+    assert(sort_text(Value::Missing) is None);
+    let rows = seq![nine, ten, word, bare];
+    assert(sort_in_reach(s, cols, sort, nine) && sort_in_reach(s, cols, sort, ten)
+        && sort_in_reach(s, cols, sort, word) && sort_in_reach(s, cols, sort, bare)) by {
+        reveal(sort_in_reach);
+    }
+    let has = kinds_in(s, cols, rows, name);
+    assert forall|kind: Text| #[trigger] has(kind) implies kind == "whole"@ by {
+        let i = choose|i: int|
+            0 <= i < rows.len() && (super::mixed_order::text_in(
+                s,
+                cols,
+                #[trigger] rows[i],
+                name,
+            ) matches Some(t) && kind_of(t) == Some(kind));
+        assert(i == 0 || i == 1 || i == 2 || i == 3);
+    }
+    assert(!circles(has)) by {
+        reveal_strlit("whole");
+        reveal_strlit("unread");
+        reveal_strlit("address");
+        reveal_strlit("padded address");
+        reveal_strlit("started");
+        reveal_strlit("long started");
+        reveal_strlit("early");
+        reveal_strlit("signed");
+        reveal_strlit("signed started");
+        reveal_strlit("signed long started");
+        reveal_strlit("long");
+        reveal_strlit("inf");
+        reveal_strlit("INF");
+        reveal_strlit("Inf");
+        reveal_strlit("Infinity");
+        reveal_strlit("INFINITY");
+        reveal_strlit("number");
+        reveal_strlit("huge");
+        assert("whole"@.len() == 5 && "whole"@[0] == 'w');
+    }
+    assert(goes_together(s, cols, sort, rows)) by {
+        reveal(goes_together);
+    }
+    let unit = two_to(1074) as int;
+    crate::told::doubles::lemma_two_to_above(1074);
+    assert(9 * unit < 10 * unit) by (nonlinear_arith)
+        requires
+            unit > 0,
+    ;
+    assert(text_order(a, b) is Before && text_order(b, a) is After);
+    assert(opentide_semantics::value::texts(a, c) is Before);
+    assert(opentide_semantics::value::texts(b, c) is Before);
+    assert(opentide_semantics::value::texts(c, a) is After);
+    assert(opentide_semantics::value::texts(c, b) is After);
+    assert forall|i: int, j: int| 0 <= i < j < 4 implies #[trigger] rows_order(
+        s,
+        cols,
+        by,
+        1,
+        rows[i],
+        rows[j],
+    ) is Before && rows_order(s, cols, by, 1, rows[j], rows[i]) is After by {
+        reveal_with_fuel(rows_order, 2);
+        assert(i == 0 || i == 1 || i == 2);
+        assert(j == 1 || j == 2 || j == 3);
+    }
 }
 
 } // verus!
