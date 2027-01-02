@@ -87,7 +87,7 @@ pub(in crate::spl) open spec fn rows_textual(
 }
 
 /// The rows of a group are Splunk's.
-proof fn lemma_group_members(
+pub(in crate::spl) proof fn lemma_group_members(
     s: Searched,
     cols: Layout,
     by: Seq<Text>,

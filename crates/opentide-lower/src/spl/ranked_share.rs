@@ -74,7 +74,7 @@ use super::meaning::stages::rows::{at, field_of, shown};
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::statistics::{
     Asked, Of, Ranked, all_asked, asked, cells_of, grouped, held_in, keys_said, members, names_of,
-    said_again, values_of,
+    said_again, times_in, values_of,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::{Flow, Searched};
@@ -1069,6 +1069,42 @@ proof fn lemma_numbered(
     before
 }
 
+/// The rows of a group have the number that each row with its key has.
+#[verifier::spinoff_prover]
+proof fn lemma_members_have(
+    s: Searched,
+    cols: Layout,
+    rows: Seq<Record>,
+    cells: spec_fn(Record) -> Seq<Value>,
+    k: Seq<Text>,
+    of: Of,
+    x: int,
+)
+    requires
+        forall|i: int|
+            0 <= i < rows.len() && times_in(cells(rows[i]), k, false) > 0 ==> values_of(
+                super::meaning::stages::statistics::read_of(s, cols, #[trigger] rows[i], of),
+            ) == seq![Value::Int(x)],
+    ensures
+        every_has(s, cols, members(rows, cells, k, false), of, x),
+    decreases rows.len(),
+{
+    hide(values_of);
+    hide(times_in);
+    hide(super::meaning::stages::statistics::read_of);
+    if rows.len() > 0 {
+        let front = rows.drop_last();
+        assert forall|i: int|
+            0 <= i < front.len() && times_in(cells(front[i]), k, false) > 0 implies values_of(
+            super::meaning::stages::statistics::read_of(s, cols, #[trigger] front[i], of),
+        ) == seq![Value::Int(x)] by {
+            assert(front[i] == rows[i]);
+        }
+        lemma_members_have(s, cols, front, cells, k, of, x);
+        assert(rows.last() == rows[rows.len() - 1]);
+    }
+}
+
 // ---- The share
 /// A number or nothing over another is one or nothing.
 proof fn lemma_share_held(a: Value, b: Value)
@@ -1360,7 +1396,7 @@ proof fn lemma_share_ranking(
             plainly(),
             groups,
         ) && super::counted_flow::are_shaped(of.fields, asks, groups.rows)
-            && super::counted_flow::are_steady(s, to, asks, beside.rows, groups.rows);
+            && super::counted_flow::are_steady(s, to, of.fields, asks, beside.rows, groups.rows);
     let before = lemma_numbered(whole, cols, of, may, g, beside);
     lemma_mid_cols(cols, of, mid);
     let n = beside.rows.len() as int;
@@ -1379,7 +1415,16 @@ proof fn lemma_share_ranking(
     ) && at(groups.rows[i], column_of(of.percent)) == Value::Int(n) by {
         let row = groups.rows[i];
         assert(at(row, column_of(asks[0].name)) is Int);
-        assert(every_has(s, to, beside.rows, asks[1].of, n));
+        let k = Seq::new(of.fields.len(), |t: int| at(row, column_of(of.fields[t]))->Str_0);
+        assert(super::counted_flow::keyed_so(of.fields, k, row)) by {
+            assert forall|t: int| 0 <= t < of.fields.len() implies at(
+                row,
+                column_of(#[trigger] of.fields[t]),
+            ) == Value::Str(k[t]) by {
+                assert(at(groups.rows[i], column_of(of.fields[t])) is Str);
+            }
+        }
+        lemma_members_have(s, to, beside.rows, cells_of(s, to, of.fields), k, asks[1].of, n);
         assert(at(row, column_of(asks[1].name)) == Value::Int(n));
     }
     assert(are_shared(of, f.rows, after.rows)) by {

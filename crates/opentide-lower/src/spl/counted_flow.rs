@@ -66,8 +66,8 @@ use super::meaning::stages::rows::{at as at_name, field_of};
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::statistics::unblanked;
 use super::meaning::stages::statistics::{
-    Asked, Function, How, Of, cells_of, grouped, held_in, names_of, numbers_in, read_of, texts_in,
-    values_of,
+    Asked, Function, How, Of, cells_of, grouped, held_in, members, names_of, numbers_in, read_of,
+    texts_in, values_of,
 };
 use super::meaning::stages::{Flow, Searched, on_row};
 use super::meaning::{self, Layout, On, can_hold, column_of, known_of, place_of};
@@ -2540,6 +2540,7 @@ pub(in crate::spl) open spec fn groups_of(
             ) && are_shaped(by, asks, after.rows) && (by.len() > 0 ==> are_steady(
                 asks_of(g, of),
                 cols,
+                by,
                 asks,
                 before.rows,
                 after.rows,
@@ -2560,23 +2561,30 @@ pub(in crate::spl) open spec fn every_has(
         ]
 }
 
-/// Whether the greatest of one whole number in every row is that.
+/// Whether a row has these texts in the columns of the keys.
+pub(in crate::spl) open spec fn keyed_so(by: Seq<Text>, k: Seq<Text>, row: Record) -> bool {
+    &&& k.len() == by.len()
+    &&& forall|t: int|
+        0 <= t < by.len() ==> at_name(row, column_of(#[trigger] by[t])) == Value::Str(k[t])
+}
+
+/// Whether the greatest of one whole number in every row of a group is that.
 pub(in crate::spl) open spec fn are_steady(
     s: Searched,
     cols: Layout,
+    by: Seq<Text>,
     asks: Seq<Asked>,
     before: Seq<Record>,
     rows: Seq<Record>,
 ) -> bool {
-    forall|i: int, j: int, x: int|
-        #![trigger rows[i], every_has(s, cols, before, asks[j].of, x)]
-        0 <= i < rows.len() && 0 <= j < asks.len() && asks[j].function is Greatest && every_has(
-            s,
-            cols,
-            before,
-            asks[j].of,
-            x,
-        ) ==> at_name(rows[i], column_of(asks[j].name)) == Value::Int(x)
+    forall|i: int, j: int, k: Seq<Text>, x: int|
+        #![trigger keyed_so(by, k, rows[i]), every_has(s, cols, members(before, cells_of(s, cols, by), k, false), asks[j].of, x)]
+        0 <= i < rows.len() && 0 <= j < asks.len() && asks[j].function is Greatest && keyed_so(
+            by,
+            k,
+            rows[i],
+        ) && every_has(s, cols, members(before, cells_of(s, cols, by), k, false), asks[j].of, x)
+            ==> at_name(rows[i], column_of(asks[j].name)) == Value::Int(x)
 }
 
 /// What is read of such rows.
@@ -2607,36 +2615,31 @@ pub(in crate::spl) proof fn lemma_every_held(
     }
 }
 
-/// The rows of a group have it where every row does.
+/// The same rows in another order have it too.
 #[verifier::spinoff_prover]
 proof fn lemma_some_have(
     s: Searched,
     cols: Layout,
     before: Seq<Record>,
-    rows: Tuples,
-    members: Seq<int>,
+    some: Seq<Record>,
     of: Of,
     x: int,
 )
     requires
-        before.to_multiset() == rows_in_turn(rows).to_multiset(),
+        before.to_multiset() == some.to_multiset(),
         every_has(s, cols, before, of, x),
-        forall|k: int| 0 <= k < members.len() ==> 0 <= #[trigger] members[k] < rows.len(),
     ensures
-        every_has(s, cols, rows_at(rows, members), of, x),
+        every_has(s, cols, some, of, x),
 {
     hide(read_of);
     hide(values_of);
-    let (table, some) = (rows_in_turn(rows), rows_at(rows, members));
-    table.to_multiset_ensures();
+    some.to_multiset_ensures();
     before.to_multiset_ensures();
     assert forall|k: int| 0 <= k < some.len() implies values_of(
         read_of(s, cols, #[trigger] some[k], of),
     ) == seq![Value::Int(x)] by {
-        let at = members[k];
-        assert(table[at] == some[k]);
-        assert(table.contains(some[k]));
-        assert(table.to_multiset().count(some[k]) > 0);
+        assert(some.contains(some[k]));
+        assert(some.to_multiset().count(some[k]) > 0);
         assert(before.contains(some[k]));
         let n = choose|n: int| 0 <= n < before.len() && before[n] == some[k];
         assert(before[n] == some[k]);
@@ -2659,12 +2662,13 @@ proof fn lemma_steady(
 )
     requires
         by.len() > 0,
+        rows_textual(s, cols, by, rows, values),
         groups_so(rows, by.len(), values, groups),
         before.to_multiset() == rows_in_turn(rows).to_multiset(),
         are_out(s, cols, by, asks, rows, groups, rows_in_turn(out)),
         is_order(found, out.len()),
     ensures
-        are_steady(s, cols, asks, before, crate::told::arranged::arranged(out, found)),
+        are_steady(s, cols, by, asks, before, crate::told::arranged::arranged(out, found)),
 {
     hide(is_plain_row);
     hide(held_in);
@@ -2676,12 +2680,16 @@ proof fn lemma_steady(
     hide(well);
     let all = crate::told::arranged::arranged(out, found);
     let table = rows_in_turn(rows);
-    assert forall|i: int, j: int, x: int|
-        #![trigger all[i], every_has(s, cols, before, asks[j].of, x)]
-        0 <= i < all.len() && 0 <= j < asks.len() && asks[j].function is Greatest && every_has(
+    assert forall|i: int, j: int, k: Seq<Text>, x: int|
+        #![trigger keyed_so(by, k, all[i]), every_has(s, cols, members(before, cells_of(s, cols, by), k, false), asks[j].of, x)]
+        0 <= i < all.len() && 0 <= j < asks.len() && asks[j].function is Greatest && keyed_so(
+            by,
+            k,
+            all[i],
+        ) && every_has(
             s,
             cols,
-            before,
+            members(before, cells_of(s, cols, by), k, false),
             asks[j].of,
             x,
         ) implies at_name(all[i], column_of(asks[j].name)) == Value::Int(x) by {
@@ -2694,8 +2702,8 @@ proof fn lemma_steady(
         assert(asks_told(s, cols, asks)(j, rows, groups[g].rows, said[j]));
         let of = asks[j].of;
         let some = rows_at(rows, groups[g].rows);
-        assert(groups[g].rows.len() > 0 && forall|k: int|
-            0 <= k < groups[g].rows.len() ==> 0 <= #[trigger] groups[g].rows[k] < rows.len()) by {
+        assert(groups[g].rows.len() > 0 && forall|t: int|
+            0 <= t < groups[g].rows.len() ==> 0 <= #[trigger] groups[g].rows[t] < rows.len()) by {
             reveal(groups_so);
             crate::told::repeated::lemma_rows_within(
                 crate::told::repeated::ways_of(rows, values),
@@ -2703,13 +2711,63 @@ proof fn lemma_steady(
                 opentide_semantics::keys::as_keys(groups[g].values),
             );
         }
-        lemma_some_have(s, cols, before, rows, groups[g].rows, of, x);
+        let texts = key_texts(groups[g].values);
+        lemma_of_group(s, cols, by, asks, rows, values, groups, g, before, row, said, k);
+        lemma_some_have(s, cols, members(before, cells_of(s, cols, by), k, false), some, of, x);
         lemma_every_held(s, cols, some, of, x);
         let held = held_in(s, cols, some, of);
         assert(held.contains(said[j]));
         assert(said[j] == Value::Int(x));
         lemma_reads_itself(row, column_of(asks[j].name));
     }
+}
+
+/// The rows of a group are those of the texts that stand in its row.
+#[verifier::spinoff_prover]
+proof fn lemma_of_group(
+    s: Searched,
+    cols: Layout,
+    by: Seq<Text>,
+    asks: Seq<Asked>,
+    rows: Tuples,
+    values: spec_fn(Record) -> Seq<Value>,
+    groups: Seq<Group>,
+    g: int,
+    before: Seq<Record>,
+    row: Record,
+    said: Seq<Value>,
+    k: Seq<Text>,
+)
+    requires
+        rows_textual(s, cols, by, rows, values),
+        groups_so(rows, by.len(), values, groups),
+        0 <= g < groups.len(),
+        before.to_multiset() == rows_in_turn(rows).to_multiset(),
+        is_row_of_group(s, cols, by, asks, rows, groups[g], row, said),
+        keyed_so(by, k, row),
+    ensures
+        members(before, cells_of(s, cols, by), k, false).to_multiset() == rows_at(
+            rows,
+            groups[g].rows,
+        ).to_multiset(),
+{
+    hide(is_plain_row);
+    hide(members);
+    hide(rows_textual);
+    hide(groups_so);
+    let texts = key_texts(groups[g].values);
+    super::counted_table::lemma_group_members(s, cols, by, rows, values, groups, g);
+    super::counted_rows::lemma_members_bag(
+        before,
+        rows_in_turn(rows),
+        cells_of(s, cols, by),
+        texts,
+    );
+    assert forall|t: int| 0 <= t < by.len() implies k[t] == #[trigger] texts[t] by {
+        assert(at_name(row, column_of(by[t])) == Value::Str(k[t]));
+        lemma_reads_itself(row, column_of(by[t]));
+    }
+    assert(k =~= texts);
 }
 
 /// Whether the keys of some rows are texts, and what counts a whole number.
@@ -3324,6 +3382,14 @@ pub(in crate::spl) proof fn lemma_groups_flowing(
         lemma_shaped(s, cols, by, asks, rows, groups, out, found);
         if by.len() > 0 {
             let values = keys_read(s, cols, by);
+            assert(rows_textual(s, cols, by, rows, values)) by {
+                assert forall|i: int| 0 <= i < rows.len() implies all_textual(
+                    cells_of(s, cols, by)((#[trigger] rows[i]).row),
+                    values(rows[i].row),
+                ) by {
+                    lemma_keys_read(g, of, cols, by, rows[i].row);
+                }
+            }
             lemma_steady(s, cols, by, asks, before.rows, rows, values, groups, out, found);
         }
     }
