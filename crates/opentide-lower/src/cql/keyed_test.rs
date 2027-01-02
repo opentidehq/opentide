@@ -45,10 +45,19 @@ use super::compared::{as_texts, lemma_one_passes, lemma_read_as};
 #[cfg(verus_keep_ghost)]
 use super::seen::one_string;
 #[cfg(verus_keep_ghost)]
-use super::stages::joins::{Mode, meets_cell};
+use super::stages::joins::{Mode, meets_cell, stars};
+#[cfg(verus_keep_ghost)]
+use crate::called::{
+    calls, comes_out, lemma_arguments_give, lemma_call_gives, lemma_called, lemma_calls,
+    lemma_option,
+};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Op, Predicate, Term};
+#[cfg(verus_keep_ghost)]
+use crate::made::Reads as _;
+#[cfg(verus_keep_ghost)]
+use crate::made::{call_json, each, put_in};
 #[cfg(verus_keep_ghost)]
 use crate::made::{op_says, says, says_term};
 use crate::placed;
@@ -60,6 +69,8 @@ use crate::told::fields::lemma_param_gives;
 #[cfg(verus_keep_ghost)]
 use crate::told::kept;
 #[cfg(verus_keep_ghost)]
+use crate::told::lemma_text_worth;
+#[cfg(verus_keep_ghost)]
 use crate::told::rows::{lemma_filter_within, within};
 #[cfg(verus_keep_ghost)]
 #[cfg(verus_keep_ghost)]
@@ -69,8 +80,27 @@ use crate::told::{lemma_not_tells, lemma_present_tells, there};
 #[cfg(verus_keep_ghost)]
 use crate::words::As;
 use crate::words::Truth;
+use crate::words::Wildcards as Stars;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::canonical::get;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Fate;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::form;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::function::{
+    alike, call, function, group_text, some_list, some_missing, swapped,
+};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::json as formal;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::json::as_text;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::table;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::text::pieces;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::words::Wildcards;
 
 verus! {
 
@@ -169,9 +199,11 @@ pub ghost struct How {
     pub ignore: bool,
 }
 
-/// The two modes that the steps lower: "string" and "cidr".
-pub open spec fn mode_of(cidr: bool) -> Mode {
-    if cidr {
+/// The mode that a step's two switches say: "string" without either.
+pub open spec fn mode_of(cidr: bool, glob: bool) -> Mode {
+    if glob {
+        Mode::Glob
+    } else if cidr {
         Mode::Cidr
     } else {
         Mode::Exact
@@ -265,6 +297,293 @@ proof fn lemma_key_tested(
         ) by {
             assert(says(test.formal(), p));
             lemma_key_tells(w, p, s, of, value, all, param, name, v);
+        }
+    }
+}
+
+// ---- The pattern of a cell in `mode=glob`
+/// A text with each backslash written twice.
+pub open spec fn doubled(p: Text) -> Text
+    decreases p.len(),
+{
+    if p.len() == 0 {
+        Seq::empty()
+    } else if p[0] == '\\' {
+        seq!['\\', '\\'] + doubled(p.skip(1))
+    } else {
+        seq![p[0]] + doubled(p.skip(1))
+    }
+}
+
+/// No longer start of a text is one character.
+proof fn lemma_longer_unlike(s: Text, v: Text, n: nat)
+    requires
+        v.len() == 1,
+        n > 1,
+    ensures
+        alike(s, v, Folding::Exact, n) is None,
+    decreases s.len() + 1 - n,
+{
+    reveal_with_fuel(alike, 2);
+    if n <= s.len() {
+        assert(s.take(n as int).len() != v.len());
+        lemma_longer_unlike(s, v, n + 1);
+    }
+}
+
+/// What `replace` makes of a cell has each backslash twice.
+proof fn lemma_replaced_doubles(p: Text)
+    ensures
+        swapped(p, seq!['\\'], seq!['\\', '\\'], Folding::Exact, false) == doubled(p),
+    decreases p.len(),
+{
+    let one_ = seq!['\\'];
+    reveal_with_fuel(swapped, 2);
+    reveal_with_fuel(doubled, 2);
+    reveal_with_fuel(alike, 2);
+    if p.len() == 0 {
+        assert(p =~= doubled(p));
+        return;
+    }
+    lemma_replaced_doubles(p.skip(1));
+    if p[0] == '\\' {
+        assert(p.take(1) =~= one_);
+    } else {
+        assert(p.take(1) != one_) by {
+            assert(p.take(1)[0] == p[0]);
+        }
+        lemma_longer_unlike(p, one_, 2);
+    }
+    assert(swapped(p, one_, seq!['\\', '\\'], Folding::Exact, false) =~= doubled(p));
+}
+
+/// A glob of a plan reads such a text as the pattern that `match()` reads the cell as.
+pub proof fn lemma_doubled_pieces(p: Text, case: Folding)
+    ensures
+        pieces(doubled(p), Wildcards::Star, case) == stars(case, p),
+    decreases p.len(),
+{
+    reveal_with_fuel(pieces, 2);
+    reveal_with_fuel(doubled, 2);
+    if p.len() == 0 {
+        assert(pieces(doubled(p), Wildcards::Star, case) =~= stars(case, p));
+        return;
+    }
+    let rest = p.skip(1);
+    lemma_doubled_pieces(rest, case);
+    let q = doubled(p);
+    if p[0] == '\\' {
+        assert(q.skip(2) =~= doubled(rest));
+        assert(q[0] == '\\' && q[1] == '\\');
+    } else {
+        assert(q.skip(1) =~= doubled(rest));
+        assert(q[0] == p[0]);
+    }
+    assert(pieces(q, Wildcards::Star, case) =~= stars(case, p));
+}
+
+/// What the plan makes of a cell: the text of it with each backslash twice.
+spec fn made_doubled(v: Value) -> Value {
+    match as_text(v) {
+        Some(s) => Value::Str(doubled(s)),
+        None => Value::Missing,
+    }
+}
+
+/// The function that the plan's `replace` is.
+spec fn doubling() -> means::Function {
+    means::Function::Replace {
+        dialect: None,
+        case: means::Choice::Set(Folding::Exact),
+        first: means::Choice::Set(false),
+    }
+}
+
+/// The call is read as that.
+proof fn lemma_doubling_read(j: formal::Json, args: formal::Json, deep: nat, f: means::Function)
+    requires
+        calls(j, "replace"@, args),
+        get(j, "case"@) == Some(formal::Json::Str("exact"@)),
+        get(j, "dialect"@) is None,
+        get(j, "flags"@) is None,
+        get(j, "first"@) is None,
+        form::function_form(form::readers(deep), j) == Some(f),
+    ensures
+        f == doubling(),
+{
+    letters!["lower" "upper" "length" "substring" "concat" "trim" "replace" "dialect" "case" "flags" "first" "exact"];
+    reveal(form::function_form);
+    reveal(form::replace_form);
+    Folding::Exact.lemma_reads();
+    assert(Folding::Exact.formal() == formal::Json::Str("exact"@));
+}
+
+/// It gives that.
+proof fn lemma_doubling_comes(e: Env, v: Value)
+    requires
+        one_string(v),
+    ensures
+        comes_out(
+            e,
+            doubling(),
+            seq![v, Value::Str(seq!['\\']), Value::Str(seq!['\\', '\\'])],
+            made_doubled(v),
+        ),
+{
+    let values = seq![v, Value::Str(seq!['\\']), Value::Str(seq!['\\', '\\'])];
+    let to = made_doubled(v);
+    if as_text(v) is Some {
+        lemma_replaced_doubles(as_text(v)->0);
+    }
+    assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger]
+        call(e, doubling(), values, false, inner) == Ok::<Value, Stop>(to) by {
+        reveal(call);
+        let args = values.map_values(|v: Value| one(v));
+        assert(args =~= values);
+        if v is Missing {
+            assert(args[0] is Missing);
+            assert(some_missing(args));
+        } else {
+            assert(!some_missing(args));
+            assert(!some_list(args, 0));
+            reveal(function);
+            assert(group_text(as_text(args[1])) == seq!['\\']);
+            assert(group_text(as_text(args[2])) == seq!['\\', '\\']);
+        }
+    }
+}
+
+/// An address of text passes the glob of a cell's doubled text exactly when it meets
+/// the cell.
+#[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+proof fn lemma_glob_passes(e: Env, own: Map<Text, Text>, case: Folding, v: Value, cell: Value)
+    requires
+        one_string(v),
+        one_string(cell),
+    ensures
+        (compare(
+            e,
+            own,
+            asking(means::Op::Glob(means::Choice::Set(Wildcards::Star)), case, Some(As::Str)),
+            v,
+            made_doubled(cell),
+        ) is True) == meets_cell(Mode::Glob, case, v, cell),
+{
+    hide(opentide_semantics::text::glob);
+    hide(opentide_semantics::text::pieces);
+    hide(opentide_semantics::text::fold);
+    lemma_one_is_settled(cell);
+    lemma_one_is_settled(v);
+    assert(one(v) == v && one(cell) == cell);
+    if as_text(cell) is Some {
+        lemma_doubled_pieces(as_text(cell)->0, case);
+    }
+    reveal(compare);
+    reveal(opentide_semantics::test::on_texts);
+}
+
+/// The glob of a cell's doubled text tells whether the value meets the cell.
+#[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+proof fn lemma_glob_tested(
+    r: Predicate,
+    test: Predicate,
+    of: Term,
+    value: Term,
+    all: Seq<Term>,
+    letters: Choice<Case>,
+    ignore: bool,
+    param: Text,
+    name: Text,
+)
+    requires
+        in_case(letters, ignore),
+        forall|p: means::Predicate| #[trigger]
+            says(test.formal(), p) ==> made_so(
+                p,
+                of,
+                Op::Glob(letters, crate::words::Wildcards::Star),
+                all,
+                as_texts(false, Truth::False),
+            ),
+        forall|p: means::Predicate| #[trigger] says(r.formal(), p) ==> says(test.formal(), p),
+        all == seq![value],
+        forall|x: means::Term| #[trigger]
+            says_term(of.formal(), x) ==> x == means::Term::Param(param),
+        forall|w: World, s: Scope|
+            one_string(cell_of(s.row, name)) ==> #[trigger] worth(
+                w,
+                value,
+                s,
+                made_doubled(cell_of(s.row, name)),
+            ),
+    ensures
+        keys_as(How { mode: Mode::Glob, ignore }, r, param, name),
+{
+    hide(meets_cell);
+    hide(made_doubled);
+    reveal(keys_as);
+    let h = How { mode: Mode::Glob, ignore };
+    assert forall|w: World, s: Scope, v: Value|
+        #![trigger passed_to(w, s, param, v)]
+        passed_to(w, s, param, v) && one_string(v) && one_string(
+            cell_of(s.row, name),
+        ) implies true_when(
+        w,
+        r,
+        s,
+        meets_cell(h.mode, folding(h, w.env), v, cell_of(s.row, name)),
+    ) by {
+        let cell = cell_of(s.row, name);
+        let holds = meets_cell(h.mode, folding(h, w.env), v, cell);
+        assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(
+            w,
+            p,
+            s,
+            holds,
+        ) by {
+            assert(says(test.formal(), p));
+            let made = made_doubled(cell);
+            assert(worth(w, value, s, made));
+            assert forall|x: means::Term| #[trigger] says_term(of.formal(), x) implies gives(
+                w,
+                x,
+                s,
+                v,
+            ) by {
+                lemma_param_gives(w, param, s, v);
+            }
+            assert(worth(w, of, s, v));
+            let list = seq![made];
+            assert forall|i: int| 0 <= i < all.len() implies worth(
+                w,
+                #[trigger] all[i],
+                s,
+                list[i],
+            ) by {}
+            let op = Op::Glob(letters, crate::words::Wildcards::Star);
+            lemma_made_so_tells(w, p, of, op, all, as_texts(false, Truth::False), s, v, list);
+            let t = p->Test_0;
+            let q: Asked = Asked { env: w.env, ..arbitrary::<Asked>() };
+            assert(asked_for(op, letters, true));
+            lemma_case_taken(op, letters, true, ignore, t, q);
+            reveal_strlit("cql:");
+            reveal_strlit("ignore_case");
+            reveal_strlit("cql:ignore_case");
+            assert(open_name("ignore_case"@) =~= "cql:ignore_case"@);
+            assert(taken(w.env, t.case) == folding(h, w.env));
+            assert(one_string(made)) by {
+                reveal(made_doubled);
+            }
+            lemma_one_passes(
+                w.env,
+                w.module.tokenizers,
+                t.op,
+                folding(h, w.env),
+                as_texts(false, Truth::False),
+                v,
+                made,
+            );
+            lemma_glob_passes(w.env, w.module.tokenizers, folding(h, w.env), v, cell);
         }
     }
 }
@@ -544,6 +863,162 @@ proof fn lemma_cidr_tested(
                 );
             }
         }
+    }
+}
+
+} // verus!
+
+#[verus_verify]
+impl Lowerer<'_> {
+    /// Whether the value passed in meets the pattern that the column holds.
+    #[verus_spec(r =>
+        ensures
+            keys_as(How { mode: Mode::Glob, ignore: ignore }, r, param@, name@),
+    )]
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+    pub(super) fn glob_key(
+        &self,
+        param: &str,
+        name: &str,
+        ignore: bool,
+        at: ByteSpan,
+    ) -> Predicate {
+        let made = Term::param(param);
+        proof_decl! { let ghost param_made = made; }
+        let given = placed::term(&self.s, made, at);
+        let made = Term::field(name, None);
+        proof_decl! { let ghost field_made = made; }
+        let held = placed::term(&self.s, made, at);
+        // A glob of a plan reads `\*` as a star, and `\\` as one backslash. To
+        // LogScale a `*` cannot be escaped (syntax-operators) and a backslash of a
+        // cell is itself, so each one is doubled.
+        let made = Term::text("\\");
+        proof_decl! { let ghost one_made = made; }
+        let single = placed::term(&self.s, made, at);
+        let made = Term::text("\\\\");
+        proof_decl! { let ghost two_made = made; }
+        let twice = placed::term(&self.s, made, at);
+        proof_decl! { let ghost (a, b, c) = (held, single, twice); }
+        let args = vec![held, single, twice];
+        proof_decl! { let ghost given_args = args@; }
+        let first = Term::call("replace", args);
+        proof_decl! { let ghost x = first.formal(); }
+        let exact = first.with("case", "exact");
+        proof_decl! { let ghost doubled_made = exact; }
+        let pattern = placed::term(&self.s, exact, at);
+        proof_decl! { let ghost (tested_term, value) = (given, pattern); }
+        let values = vec![pattern];
+        proof_decl! { let ghost all = values@; }
+        let case = self.case(ignore, "ignore_case");
+        proof_decl! { let ghost letters = case; }
+        let test = text_test(given, Op::Glob(case, Stars::Star), values, Truth::False);
+        proof_decl! { let ghost tested_so = test; }
+        let r = placed::put(&self.s, test, at);
+        proof! {
+            assert(all =~= seq![value]);
+            assert forall|y: means::Term| #[trigger] says_term(tested_term.formal(), y) implies y == means::Term::Param(param@) by {
+                assert(says_term(param_made.formal(), y));
+            }
+            reveal_strlit("\\");
+            reveal_strlit("\\\\");
+            assert("\\"@ =~= seq!['\\']);
+            assert("\\\\"@ =~= seq!['\\', '\\']);
+            lemma_doubling_asked(x, doubled_made.formal(), each(given_args));
+            assert forall|w: World, s: Scope|
+                one_string(cell_of(s.row, name@)) implies #[trigger] worth(w, value, s, made_doubled(cell_of(s.row, name@))) by {
+                lemma_doubling_worth(w, s, value, doubled_made, given_args, a, b, c, field_made, one_made, two_made, name@);
+            }
+            lemma_glob_tested(r, tested_so, tested_term, value, all, letters, ignore, param@, name@);
+        }
+        r
+    }
+}
+
+verus! {
+
+/// `case` written on a `replace` leaves the call as it is.
+proof fn lemma_doubling_asked(first: formal::Json, exact: formal::Json, args: formal::Json)
+    requires
+        first == call_json("replace"@, args),
+        put_in(first, "case"@, formal::Json::Str("exact"@), exact),
+    ensures
+        calls(exact, "replace"@, args),
+        get(exact, "case"@) == Some(formal::Json::Str("exact"@)),
+        get(exact, "dialect"@) is None,
+        get(exact, "flags"@) is None,
+        get(exact, "first"@) is None,
+{
+    letters!["call" "args" "lists" "field" "const" "dialect" "case" "flags" "first" "replace"];
+    lemma_calls("replace"@, args);
+    lemma_option(first, "replace"@, args, "case"@, formal::Json::Str("exact"@), exact);
+}
+
+/// The term of the pattern is worth the cell's text with each backslash twice.
+proof fn lemma_doubling_worth(
+    w: World,
+    s: Scope,
+    value: Term,
+    of: Term,
+    args: Seq<Term>,
+    held: Term,
+    single: Term,
+    twice: Term,
+    field_made: Term,
+    one_made: Term,
+    two_made: Term,
+    name: Text,
+)
+    requires
+        forall|x: means::Term| #[trigger] says_term(value.formal(), x) ==> says_term(of.formal(), x),
+        calls(of.formal(), "replace"@, each(args)),
+        get(of.formal(), "case"@) == Some(formal::Json::Str("exact"@)),
+        get(of.formal(), "dialect"@) is None,
+        get(of.formal(), "flags"@) is None,
+        get(of.formal(), "first"@) is None,
+        args == seq![held, single, twice],
+        forall|x: means::Term| #[trigger] says_term(held.formal(), x) ==> says_term(field_made.formal(), x),
+        forall|x: means::Term| #[trigger]
+            says_term(field_made.formal(), x) ==> x == means::Term::Field(name, None),
+        forall|x: means::Term| #[trigger] says_term(single.formal(), x) ==> says_term(one_made.formal(), x),
+        forall|x: means::Term| #[trigger]
+            says_term(one_made.formal(), x) ==> x == means::Term::Const(Value::Str(seq!['\\'])),
+        forall|x: means::Term| #[trigger] says_term(twice.formal(), x) ==> says_term(two_made.formal(), x),
+        forall|x: means::Term| #[trigger]
+            says_term(two_made.formal(), x) ==> x == means::Term::Const(
+                Value::Str(seq!['\\', '\\']),
+            ),
+        one_string(cell_of(s.row, name)),
+    ensures
+        worth(w, value, s, made_doubled(cell_of(s.row, name))),
+{
+    let cell = cell_of(s.row, name);
+    let (what, new) = (Value::Str(seq!['\\']), Value::Str(seq!['\\', '\\']));
+    let values = seq![cell, what, new];
+    assert forall|x: means::Term| #[trigger] says_term(held.formal(), x) implies gives(
+        w,
+        x,
+        s,
+        cell,
+    ) by {
+        lemma_plain_gives(w, x, s, cell);
+    }
+    lemma_text_worth(w, single, s, seq!['\\']);
+    lemma_text_worth(w, twice, s, seq!['\\', '\\']);
+    assert forall|i: int| 0 <= i < args.len() implies worth(w, #[trigger] args[i], s, values[i]) by {}
+    let to = made_doubled(cell);
+    assert forall|x: means::Term| #[trigger] says_term(value.formal(), x) implies gives(
+        w,
+        x,
+        s,
+        to,
+    ) by {
+        assert(says_term(of.formal(), x));
+        let deep = lemma_called(of.formal(), "replace"@, each(args), x);
+        let f = x->Call_0;
+        lemma_doubling_read(of.formal(), each(args), deep, f);
+        lemma_doubling_comes(w.env, cell);
+        lemma_arguments_give(w, args, x->Call_1, s, values);
+        lemma_call_gives(w, f, x->Call_1, s, values, to);
     }
 }
 

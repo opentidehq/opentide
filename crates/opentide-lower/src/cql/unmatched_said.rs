@@ -10,13 +10,15 @@
 #[cfg(verus_keep_ghost)]
 use super::keyed_test::{How, exact, folding};
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::records::{lemma_texts, lemma_texts_go_on};
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::words::Case as Folding;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::nodes::stored;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Record, Text, Value, column, one, value_at};
+use opentide_semantics::value::{Order, Record, Text, Value, column, one, texts, value_at};
 
 #[cfg(verus_keep_ghost)]
 use super::keyed_all::meets_all;
@@ -36,7 +38,7 @@ use super::stages::read::columns::rows_asked;
 #[cfg(verus_keep_ghost)]
 use super::stages::read::joins::{file_rows, looked_up};
 #[cfg(verus_keep_ghost)]
-use super::stages::{Asked, Event, Events, in_any_order};
+use super::stages::{Asked, Event, Events, in_any_order, text_of};
 #[cfg(verus_keep_ghost)]
 use super::unmatched::{has_meeting, meets};
 #[cfg(verus_keep_ghost)]
@@ -65,7 +67,6 @@ pub open spec fn unmatched(
 proof fn lemma_row_met(h: How, q: Asked, file: Seq<Record>, t: Lookup, e: Event, j: int)
     requires
         t.fields.len() == t.columns.len(),
-        !(h.mode is Glob),
         t.mode == h.mode,
         t.ignore_case == h.ignore,
         forall|k: int| 0 <= k < t.columns.len() ==> (#[trigger] t.columns[k]).len() > 0,
@@ -203,7 +204,6 @@ pub proof fn lemma_unmatched_said(
         t.fields == fields,
         t.columns == columns,
         fields.len() == columns.len(),
-        !(h.mode is Glob),
         t.mode == h.mode,
         t.ignore_case == h.ignore,
         forall|k: int| 0 <= k < columns.len() ==> (#[trigger] columns[k]).len() > 0,
@@ -285,7 +285,6 @@ pub proof fn lemma_unmatched_stage(
         t.fields == fields,
         t.columns == columns,
         fields.len() == columns.len(),
-        !(h.mode is Glob),
         t.mode == h.mode,
         t.ignore_case == h.ignore,
         forall|k: int| 0 <= k < columns.len() ==> (#[trigger] columns[k]).len() > 0,
@@ -374,14 +373,49 @@ proof fn lemma_narrowest(meets: spec_fn(int) -> bool, narrow: spec_fn(int) -> na
     }
 }
 
+/// Of the numbers that are met, one before whose text no other one's comes.
+proof fn lemma_first_text(meets: spec_fn(int) -> bool, of: spec_fn(int) -> Text, n: nat) -> (j: int)
+    requires
+        exists|k: int| 0 <= k < n && #[trigger] meets(k),
+    ensures
+        0 <= j < n,
+        meets(j),
+        forall|k: int| 0 <= k < n && #[trigger] meets(k) ==> !(texts(of(k), of(j)) is Before),
+    decreases n,
+{
+    if exists|k: int| 0 <= k < n - 1 && #[trigger] meets(k) {
+        let so_far = lemma_first_text(meets, of, (n - 1) as nat);
+        if meets(n - 1) && texts(of(n - 1), of(so_far)) is Before {
+            assert forall|k: int| 0 <= k < n && #[trigger] meets(k) implies !(texts(
+                of(k),
+                of(n - 1),
+            ) is Before) by {
+                if texts(of(k), of(n - 1)) is Before {
+                    lemma_texts_go_on(of(k), of(n - 1), of(so_far));
+                }
+                if k == n - 1 {
+                    lemma_texts(of(k), of(k));
+                }
+            }
+            n - 1
+        } else {
+            so_far
+        }
+    } else {
+        let k = choose|k: int| 0 <= k < n && #[trigger] meets(k);
+        assert(meets(k));
+        assert(k == n - 1);
+        lemma_texts(of(k), of(k));
+        n - 1
+    }
+}
+
 /// What strict `match()` with an empty `include` makes of one event: the event itself
 /// where a row of the file meets it, and else nothing.
 proof fn lemma_one_filtered(q: Asked, rows: Events, t: Lookup, e: Event, found_one: bool)
     requires
-        !(t.mode is Glob),
         t.include matches Include::Only(names) && names.len() == 0,
         t.nrows == 1,
-        t.strict,
         found_one == exists|j: int| 0 <= j < rows.len() && row_meets(q, t, e, #[trigger] rows[j]),
     ensures
         match_event(
@@ -389,7 +423,7 @@ proof fn lemma_one_filtered(q: Asked, rows: Events, t: Lookup, e: Event, found_o
             rows,
             t,
             e,
-            if found_one {
+            if found_one || !t.strict {
                 seq![e]
             } else {
                 Seq::<Event>::empty()
@@ -403,10 +437,11 @@ proof fn lemma_one_filtered(q: Asked, rows: Events, t: Lookup, e: Event, found_o
         assert(meets(some));
         let column = t.columns[0];
         let narrow = |j: int| prefix_length(rows[j](column));
-        let last = if t.mode is Exact {
-            lemma_last_meeting(meets, rows.len())
-        } else {
-            lemma_narrowest(meets, narrow, rows.len())
+        let pattern = |j: int| text_of(rows[j](column));
+        let last = match t.mode {
+            Mode::Exact => lemma_last_meeting(meets, rows.len()),
+            Mode::Cidr => lemma_narrowest(meets, narrow, rows.len()),
+            Mode::Glob => lemma_first_text(meets, pattern, rows.len()),
         };
         let at = seq![last];
         assert forall|j: int|
@@ -418,8 +453,11 @@ proof fn lemma_one_filtered(q: Asked, rows: Events, t: Lookup, e: Event, found_o
                 if j > last {
                     assert(!meets(j));
                 }
-            } else {
+            } else if t.mode is Cidr {
                 assert(narrow(j) <= narrow(last));
+            } else {
+                assert(meets(j));
+                assert(!(texts(pattern(j), pattern(last)) is Before));
             }
         }
         assert(at[0] == last);
@@ -453,12 +491,10 @@ pub proof fn lemma_matched_stage(
         t.fields == fields,
         t.columns == columns,
         fields.len() == columns.len(),
-        !(h.mode is Glob),
         t.mode == h.mode,
         t.ignore_case == h.ignore,
         t.include matches Include::Only(names) && names.len() == 0,
         t.nrows == 1,
-        t.strict,
         forall|k: int| 0 <= k < columns.len() ==> (#[trigger] columns[k]).len() > 0,
         forall|i: int, n: Text|
             0 <= i < (g.env.references)(file).len() ==> one_string(
@@ -470,7 +506,7 @@ pub proof fn lemma_matched_stage(
             before,
             before.filter(
                 |e: Event|
-                    !unmatched(
+                    !t.strict || !unmatched(
                         h.mode,
                         folding(h, g.env),
                         (g.env.references)(file),
@@ -484,7 +520,9 @@ pub proof fn lemma_matched_stage(
     let q = rows_asked(g);
     let file_of = (g.env.references)(file);
     let rows = file_of.map_values(|r: Record| file_row(r));
-    let keep = |e: Event| !unmatched(h.mode, folding(h, g.env), file_of, columns, fields, e);
+    let keep = |e: Event|
+        !t.strict || !unmatched(h.mode, folding(h, g.env), file_of, columns, fields, e);
+    let has = |e: Event| !unmatched(h.mode, folding(h, g.env), file_of, columns, fields, e);
     let made = Seq::new(
         before.len(),
         |i: int|
@@ -497,13 +535,13 @@ pub proof fn lemma_matched_stage(
     let held = file_of.map_values(|r: Record| stored(r));
     assert forall|e: Event|
         (exists|j: int| 0 <= j < rows.len() && row_meets(q, t, e, #[trigger] rows[j]))
-            <==> #[trigger] keep(e) by {
+            <==> #[trigger] has(e) by {
         assert forall|j: int| 0 <= j < file_of.len() implies row_meets(q, t, e, #[trigger] rows[j])
             == meets_all(h.mode, folding(h, g.env), had(fields, e), columns, held[j]) by {
             assert(rows[j] == file_row(file_of[j]));
             lemma_row_met(h, q, file_of, t, e, j);
         }
-        if keep(e) {
+        if has(e) {
             let k = choose|k: int|
                 0 <= k < held.len() && meets_all(
                     h.mode,
@@ -524,7 +562,8 @@ pub proof fn lemma_matched_stage(
     let makes = |e: Event, made: Events| match_event(q, rows, t, e, made);
     assert forall|i: int| 0 <= i < before.len() implies makes(before[i], #[trigger] made[i]) by {
         let e = before[i];
-        lemma_one_filtered(q, rows, t, e, keep(e));
+        assert(keep(e) == (has(e) || !t.strict));
+        lemma_one_filtered(q, rows, t, e, has(e));
     }
     assert(in_any_order(made.flatten(), before.filter(keep)));
     assert(file_rows(file)(g, rows));
