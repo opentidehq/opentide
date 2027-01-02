@@ -14,12 +14,14 @@ use vstd::prelude::*;
 
 use super::Kql;
 use super::beside::{lemma_found_has, lemma_numbered_plain, lemma_some_free, plain_name};
+use super::computed::hides_as;
 use super::computed::{all_hidden, are_computed, covers_computed, is_computed, reads_hidden};
 use super::computed_plan::{
     computed_values, is_listed, lemma_computed_stage, lemma_listed_columns, sets_lists,
 };
 use super::extended::lemma_found_set;
 use super::frame::walks_terms;
+use super::kept::{are_kept, covers_kept, is_kept, lemma_kept};
 use super::meaning::tables::expanded::{
     expand_at, expand_rows, expanded, expands, expansion, index_name, list_values, listed_columns,
     names_once, placed, text_named,
@@ -30,8 +32,8 @@ use super::meaning::tables::shapes::shape_step;
 use super::meaning::{Asked, Tabled, found, value};
 use super::scalar::Row;
 use super::spread::{
-    are_lists, are_pairs, asked_as, covers_expand, is_spread, lemma_columns, lemma_spread, makes,
-    name_of, none_cast, spread_columns,
+    are_lists, are_pairs, are_plain_lists, asked_as, covers_expand, is_spread, lemma_columns,
+    lemma_spread, makes, name_of, none_cast, spread_columns,
 };
 use super::staged::{
     after_stage, at_work, carries, covers_stage, hides_told, numbers_on, sees, walks_stage,
@@ -285,10 +287,12 @@ proof fn lemma_same_coverage(q: Asked, t: Tabled, s: Stage, x: Expand, z: Expand
 {
     // Only which of them is asked of what matters here, not what either says.
     hide(covers_expand);
+    hide(covers_kept);
     hide(covers_computed);
     let there = Stage { is: Does::Expand(z), ..s };
     assert(there.is == Does::Expand(z));
-    let covered = (covers_expand(q, t, z) && none_cast(z)) || covers_computed(q, t, z);
+    let covered = (covers_expand(q, t, z) && none_cast(z)) || covers_kept(q, t, z)
+        || covers_computed(q, t, z);
     assert(names_once(t.columns, z) == names_once(t.columns, x)) by {
         reveal(names_once);
     }
@@ -428,7 +432,7 @@ pub(in crate::kql) proof fn lemma_spread_placed(
 )
     requires
         s.is matches Does::Expand(of) && of == x,
-        are_lists(super::frame::known(from.columns@), x),
+        are_plain_lists(super::frame::known(from.columns@), x),
         x.index is Some == name is Some,
         name matches Some(n) ==> n@ == index_name(
             spread_columns(super::frame::known(from.columns@), x, x.lists@.len()),
@@ -455,8 +459,57 @@ pub(in crate::kql) proof fn lemma_spread_placed(
     }
     super::spread::lemma_lists_once(known, known, x);
     lemma_placed(known, columns, x, name);
-    assert(are_lists(known, z));
+    assert(are_plain_lists(known, z));
     lemma_spread(k, from, to, z, Stage { is: Does::Expand(z), ..s });
+    lemma_numbers_from(columns, x, name);
+    lemma_walks_placed(k, from, k, to, s, x, z);
+}
+
+/// [`lemma_kept`] for lists that are columns of the table, with the name that the lowering
+/// found for the number.
+pub(in crate::kql) proof fn lemma_kept_placed(
+    k: Kql,
+    from: Table,
+    to: Table,
+    x: Expand,
+    s: Stage,
+    name: Option<String>,
+)
+    requires
+        s.is matches Does::Expand(of) && of == x,
+        are_kept(super::frame::known(from.columns@), x),
+        x.index is Some == name is Some,
+        name matches Some(n) ==> n@ == index_name(
+            spread_columns(super::frame::known(from.columns@), x, x.lists@.len()),
+            x.index->0@,
+        ),
+        from.copies.keeps_none() && from.order@.len() == 0 ==> is_kept(
+            from,
+            to,
+            resolved(spread_columns(super::frame::known(from.columns@), x, x.lists@.len()), x),
+            k.s.follows().says().rows,
+        ),
+    ensures
+        walks_stage(k, from, k, to, s),
+{
+    let known = super::frame::known(from.columns@);
+    let columns = spread_columns(known, x, x.lists@.len());
+    let z = resolved(columns, x);
+    assert forall|t: Tabled| t.columns == known implies #[trigger] listed_columns(
+        t,
+        x,
+        x.lists@.len(),
+    ) == columns by {
+        lemma_columns(t, x, x.lists@.len());
+    }
+    super::spread::lemma_lists_once(known, known, x);
+    lemma_placed(known, columns, x, name);
+    assert(are_kept(known, z)) by {
+        assert(z.lists == x.lists && z.later == x.later);
+        assert forall|i: int| #![auto] hides_as(z, i) == hides_as(x, i) by {}
+        super::spread::lemma_same_lists(known, x, z, x.lists@.len());
+    }
+    lemma_kept(k, from, to, z, Stage { is: Does::Expand(z), ..s });
     lemma_numbers_from(columns, x, name);
     lemma_walks_placed(k, from, k, to, s, x, z);
 }

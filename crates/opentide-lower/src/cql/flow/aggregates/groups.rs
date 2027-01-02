@@ -1084,7 +1084,7 @@ pub(super) proof fn lemma_few_kinds(
 }
 
 /// Where each part is one event, the parts are the events.
-pub(super) proof fn lemma_parts(all: Events)
+pub(in crate::cql) proof fn lemma_parts(all: Events)
     ensures
         Seq::new(all.len(), |k: int| seq![all[k]]).flatten() == all,
     decreases all.len(),

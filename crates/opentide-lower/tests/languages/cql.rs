@@ -568,7 +568,7 @@ fn a_join_asked_for_more_or_fewer_rows_than_its_page_allows_is_a_box() {
         "readFile",
         &[
             ("readFile(\"a.csv\", include=[a], limit=0)", true),
-            ("readFile(\"a.csv\", include=[a], limit=1)", false),
+            ("readFile(\"a.csv\", include=[a], limit=1)", true),
         ],
     );
 }

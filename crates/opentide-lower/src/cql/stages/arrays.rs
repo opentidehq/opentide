@@ -363,11 +363,22 @@ pub open spec fn filter_args(call: Call) -> Option<(Text, Text, Text, Arg)> {
     }
 }
 
+/// Whether two events are the same but for a field named `a[]`, which "Array Syntax"
+/// has as the name of the array as a whole (syntax-array), as [`parts_written`] says of it.
+pub open spec fn but_for_the_name(x: Event, y: Event, array: Text) -> bool {
+    forall|name: Text| name != array + seq!['[', ']'] ==> #[trigger] y(name) == x(name)
+}
+
 /// What `array:filter()` makes of one event: "Filters entries from the input array
 /// using the function provided. The order is maintained in the output array"; the new
 /// array "does not change the original array" (functions-array-filter). The function sees
 /// the element by the name `var` ([`bound`]), as `array:exists()` does. No page says
-/// whether elements past those written that the output array had stay.
+/// whether elements past those written that the output array had stay, nor what a field
+/// named as the output array holds behind it ([`but_for_the_name`]). An array held as
+/// fields with more elements than are read is LogScale's ([`filtered_as_a_whole`]). The
+/// page is also silent on how many elements an array may have, and only an array that is
+/// one column can have more than a number names ([`unnumbered`]): of that one nothing is
+/// said.
 pub open spec fn filter_does(
     query: Text,
     cols: Layout,
@@ -376,18 +387,36 @@ pub open spec fn filter_does(
     var: Text,
     to: Text,
     function: Arg,
+    at: ByteSpan,
 ) -> spec_fn(Ground, Event, Event) -> bool {
     |g: Ground, x: Event, y: Event|
-        exists|q: meaning::Asked| #[trigger]
-            row_asked(g, query, cols, x, q) && rows::array_filter(
-                rows_asked(g),
-                x,
-                array,
-                var,
-                |e: Event| passes_condition(bound(q, var, e(var)), function, depth + 1),
-                to,
-                y,
-            )
+        {
+            ||| cols.lists.contains(list_column(array)) && unnumbered(x, array)
+            ||| exists|q: meaning::Asked| #[trigger]
+                row_asked(g, query, cols, x, q) && if longer_than_read(cols, x, array, array) {
+                    filtered_as_a_whole(x, y, to, unsaid_value(q, "array:filter"@, at))
+                } else {
+                    exists|made: Event| #[trigger]
+                        but_for_the_name(made, y, to) && rows::array_filter(
+                            rows_asked(g),
+                            x,
+                            array,
+                            var,
+                            |e: Event| passes_condition(bound(q, var, e(var)), function, depth + 1),
+                            to,
+                            made,
+                        )
+                }
+        }
+}
+
+/// [`as_a_whole`] of `array:filter()`, which says nothing of a field named `to[]` in either
+/// case ([`but_for_the_array`]): element `k`, for each place that is read, is item `k` of
+/// LogScale's answer, and every other field that is no element stays.
+pub open spec fn filtered_as_a_whole(x: Event, y: Event, to: Text, answer: Value) -> bool {
+    &&& but_for_the_array(x, y, to)
+    &&& forall|k: nat|
+        k < ELEMENTS ==> y(#[trigger] nth(to, k)) == one(get(answer, Value::Int(k as int)))
 }
 
 /// `array:filter()` as a stage.
@@ -399,7 +428,7 @@ pub open spec fn array_filter_means(
     stage: Stage,
 ) -> bool {
     filter_args(call) matches Some((array, var, to, function)) && stage == each_by(
-        filter_does(query, before, depth, array, var, to, function),
+        filter_does(query, before, depth, array, var, to, function, call.at),
     )
 }
 
@@ -492,8 +521,13 @@ pub open spec fn eval_element(
 }
 
 /// What `array:eval()` makes of one event: "Evaluates the function argument on all values
-/// in the array"; "The output array is always compacted" (functions-array-eval). Whether
-/// elements past those written stay is the profile's `eval_target`.
+/// in the array" and, without `asArray`, "overwriting the input array"; "The output array is
+/// always compacted"
+/// (functions-array-eval). The page is silent on a field named as the output array
+/// ([`but_for_the_name`]). An array held as fields with more elements than are read is
+/// LogScale's ([`filtered_as_a_whole`]). The page is also silent on how many elements an
+/// array may have, and only an array that is one column can have more than a number names
+/// ([`unnumbered`]): of that one nothing is said.
 pub open spec fn eval_does(
     query: Text,
     cols: Layout,
@@ -503,18 +537,27 @@ pub open spec fn eval_does(
     to: Text,
     tests: Seq<Step>,
     assignment: opentide_cql::reading::Assignment,
+    at: ByteSpan,
 ) -> spec_fn(Ground, Event, Event) -> bool {
     |g: Ground, x: Event, y: Event|
-        exists|q: meaning::Asked| #[trigger]
-            row_asked(g, query, cols, x, q) && rows::array_eval(
-                rows_asked(g),
-                x,
-                array,
-                var,
-                eval_element(q, depth, var, to, tests, assignment),
-                to,
-                y,
-            )
+        {
+            ||| cols.lists.contains(list_column(array)) && unnumbered(x, array)
+            ||| exists|q: meaning::Asked| #[trigger]
+                row_asked(g, query, cols, x, q) && if longer_than_read(cols, x, array, array) {
+                    filtered_as_a_whole(x, y, to, unsaid_value(q, "array:eval"@, at))
+                } else {
+                    exists|made: Event| #[trigger]
+                        but_for_the_name(made, y, to) && rows::array_eval(
+                            rows_asked(g),
+                            x,
+                            array,
+                            var,
+                            eval_element(q, depth, var, to, tests, assignment),
+                            to,
+                            made,
+                        )
+                }
+        }
 }
 
 /// `array:eval()` as a stage.
@@ -526,7 +569,7 @@ pub open spec fn array_eval_means(
     stage: Stage,
 ) -> bool {
     eval_args(call) matches Some((array, var, to, tests, assignment)) && stage == each_by(
-        eval_does(query, before, depth, array, var, to, tests, assignment),
+        eval_does(query, before, depth, array, var, to, tests, assignment, call.at),
     )
 }
 
@@ -568,8 +611,16 @@ pub open spec fn as_a_whole(x: Event, y: Event, to: Text, answer: Value) -> bool
         k < ELEMENTS ==> y(#[trigger] nth(to, k)) == one(get(answer, Value::Int(k as int)))
 }
 
+/// Whether an array that is one column has, with `more` values behind it, more elements
+/// than a number names ([`unnumbered`]).
+pub open spec fn full_with(cols: Layout, x: Event, array: Text, more: nat) -> bool {
+    &&& cols.lists.contains(list_column(array))
+    &&& there(x(nth(array, (i64::MAX - more) as nat)))
+}
+
 /// What `array:append()` makes of one event ([`rows::array_append`]): each expression
-/// read of the event as it was.
+/// read of the event as it was. Nothing is said of an array that is full of them
+/// ([`full_with`]).
 pub open spec fn append_does(
     query: Text,
     cols: Layout,
@@ -579,18 +630,21 @@ pub open spec fn append_does(
     at: ByteSpan,
 ) -> spec_fn(Ground, Event, Event) -> bool {
     |g: Ground, x: Event, y: Event|
-        exists|q: meaning::Asked| #[trigger]
-            row_asked(g, query, cols, x, q) && if longer_than_read(cols, x, array, array) {
-                as_a_whole(x, y, array, unsaid_value(q, "array:append"@, at))
-            } else {
-                rows::array_append(
-                    rows_asked(g),
-                    x,
-                    array,
-                    values.map_values(|v: Arg| |e: Event| meaning::arg_value(q, v, depth)),
-                    y,
-                )
-            }
+        {
+            ||| full_with(cols, x, array, values.len())
+            ||| exists|q: meaning::Asked| #[trigger]
+                row_asked(g, query, cols, x, q) && if longer_than_read(cols, x, array, array) {
+                    as_a_whole(x, y, array, unsaid_value(q, "array:append"@, at))
+                } else {
+                    rows::array_append(
+                        rows_asked(g),
+                        x,
+                        array,
+                        values.map_values(|v: Arg| |e: Event| meaning::arg_value(q, v, depth)),
+                        y,
+                    )
+                }
+        }
 }
 
 /// `array:append()` as a stage.

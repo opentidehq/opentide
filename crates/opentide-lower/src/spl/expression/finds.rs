@@ -70,6 +70,7 @@ use vstd::prelude::*;
 #[verus_spec(r =>
     ensures
         is_case_of(of@, r.0@, r.1),
+        r.0@ == bare_of(of@),
 )]
 pub(in crate::spl) fn pattern(of: &str) -> (&str, Case) {
     match behind_flag(of) {
@@ -113,6 +114,15 @@ pub(in crate::spl) fn matches(of: Term, regex: &str) -> Predicate {
 }
 
 verus! {
+
+/// A pattern without its leading `(?i)`, where it has one.
+pub(in crate::spl) open spec fn bare_of(pattern: Text) -> Text {
+    if "(?i)"@.is_prefix_of(pattern) {
+        pattern.skip(4)
+    } else {
+        pattern
+    }
+}
 
 /// Whether a pattern is another and a letter case: a leading `(?i)` is that of the test.
 pub(in crate::spl) open spec fn is_case_of(pattern: Text, bare: Text, case: Case) -> bool {
