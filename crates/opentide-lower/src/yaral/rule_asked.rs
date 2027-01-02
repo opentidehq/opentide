@@ -164,7 +164,7 @@ proof fn lemma_sides_two(part: Part, x: Text, y: Text)
 /// The lines of the rule read its two events and no other variable.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(30)]
-proof fn lemma_rule_names(query: Query, a: Path, b: Path, login: Path, id: Path, ip: Text)
+pub(super) proof fn lemma_rule_names(query: Query, a: Path, b: Path, login: Path, id: Path, ip: Text)
     requires
         is_rule_of_two(query, a, b, login, id, ip),
     ensures
@@ -553,7 +553,7 @@ proof fn lemma_rule_reads(query: Query, a: Path, b: Path, login: Path, id: Path,
 
 /// Both events of the rule are there in each detection, and it reads no other.
 #[verifier::rlimit(30)]
-proof fn lemma_rule_requires(query: Query, a: Path, b: Path, login: Path, id: Path, ip: Text)
+pub(super) proof fn lemma_rule_requires(query: Query, a: Path, b: Path, login: Path, id: Path, ip: Text)
     requires
         is_rule_of_two(query, a, b, login, id, ip),
     ensures
