@@ -700,6 +700,7 @@ impl Lower<'_> {
     #[verus_spec(r =>
         ensures
             final(pipe).most is None,
+            extends(*old(self), *final(self)),
             of@.len() > 0 ==> exists|name: Text, runs: Seq<Branch<'_>>|
                 #[trigger] is_forked(
                     Before { first: *old(self), name, input: plan.formal(), turns: old(pipe).turns() },
@@ -752,11 +753,17 @@ impl Lower<'_> {
         let mut n = 0;
         proof! {
             assert(self.s.named().subrange(0, self.s.named().len() as int) =~= self.s.named());
+            assert(extends(first, *self)) by {
+                let now = self.s.named();
+                let m = first.s.named().len() as int;
+                assert(now.subrange(0, m) =~= first.s.named());
+            }
         }
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 n <= of@.len(),
                 is_mine,
+                extends(first, *self),
                 b == (Before { first, name: name@, input, turns }),
                 turns.len() == 0 ==> carried@.len() == 0 && order@.len() == 0,
                 pipe.turns().len() == 0,
@@ -891,6 +898,11 @@ impl Lower<'_> {
             }
             proof_decl! { let ghost given = branches@; }
             proof_decl! { let ghost kept = *self; }
+            proof! {
+                broadcast use {lemma_extends_refl, lemma_extends_trans};
+                assert(extends(before, kept));
+                assert(extends(first, before));
+            }
             branches.push((made, self.env_taken()));
             pipes.push(own);
             proof! {

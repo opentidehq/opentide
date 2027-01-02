@@ -2025,6 +2025,21 @@ pub(super) proof fn lemma_leads_given<'q>(
     }
 }
 
+/// A command and what is written after it only put plans behind those before them.
+proof fn lemma_goes_on(first: Lower<'_>, before: Lower<'_>, mid: Lower<'_>, now: Lower<'_>)
+    requires
+        extends(first, before),
+        extends(before, mid),
+        mid.names == now.names,
+        mid.s.named().is_prefix_of(now.s.named()),
+    ensures
+        extends(first, now),
+{
+    lemma_extends_trans(first, before, mid);
+    assert(extends(mid, now));
+    lemma_extends_trans(first, mid, now);
+}
+
 } // verus!
 
 #[verus_verify]
@@ -2039,6 +2054,7 @@ impl Lower<'_> {
     #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         ensures
+            extends(*old(self), *final(self)),
             input is None && starts(*old(self), *old(pipe), *of) ==> forall|k: int| #[trigger]
                 one_fork(of.steps@, k) ==> exists|parts: Parts<'_>, been: Seq<Been<'_>>| #[trigger] leads_forked(
                     *old(self), old(pipe).most, *of, k as nat, parts, been, of.steps@.len(), *final(self), *final(pipe), r.formal(),
@@ -2067,6 +2083,7 @@ impl Lower<'_> {
             let ghost mut behind: Seq<Been<'_>> = Seq::empty();
         }
         proof! {
+            lemma_extends_refl(*self);
             if let Some(p) = given {
                 assert forall|start: Start| #[trigger] is_given(first, begun, p.formal(), start) && start.from == 0
                     implies leads_by(first, start, of.steps@, walked, 0, first, begun, p.formal()) by {
@@ -2077,6 +2094,7 @@ impl Lower<'_> {
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 n <= of.steps@.len(),
+                extends(first, *self),
                 is_mine == (input is None && starts(first, begun, *of)),
                 n == 0 ==> *self == first && *pipe == begun && plan == input && walked =~= Seq::empty(),
                 given == input,
@@ -2111,6 +2129,11 @@ impl Lower<'_> {
             let made = made.at(place, self.s.via());
             proof_decl! { let ghost placed = made.formal(); }
             let eased = self.s.eased(made);
+            proof! {
+                let (had, now) = (mid.s.named(), self.s.named());
+                assert(now.subrange(0, had.len() as int) =~= had);
+                lemma_goes_on(first, before, mid, *self);
+            }
             proof! {
                 if is_mine && n == 0 {
                     assert forall|k: int| #[trigger] one_fork(of.steps@, k) implies !(k < 1) by {
@@ -2235,6 +2258,7 @@ impl Lower<'_> {
     /// Each of these is proved where it is lowered; here their contracts are one.
     #[verus_spec(r =>
         ensures
+            extends(*old(self), *final(self)),
             is_sayable(*old(self), step.does) && is_steady(*old(self), old(pipe).turns()) ==> exists|way: Way| #[trigger] moves(
                     *old(self), *old(pipe), plan.formal(), *step, rest@, way, *final(self), *final(pipe),
                     r.formal(),
@@ -2705,6 +2729,10 @@ impl Lower<'_> {
 
     /// The commands of which nothing is claimed: [`is_sayable`] says why of each. The engine is
     /// asked of both.
+    #[verus_spec(r =>
+        ensures
+            extends(*old(self), *final(self)),
+    )]
     fn command_open(&mut self, plan: Plan, step: &Step, pipe: &mut Pipe) -> Plan {
         match &step.does {
             Does::Dedup => {

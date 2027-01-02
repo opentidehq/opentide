@@ -1969,6 +1969,7 @@ pub(super) open spec fn covered(q: Asked, choosing: bool, of: Expr) -> bool {
                 &&& agrees_coded(q, e)
                 &&& super::matched_proof::agrees_matches(q, e)
                 &&& agrees_among(q, e)
+                &&& super::queried_proof::agrees_queried(q, e)
                 &&& agrees_compared(q, e)
                 &&& choosing ==> agrees_choosing(q, e)
                 &&& agrees_before_rows(q, choosing, e)
@@ -2025,7 +2026,7 @@ pub(super) open spec fn agrees_compared_casing(
 /// - A comparison with `TO_LOWER` or `TO_UPPER` on a side, which the engine may make another
 ///   test of, but for `==` and `!=` of a casing of a column and a text ([`column_test`]). As any
 ///   other value the two are proved.
-/// - `IN` of a query, which waits for the whole query. An `IN` of values does not wait, nor does
+/// - An `IN` of values does not wait, nor does one of a query, nor
 ///   one of a casing and texts that are not all one (`TO_LOWER(s) IN ("a", "b")`,
 ///   [`cased_texts`]): the engine computes the casing. Any other of a casing does, though
 ///   `one_of` proves it by itself (`casing_reads_proved`, `in_box`). An `IN` of tuples is proved, and Elasticsearch 9.5.6
@@ -2047,7 +2048,6 @@ pub(super) open spec fn waits(of: Expr) -> bool {
         Says::In(x, _, values) => !cased_texts(of) && (meaning::is_casing(*x) || exists|i: int|
             0 <= i < values@.len() && meaning::is_casing(#[trigger] values@[i])),
         Says::Like(l) => super::like_proof::like_waits(l),
-        Says::InQuery(..) => true,
         Says::List(items) => !plain_list(items@),
         Says::Cast(x, to) => !cast_converts(to@) || written_only(*x),
         Says::Chain(..) => super::arithmetic_proof::waits_chain(of),
@@ -2152,6 +2152,8 @@ pub(super) open spec fn steady(q: Asked, stands: Stands, of: Expr) -> bool {
         of,
         |e: Expr|
             {
+                // Elasticsearch takes the `IN` of a query in no value.
+                &&& !(e.says is InQuery)
                 &&& stands.choosing ==> meaning::filtered(q, e) == meaning::holds(q, e)
                 &&& stands.several && e.says is Compare ==> meaning::computed_equals(q, e)
                     == meaning::holds(q, e)
@@ -2188,6 +2190,23 @@ pub(super) open spec fn steady_under(q: Asked, stands: Stands, of: Expr) -> bool
         stands.several ==> meaning::cased_test(of) is Some),
         Says::Match(field, asked) => steady(q, stands, *field) && steady(q, stands, *asked),
         _ => steady(q, stands, of),
+    }
+}
+
+/// Whether the run has the column of each query that a condition looks in
+/// ([`super::queried_proof::reads_found`]). Elasticsearch takes one under `AND`, `OR` and `NOT`
+/// alone, which [`steady_under`] says.
+pub(super) open spec fn finds_in(w: World, of: Expr) -> bool
+    decreases of,
+{
+    match of.says {
+        Says::All(parts) => forall|i: int|
+            0 <= i < parts@.len() ==> finds_in(w, #[trigger] parts@[i]),
+        Says::Any(parts) => forall|i: int|
+            0 <= i < parts@.len() ==> finds_in(w, #[trigger] parts@[i]),
+        Says::Not(x) => finds_in(w, *x),
+        Says::InQuery(_, _, sub) => super::queried_proof::reads_found(w, *sub),
+        _ => true,
     }
 }
 
@@ -2421,7 +2440,12 @@ pub(super) open spec fn truth_of(l: Lower<'_>, r: Predicate, of: Expr, stands: S
     forall|q: Asked, w: World, at: Scope|
         #![trigger stays_truth(w, r, at, said_of(q, of, stands))]
         fits(l, q, w, at) && covered(q, stands.choosing, of) && steady_under(q, stands, of)
-            && !written_only(of) ==> stays_truth(w, r, at, said_of(q, of, stands))
+            && finds_in(w, of) && !written_only(of) ==> stays_truth(
+            w,
+            r,
+            at,
+            said_of(q, of, stands),
+        )
 }
 
 /// Whether an expression is the call of a function with these arguments.

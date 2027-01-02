@@ -79,11 +79,17 @@ impl Lower<'_> {
         self.of(cond.at).contains("_ignored")
     }
 
-    /// A `WHERE` that is asked of the engine, by its text and the row.
+    /// The command that a `WHERE` is asked of the engine as: its text.
     // unproved(no-promise): the engine's answer is the command's.
     #[verus_verify(external_body)]
-    pub(super) fn where_asked(&mut self, plan: Plan, cond: &Expr) -> Plan {
-        let name = format!("WHERE {}", self.of(cond.at));
+    fn where_name(&self, cond: &Expr) -> String {
+        format!("WHERE {}", self.of(cond.at))
+    }
+
+    /// A `WHERE` that is asked of the engine, by its text and the row.
+    #[verus_spec]
+    pub(super) fn where_asked(&self, plan: Plan, cond: &Expr) -> Plan {
+        let name = self.where_name(cond);
         let asked = Term::boxed(pure_of(&name, vec![Argument::Row]));
         plan.filter(Predicate::truth(
             asked.at(self.s.place(cond.at), self.s.via()),

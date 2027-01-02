@@ -20,7 +20,7 @@ use super::expanded_proof::{
 };
 use super::expr::{Lower, Stands};
 #[cfg(verus_keep_ghost)]
-use super::fits::{cols_of, column_of, keeps, known_of};
+use super::fits::{cols_of, column_of, extends, keeps, known_of, lemma_extends_refl};
 use super::sorted::Pipe;
 #[cfg(verus_keep_ghost)]
 use super::sorted_proof::{Turns, turned};
@@ -57,6 +57,7 @@ impl Lower<'_> {
         ensures
             final(self).text@ == old(self).text@,
             final(self).aggs is None <==> old(self).aggs is None,
+            extends(*old(self), *final(self)),
             final(pipe).most is None,
             final(pipe).order == old(pipe).order,
             of.says matches Says::Name(Some(name)) ==> {
@@ -81,6 +82,7 @@ impl Lower<'_> {
             },
     )]
     pub(super) fn expand(&mut self, plan: Plan, at: ByteSpan, of: &Expr, pipe: &mut Pipe) -> Plan {
+        proof! { lemma_extends_refl(*self); }
         pipe.most = None;
         let Says::Name(Some(name)) = &of.says else {
             return self.expand_boxed(plan, at, of);

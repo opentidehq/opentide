@@ -1,48 +1,124 @@
 //! `x IN (FROM …)`: whether a value is in the one column of another query.
 //!
-//! The query is a plan of its own, evaluated once, with one row: how many rows it gives, how
-//! many of them have no value or several, and the values of the others. A field of several
-//! values equals nothing, as in `==`, so it is a null of the list (measured on 9.5.6).
+//! The query is a plan of its own, evaluated once: its rows, with the one column. A second one
+//! has one row: how many rows the query gives, how many of them have no value or several, and
+//! the values of the others. A field of several values equals nothing, as in `==`, so it is a
+//! null of the list (measured on 9.5.6).
 //!
-//! Verus: pending #5242
+//! Verus: proved in #6287
+//!
+//! [`Lower::in_queried`] is proved against `meaning::in_column`, in a run that has the column
+//! of the query in its second plan (`queried_proof::reads_found`).
 
 use opentide_core::ByteSpan;
 use opentide_esql::reading::{Expr, Pipeline};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Scope;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::json as formal;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Text, Value};
+use vstd::prelude::*;
 
 use super::condition::negated_if;
-use super::expr::{Lower, Stands, pure_of};
-use crate::form::{Agg, Aggregate, Argument, Constant, Keys, Op, Plan, Predicate, Term};
-use crate::words::{Elements, OnEmpty, Truth};
+use super::expr::{Column, Columns, Env, Lower, Stands, pure_of, whole};
+#[cfg(verus_keep_ghost)]
+use super::fits::{cols_of, keeps, known_of, proved, truth_of};
+#[cfg(verus_keep_ghost)]
+use super::queried_proof::{
+    found_under, lemma_some, lemma_truth_queried, picked, reads, says_more,
+};
+#[cfg(verus_keep_ghost)]
+use super::stages::only_column;
+use super::texts;
+#[cfg(verus_keep_ghost)]
+use super::texts_proof::lemma_choose_one;
+#[cfg(verus_keep_ghost)]
+use super::united::lemma_known_at;
+use super::value::{Ty, Val};
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
+use crate::form::{Agg, Aggregate, Argument, Keys, Op, Plan, Predicate, Term};
+#[cfg(verus_keep_ghost)]
+use crate::made::says;
+#[cfg(verus_keep_ghost)]
+use crate::session::refers;
+#[cfg(verus_keep_ghost)]
+use crate::told::worth;
+use crate::words::{OnEmpty, Truth};
 
-/// The name of the plan of a query in parentheses: where it stands in the text says which.
-fn found_name(at: ByteSpan) -> String {
-    format!("in::{}", at.start)
+/// The name of a plan of a query in parentheses, by where it stands in the text: that of its
+/// rows, and that of what is found in them.
+// unproved(library): `format!`; what it gives has a name
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures r@ == found_under(at, rows))]
+fn found_name(at: ByteSpan, rows: bool) -> String {
+    let of = if rows { "::rows" } else { "" };
+    format!("in::{}{of}", at.start)
 }
 
-/// A value, and null for one of several. `one` says that it is never several.
-fn single(of: Term, one: bool) -> Term {
-    if one {
-        return of;
+/// A value, and null for one of several.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope, v: Value|
+            #![trigger worth(w, of.term, at, v)]
+            worth(w, of.term, at, v) && (of.one ==> !(v is List)) ==> worth(w, r, at, picked(of.one, v)),
+)]
+fn single(of: Val) -> Term {
+    if of.one {
+        return of.term;
     }
-    let size = Term::call("size", vec![of.again()]);
-    let alone = vec![Term::constant(Constant::Int(1))];
-    let alone = Predicate::test(size, Op::Eq(None), alone, Truth::False);
-    Term::choose(vec![(alone, of)], None)
+    let alone = texts::single(&of);
+    proof_decl! { let ghost (test, had) = (alone, of.term); }
+    let cases = vec![(alone, of.term)];
+    proof! { assert(cases@ =~= seq![(test, had)]); }
+    let r = Term::choose(cases, None);
+    proof! {
+        assert forall|w: World, at: Scope, v: Value| #[trigger] worth(w, had, at, v)
+            implies worth(w, r, at, picked(false, v)) by {
+            lemma_choose_one(w, r, test, had, at, super::texts_proof::is_one(false, v), v);
+        }
+    }
+    r
 }
 
-/// Whether one of the counts of the row that a query is, is more than none.
+/// Whether one of the counts of the row that says what is found is more than none.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope, v: Value|
+            reads(w, found.formal(), count@, v) ==> #[trigger] says_more(w, r, at, v),
+)]
 fn some(found: &Plan, count: &str) -> Predicate {
-    let zero = vec![Term::constant(Constant::Int(0))];
-    Predicate::test(
-        Term::scalar(found.again(), count),
-        Op::Gt,
-        zero,
-        Truth::False,
-    )
+    let of = Term::scalar(found.again(), count);
+    let none = whole(0);
+    proof_decl! { let ghost (counted, zero) = (of, none); }
+    let values = vec![none];
+    proof! { assert(values@ =~= seq![zero]); }
+    let r = Predicate::test(of, Op::Gt, values, Truth::False);
+    proof! {
+        assert forall|w: World, at: Scope, v: Value| reads(w, found.formal(), count@, v)
+            implies #[trigger] says_more(w, r, at, v) by {
+            lemma_some(w, r, counted, zero, found.formal(), count@, at, v);
+        }
+    }
+    r
 }
 
+#[verus_verify]
 impl Lower<'_> {
     /// `x IN (FROM …)`.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+            forall|of: Expr|
+                (of.says matches opentide_esql::reading::Says::InQuery(x, n, s) && *x == *left && n == negated && *s == *sub)
+                    && proved(of) ==> #[trigger] truth_of(*old(self), r, of, stands),
+    )]
     pub(super) fn in_queried(
         &mut self,
         left: &Expr,
@@ -50,58 +126,161 @@ impl Lower<'_> {
         sub: &Pipeline,
         stands: Stands,
     ) -> Predicate {
-        let left = self.value(left, stands);
-        let name = found_name(sub.at);
-        if !self.s.has_plan(&name) {
-            let rows = self.found(sub);
-            let _ = self.s.plan(&name, rows, true);
-        }
+        proof_decl! { let ghost before = *self; }
+        let value = self.value(left, stands);
+        self.find(sub);
+        let name = found_name(sub.at, false);
         let found = Plan::named(&name);
-        let values = vec![Term::scalar(found.again(), "values")];
-        let is = Predicate::test(
-            single(left.term, left.one),
-            Op::Eq(None),
-            values,
-            Truth::Unknown,
-        )
-        .elements(Elements::Any);
-        let unknown = Predicate::all(vec![
-            some(&found, "nulls"),
-            Predicate::literal(Truth::Unknown),
-        ]);
-        let of = Predicate::all(vec![
-            some(&found, "rows"),
-            Predicate::some_of(vec![is, unknown]),
-        ]);
-        negated_if(negated, of)
+        proof_decl! { let ghost (given, node) = (value, found.formal()); }
+        let alone = single(value);
+        proof_decl! { let ghost asked = alone; }
+        let values = Term::scalar(found.again(), "values");
+        proof_decl! { let ghost those = values; }
+        let values = vec![values];
+        proof! { assert(values@ =~= seq![those]); }
+        let is = Predicate::test(alone, Op::Eq(None), values, Truth::Unknown);
+        let nulls = some(&found, "nulls");
+        let open = Predicate::literal(Truth::Unknown);
+        proof_decl! { let ghost (is_in, has_null, null) = (is, nulls, open); }
+        let unknown = vec![nulls, open];
+        proof_decl! { let ghost both = unknown@; }
+        let unknown = Predicate::all(unknown);
+        proof_decl! { let ghost or_null = unknown; }
+        let found_so = vec![is, unknown];
+        proof_decl! { let ghost either = found_so@; }
+        let found_so = Predicate::some_of(found_so);
+        let rows = some(&found, "rows");
+        proof_decl! { let ghost (any, has_row) = (found_so, rows); }
+        let parts = vec![rows, found_so];
+        proof_decl! { let ghost every = parts@; }
+        let all = Predicate::all(parts);
+        proof_decl! { let ghost whole = all; }
+        let r = negated_if(negated, all);
+        proof! {
+            assert(both =~= seq![has_null, null]);
+            assert(either =~= seq![is_in, or_null]);
+            assert(every =~= seq![has_row, any]);
+            assert forall|of: Expr|
+                (of.says matches opentide_esql::reading::Says::InQuery(x, n, s) && *x == *left && n == negated && *s == *sub)
+                    && proved(of) implies #[trigger] truth_of(before, r, of, stands) by {
+                lemma_truth_queried(
+                    before, r, whole, every, any, either, or_null, both, asked, those, given, node,
+                    of, *left, negated, *sub, stands,
+                );
+            }
+        }
+        r
     }
 
-    /// The one row that stands for a query whose column values are looked for.
-    fn found(&mut self, sub: &Pipeline) -> Plan {
-        let env = std::mem::take(&mut self.env);
-        let (plan, _) = self.subquery(sub);
-        let inner = std::mem::replace(&mut self.env, env);
-        let (read, one) = match (inner.columns.list(), inner.open) {
-            ([(_, column)], false) => (Term::field(&column.stored, None), column.one),
-            // Elasticsearch refuses a query of several columns. Which one it is where the
-            // query does not say is asked of the engine.
-            _ => {
-                let of = pure_of("IN", vec![Argument::Row]);
-                (
-                    Term::boxed(of).at(self.s.place(sub.at), self.s.via()),
-                    false,
-                )
-            }
+    /// The plans of a query whose one column is looked in, where they are not there yet.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    #[verus_spec(
+        ensures
+            keeps(*old(self), *final(self)),
+    )]
+    fn find(&mut self, sub: &Pipeline) {
+        let name = found_name(sub.at, false);
+        if self.s.has_plan(&name) {
+            return;
+        }
+        let none = Env {
+            columns: Columns(Vec::new()),
+            open: false,
+            ecs: false,
+            clock: false,
+            series: false,
         };
-        let missing = Predicate::not(Predicate::present(single(read.again(), one)));
-        plan.group(
-            Keys::None,
-            vec![
-                Aggregate::new("rows", Agg::Rows),
-                Aggregate::new("nulls", Agg::Rows).only(missing),
-                Aggregate::new("values", Agg::Set(single(read, one))),
-            ],
-            OnEmpty::Row,
-        )
+        let env = std::mem::replace(&mut self.env, none);
+        let last_cut = self.last_cut;
+        let (plan, _) = self.subquery(sub);
+        let read = self.found_column(sub);
+        self.env = env;
+        self.last_cut = last_cut;
+        let under = found_name(sub.at, true);
+        let set = vec![("value".to_owned(), read)];
+        let rows = self.s.plan(&under, plan.project(set, Vec::new()), true);
+        let value = Val {
+            term: Term::field("value", None),
+            ty: Ty::Unknown,
+            one: false,
+        };
+        let missing = Predicate::not(Predicate::present(single(value.again())));
+        let aggs = vec![
+            Aggregate::new("rows", Agg::Rows),
+            Aggregate::new("nulls", Agg::Rows).only(missing),
+            Aggregate::new("values", Agg::Set(single(value))),
+        ];
+        let _ = self
+            .s
+            .plan(&name, rows.group(Keys::None, aggs, OnEmpty::Row), true);
     }
+
+    /// The one column of a query that was lowered last. Elasticsearch refuses a query of
+    /// several. Which one it is where the query does not say is asked of the engine.
+    #[verus_spec(r =>
+        ensures
+            forall|name: Text| #[trigger] only_column(cols_of(self.env), name) && !self.env.open
+                ==> r.formal() == formal::Json::Object(
+                seq![("field"@, formal::Json::Str(cols_of(self.env).known[name].stored))],
+            ),
+    )]
+    fn found_column(&self, sub: &Pipeline) -> Term {
+        let only = if self.env.open {
+            None
+        } else {
+            only_one(&self.env.columns)
+        };
+        if let Some(column) = only {
+            return Term::field(&column.stored, None);
+        }
+        let of = pure_of("IN", vec![Argument::Row]);
+        Term::boxed(of).at(self.s.place(sub.at), self.s.via())
+    }
+}
+
+/// The column, where every name is one.
+#[verus_spec(r =>
+    ensures
+        forall|name: Text| #[trigger] known_of(columns.0@).dom() == set![name] ==> (r matches Some(column)
+            && known_of(columns.0@)[name].stored == column.stored@),
+)]
+fn only_one(columns: &Columns) -> Option<&Column> {
+    proof! { reveal_with_fuel(known_of, 1); }
+    if columns.0.is_empty() {
+        proof! {
+            assert forall|name: Text| #[trigger] known_of(columns.0@).dom() == set![name] implies false by {
+                assert(set![name].contains(name));
+            }
+        }
+        return None;
+    }
+    let first = columns.0[0].0.as_str();
+    let mut i = 1;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            1 <= i <= columns.0@.len(),
+            first@ == columns.0@[0].0@,
+        decreases columns.0@.len() - i,
+    ))]
+    while i < columns.0.len() {
+        if columns.0[i].0.as_str() != first {
+            proof! {
+                lemma_known_at(columns.0@, columns.0@[i as int].0@);
+                lemma_known_at(columns.0@, columns.0@[0].0@);
+                assert forall|name: Text| #[trigger] known_of(columns.0@).dom() == set![name] implies false by {
+                    assert(set![name].contains(columns.0@[i as int].0@));
+                    assert(set![name].contains(columns.0@[0].0@));
+                }
+            }
+            return None;
+        }
+        i += 1;
+    }
+    proof! {
+        assert forall|name: Text| #[trigger] known_of(columns.0@).dom() == set![name] implies known_of(columns.0@)[name].stored
+            == columns.0@[0].1.stored@ by {
+            assert(set![name].contains(columns.0@[0].0@));
+        }
+    }
+    Some(&columns.0[0].1)
 }

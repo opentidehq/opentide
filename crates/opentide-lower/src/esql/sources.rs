@@ -18,7 +18,7 @@ use super::columns_proof::tidy;
 use super::evaluated_proof::{chained, cols_at, covers_eval, eval_given, eval_ok, eval_static};
 use super::expr::{Column, Columns, Env, Lower};
 #[cfg(verus_keep_ghost)]
-use super::fits::{cols_of, extends, known_of};
+use super::fits::{cols_of, extends, known_of, lemma_extends_refl, lemma_extends_trans};
 #[cfg(verus_keep_ghost)]
 use super::flags_proof::{inv_fit, says_flags};
 #[cfg(verus_keep_ghost)]
@@ -154,6 +154,7 @@ impl Lower<'_> {
     #[verus_spec(r =>
         ensures
             final(self).text@ == old(self).text@,
+            extends(*old(self), *final(self)),
             is_plain(*of) && old(self).env.columns.0@.len() == 0 ==> {
                 &&& *final(pipe) == *old(pipe)
                 &&& final(self).s == old(self).s
@@ -185,6 +186,7 @@ impl Lower<'_> {
         if !plain(of) || !self.env.columns.0.is_empty() {
             return self.many_sources(of, at, rest, pipe);
         }
+        proof! { lemma_extends_refl(*self); }
         self.of_indices(of, at)
     }
 
@@ -279,6 +281,7 @@ impl Lower<'_> {
     #[verus_spec(r =>
         ensures
             final(self).text@ == old(self).text@,
+            extends(*old(self), *final(self)),
             starts_several(*old(self), *of) ==> exists|runs: Seq<Run<'_>>|
                 #[trigger] is_several(*old(self), *of, runs, *final(self), r.formal()),
     )]
@@ -292,6 +295,7 @@ impl Lower<'_> {
             let ghost mut runs: Seq<Run<'_>> = Seq::empty();
             let ghost is_mine = starts_several(*self, *of);
         }
+        proof! { broadcast use {lemma_extends_refl, lemma_extends_trans}; }
         let mut inputs: Vec<(Plan, Env)> = Vec::new();
         let mut pipes: Vec<Pipe> = Vec::new();
         if !of.indices.is_empty() {
@@ -310,6 +314,7 @@ impl Lower<'_> {
             invariant
                 n <= of.subqueries@.len(),
                 self.text@ == first.text@,
+                extends(first, *self),
                 is_mine ==> forall|i: int| 0 <= i < pipes@.len() ==> (#[trigger] pipes@[i]).turns().len() == 0
                     || exists|k: int| 0 <= k < runs.len() && (#[trigger] runs[k]).pipe.turns().len() > 0,
                 is_mine == starts_several(first, *of),
@@ -511,6 +516,7 @@ impl Lower<'_> {
             final(self).text@ == old(self).text@,
             final(self).aggs == old(self).aggs,
             final(self).carried == old(self).carried,
+            extends(*old(self), *final(self)),
             is_led(*sub) ==> exists|run: Run<'_>| #[trigger] ran(run, *sub)
                 && run.first.text@ == old(self).text@ && run.first.s == old(self).s
                 && run.now.env == final(self).env && run.now.s == final(self).s
@@ -572,6 +578,7 @@ impl Lower<'_> {
     /// The first command of a query.
     #[verus_spec(r =>
         ensures
+            extends(*old(self), *final(self)),
             step.does matches Does::From(of) ==> {
                 &&& final(self).text@ == old(self).text@
                 &&& is_plain(of) && old(self).env.columns.0@.len() == 0 ==> {

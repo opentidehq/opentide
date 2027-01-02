@@ -250,12 +250,6 @@ impl Columns {
         }
     }
 
-    /// Every name with its column, in no order that means anything.
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
-    pub fn list(&self) -> &[(String, Column)] {
-        &self.0
-    }
-
     /// Leaves every name and nothing else that is known of its column.
     #[verus_spec(
         ensures
