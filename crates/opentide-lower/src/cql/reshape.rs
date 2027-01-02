@@ -21,6 +21,7 @@ use super::{Columns, DEPTH, Event, Flow, Lowerer};
 const INDEX: &str = "$index";
 
 /// The column the sorted elements are in.
+use super::steps::calls::sort_asked::Sorting;
 use super::steps::calls::sort_built::{EACH, SORTED};
 
 /// The column that holds elements while they are written to an array.
@@ -123,10 +124,19 @@ impl Lowerer<'_> {
 
     /// `array:sort()`. The array it writes to keeps the elements past those it
     /// writes.
-    pub(super) fn sort_array(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
-        let Some((name, out, order, number)) = self.sorting(call) else {
-            return self.box_call(call, flow, at);
-        };
+    pub(super) fn sort_array(
+        &mut self,
+        call: &Call,
+        asked: Sorting,
+        flow: &mut Flow,
+        at: ByteSpan,
+    ) {
+        let Sorting {
+            name,
+            out,
+            order,
+            number,
+        } = asked;
         let values = self.all_elements(&name, &flow.cols, at);
         let sorted = self.sorted(values, order, number, at);
         if !flow.cols.lists.contains(&name) && !flow.cols.lists.contains(&out) {
@@ -276,34 +286,6 @@ impl Lowerer<'_> {
         let out = listed(out);
         self.node(flow, at, |plan| plan.map(vec![(out, merged)]));
         self.node(flow, at, |plan| plan.without(vec![WRITTEN.to_owned()]));
-    }
-
-    /// The arrays `array:sort()` reads and writes, its direction and whether it
-    /// sorts numbers.
-    fn sorting(&self, call: &Call) -> Option<(String, String, Dir, bool)> {
-        if !call.only(&["array", "asArray", "order", "type"]) {
-            return None;
-        }
-        let name = self.array(call, "array")?;
-        let out = match call.get("asArray") {
-            Some(_) => self.array(call, "asArray")?,
-            None => name.clone(),
-        };
-        let written = |parameter: &str, default: &str| match call.get(parameter) {
-            None => Some(default.to_owned()),
-            Some(a) => a.literal(),
-        };
-        let order = match written("order", "asc")?.as_str() {
-            "asc" | "ascending" => Dir::Asc,
-            "desc" | "descending" => Dir::Desc,
-            _ => return None,
-        };
-        let number = match written("type", "string")?.as_str() {
-            "number" => true,
-            "string" => false,
-            _ => return None,
-        };
-        Some((name, out, order, number))
     }
 
     /// The elements of a list in order: texts without regard to case
