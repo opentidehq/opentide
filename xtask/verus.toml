@@ -306,6 +306,8 @@ unverified = [
 # `yaral` took 28 minutes and `kql` 22, half of it before the first module: the rows and groups that a YARA-L rule's
 # matches come to, and what KQL means with its `mv-apply`, have parts of their own (#5237). The rest took 23 minutes:
 # what the evaluator does step by step (`told`) left it.
+# The theorem of a whole ES|QL query and the rest of its commands took 26 minutes together with its `STATS`, which has a
+# part of its own (#5242). Both take some of what is left of `esql`, which has to have room to grow.
 opentide-lower = [
   ["esql"],
   ["eql"],
@@ -386,19 +388,16 @@ opentide-lower = [
     "esql::forked_proof",
     "esql::looked",
     "esql::looked_proof",
+    "esql::meant_proof",
     "esql::metadata_proof",
     "esql::named_proof",
     "esql::paired",
     "esql::several_proof",
     "esql::sources",
     "esql::sources_proof",
-    "esql::stats_made",
-    "esql::stats_named",
-    "esql::stats_over",
-    "esql::stats_over_proof",
-    "esql::stats_proof",
-    "esql::stats_values",
-    "esql::stats_whole",
+    "esql::inline_proof",
+    "esql::lists_proof",
+    "esql::sorts_proof",
     "esql::steps",
     "esql::tagged_proof",
     "esql::united",
@@ -513,6 +512,17 @@ opentide-lower = [
     "kql::meaning",
   ],
   ["told"],
+  [
+    "esql::stats_made",
+    "esql::stats_named",
+    "esql::stats_over",
+    "esql::stats_over_proof",
+    "esql::stats_proof",
+    "esql::stats_values",
+    "esql::stats_whole",
+    "esql::windowed_proof",
+    "esql::case_proof",
+  ],
 ]
 
 # Every function of a shipped crate that decides something is proved, or says

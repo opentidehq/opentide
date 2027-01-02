@@ -3914,20 +3914,26 @@ pub open spec fn minus_value(q: Asked, x: Expr, v: Value) -> Value {
 /// `x::type`, `v` the value of `x`: "the conversion function of the type".
 pub open spec fn cast_value(q: Asked, of: Expr, v: Value) -> Value {
     match of.says {
-        Says::Cast(x, t) => {
-            let function = cast_function(t@);
-            if has_row(function) {
-                held(by_row_with(q.env, q.own, q.now, function, type_of(q.cols, *x), seq![v]))
-            } else if function == "to_dateperiod"@ || function == "to_timeduration"@ {
-                match span_of(of) {
-                    Some(span) => span_value(span, written_words(*x)),
-                    None => boxed(q, upper(function), seq![v]),
-                }
-            } else {
-                boxed(q, upper(function), seq![v])
-            }
-        },
+        Says::Cast(x, t) => cast_of(q, of, t@, type_of(q.cols, *x), v),
         _ => Value::Missing,
+    }
+}
+
+/// The same for the type of `x`, which over aggregates is not that of a column.
+pub open spec fn cast_of(q: Asked, of: Expr, t: Text, from: Ty, v: Value) -> Value {
+    let function = cast_function(t);
+    if has_row(function) {
+        held(by_row_with(q.env, q.own, q.now, function, from, seq![v]))
+    } else if function == "to_dateperiod"@ || function == "to_timeduration"@ {
+        match of.says {
+            Says::Cast(x, _) if span_of(of) is Some => span_value(
+                span_of(of)->0,
+                written_words(*x),
+            ),
+            _ => boxed(q, upper(function), seq![v]),
+        }
+    } else {
+        boxed(q, upper(function), seq![v])
     }
 }
 

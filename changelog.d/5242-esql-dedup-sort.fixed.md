@@ -1,0 +1,1 @@
+- **ES|QL's `DEDUP` keeps the first row in the order of a `SORT` before it** ([#5242](https://github.com/opentidehq/opentide/issues/5242)). Rows that `DEDUP` takes as one may differ in the column that the `SORT` read. In `SORT x | DROP x | DEDUP | LIMIT 2` opentide kept any of them, so the `LIMIT` could take other rows than Elasticsearch does. It now keeps the first of the order.

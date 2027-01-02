@@ -55,6 +55,17 @@ pub(super) open spec fn renamed_from(of: Seq<(Text, Text)>, name: Text) -> Optio
     }
 }
 
+/// The names that the clauses of a `RENAME` set, and that no later one takes away.
+pub(super) open spec fn now_names(of: Seq<(Text, Text)>) -> Set<Text>
+    decreases of.len(),
+{
+    if of.len() == 0 {
+        Set::empty()
+    } else {
+        now_names(of.drop_last()).remove(of.last().0).insert(of.last().1)
+    }
+}
+
 /// Whether each clause renames a column that is still there: Elasticsearch refuses a
 /// query that names one that an earlier clause renamed away ("Column [a] renamed to [b]
 /// and is no longer available").
@@ -350,6 +361,7 @@ pub(super) open spec fn goes_or_stays(
             }) && set.contains((doubled(name), stored(cols, from)))
             ||| {
                 &&& from == name
+                &&& !now_names(of).contains(name)
                 &&& !names_it(drop, doubled(name))
                 &&& after.known.contains_key(name) == cols.known.contains_key(name)
                 &&& cols.known.contains_key(name) ==> after.known[name] == cols.known[name]
@@ -357,6 +369,19 @@ pub(super) open spec fn goes_or_stays(
                 &&& forall|k: int| 0 <= k < set.len() ==> (#[trigger] set[k]).0 != doubled(name)
             }
         },
+    }
+}
+
+/// A `RENAME` gives no column but those that were there and those that it names.
+proof fn lemma_renamed_known(of: Seq<(Text, Text)>, cols: Columns, name: Text)
+    ensures
+        cols_after(of, cols).known.contains_key(name) ==> now_names(of).contains(name)
+            || cols.known.contains_key(name),
+        cols_after(of, cols).clock ==> cols.clock,
+    decreases of.len(),
+{
+    if of.len() > 0 {
+        lemma_renamed_known(of.drop_last(), cols, name);
     }
 }
 
@@ -394,6 +419,18 @@ proof fn lemma_renamed_stand(
             row_after(of, cols, row),
         ));
     }
+    assert forall|name: Text| #[trigger] known_to(meant, name) implies known_to(after, name) by {
+        assert(goes_or_stays(of, cols, set, drop, after, name));
+        lemma_renamed_known(of, cols, name);
+        assert(reads_from(
+            renamed_from(of, name),
+            name,
+            cols,
+            row,
+            meant,
+            row_after(of, cols, row),
+        ));
+    }
     assert forall|name: Text| #[trigger]
         after.known.contains_key(name) implies after.known[name].stored == doubled(name)
         || after.known[name].stored == stored(cols, name) by {
@@ -401,7 +438,7 @@ proof fn lemma_renamed_stand(
     }
     assert forall|name: Text| after.known.contains_key(name) implies (
     #[trigger] after.known[name]).stored == doubled(name) || own(after.known[name].stored)
-        && !super::sorted_proof::sort_column(after.known[name].stored) by {
+        && !super::sorted_proof::is_own(after.known[name].stored) by {
         assert(after.known.contains_key(name));
         lemma_stored_kinds(cols, name);
     }

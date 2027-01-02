@@ -722,7 +722,7 @@ pub(in crate::kql) proof fn lemma_held_here(w: World, name: Text, at: Scope)
 }
 
 /// The first column of a name says its type.
-proof fn lemma_first_type(columns: Seq<(Text, Type)>, c: int)
+pub(in crate::kql) proof fn lemma_first_type(columns: Seq<(Text, Type)>, c: int)
     requires
         0 <= c < columns.len(),
         forall|i: int, j: int|

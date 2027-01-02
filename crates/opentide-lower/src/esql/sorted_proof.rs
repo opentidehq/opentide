@@ -45,6 +45,12 @@ pub(super) open spec fn sort_column(s: Text) -> bool {
     "$sort."@.is_prefix_of(s)
 }
 
+/// Whether a column is one of the module's own that no event has: a key of a `SORT`, or an
+/// aggregate that stands beside the rows.
+pub(super) open spec fn is_own(s: Text) -> bool {
+    sort_column(s) || "$agg."@.is_prefix_of(s)
+}
+
 /// A row without the columns that a `SORT` put its keys in.
 pub(super) open spec fn unsorted(row: Record) -> Record {
     row.filter(|c: (Text, Value)| !sort_column(c.0))

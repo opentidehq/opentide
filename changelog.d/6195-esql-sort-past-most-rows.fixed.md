@@ -1,0 +1,1 @@
+- **ES|QL keeps a `SORT` of more than 10,000 rows** ([#6195](https://github.com/opentidehq/opentide/issues/6195)). In `FROM logs | LIMIT 20000 | SORT a`, run with a limit above 10,000, the `SORT` was dropped, so the query gave any 10,000 of the rows. It now gives the first 10,000 of the order, as Elasticsearch 9.5.6 does.

@@ -103,6 +103,11 @@ pub struct VerifyArgs {
 /// Runs `cargo xtask verify`: whether every proof holds (and every crate is
 /// within its budget). An error is a run that could not happen.
 pub fn run(args: &VerifyArgs) -> Result<bool> {
+    asked::deep(|| verify(args))?
+}
+
+/// [`run`], on the thread it starts: the parts and `--compare` read sources.
+fn verify(args: &VerifyArgs) -> Result<bool> {
     let metadata = cargo_metadata()?;
     let root = workspace_root(&metadata)?;
     let pin = Pin::read(&root)?;
