@@ -6,6 +6,406 @@ Each version's first paragraph is its summary: the GitHub Release and [opentide.
 
 ## [Unreleased]
 
+## [1.6.0] - 2027-01-03
+
+Exclusions in the language server and the engine, and `explain query`: what a query of fourteen languages means, with the translations proved.
+
+### Breaking
+
+#### `opentide-core`
+
+- **A completion's kind is an enum** ([#4704](https://github.com/opentidehq/opentide/issues/4704)). `CompletionItem.kind` is a `CompletionKind`, and `CompletionItem::new` takes one. Its JSON is unchanged.
+- **`datasets::Declares` replaces `FIELDS_ONLY_SYSTEMS`** ([#4704](https://github.com/opentidehq/opentide/issues/4704)). It says what a platform's log sources declare to the query checks: datasets, fields only or nothing.
+- **A finding carries the dataset it says is undeclared** ([#4704](https://github.com/opentidehq/opentide/issues/4704)). `Diagnostic` has a new public field, `undeclared`: the platform and the name a `[[logsources]]` entry would declare.
+- **`PlatformId` is in `opentide_core::platform`** ([#4704](https://github.com/opentidehq/opentide/issues/4704)). `opentide_schema::platforms` still exports it.
+
+#### `opentide-analysis`
+
+- **`InjectedQuery.platform` is a `PlatformId`** instead of its text ([#4704](https://github.com/opentidehq/opentide/issues/4704)).
+
+#### `opentide-kql`
+
+- **`Dialect::platform` returns a `PlatformId`** instead of its text ([#4704](https://github.com/opentidehq/opentide/issues/4704)).
+- **Operators that repeat a part return all of them** ([#5222](https://github.com/opentidehq/opentide/issues/5222)). `ast::DistinctOperator::star_arg` is now `star_args`, and `ast::KeywordOperator::operator_option` is `operator_options`.
+
+#### `opentide-schema`
+
+- **`PlatformId::spec` is now `Platform::of`** ([#4704](https://github.com/opentidehq/opentide/issues/4704)).
+
+#### `opentide-workspace`
+
+- **`QueryObject` holds the object's `document`, not its `source`, and owns its fields** ([#4806](https://github.com/opentidehq/opentide/issues/4806)): `QueryCheck::check` takes the objects by value, and `document.source()` is the text `source` was.
+
+#### `opentide-spl`
+
+- **`HeadCommand::number()` is removed** ([#5109](https://github.com/opentidehq/opentide/issues/5109)): `head` takes a condition too, so `HeadCommand::exprs()` returns its arguments, a number among them. `HeadCommand::command_options()` returns `limit=`, `null=` and `keeplast=`.
+- **The list of an expression's `IN` is an `ExprList`** ([#5109](https://github.com/opentidehq/opentide/issues/5109)): it holds expressions between commas (`x IN (lower(a), -1)`), and `BinExpr::expr_lists` returns it in place of `BinExpr::value_lists`. A search's `IN` keeps its `ValueList`.
+- **The AST's `Stage` has a `MacroStage` variant** ([#5186](https://github.com/opentidehq/opentide/issues/5186)): a macro after a pipe that more follows, which was a `BareSearch` at the start of a pipeline.
+- **The AST of `join`, the lookups and catalog commands changes** ([#5186](https://github.com/opentidehq/opentide/issues/5186)).
+  - `ArgumentList`: `identifiers`, `strs`, `numbers`, `function_calls`, `macro_calls` and `subsearches` give way to `exprs`, `assignments` and `search_expressions`.
+  - `JoinCommand`: `field_names` and `join_dataset` replace `identifiers` and `strs`.
+  - `LookupField::field` is a `LookupName`; `LookupAlias` has `lookup_name` and `macro_call`.
+  - `OutputlookupCommand` and `InputlookupCommand` list their names with `lookup_words`.
+
+#### `opentide-exabeam`
+
+- **An Exabeam query that its specification refuses is an error** ([#5217](https://github.com/opentidehq/opentide/issues/5217)). These passed, though a part was missing or misplaced: an operator where a value or a term belongs (`a: AND b:"c"`, `a:(b, in)`), a clause word there (`WHERE a:"b" AND LIMIT 5`, `WHERE a: LIMIT 5`), a comma with nothing after it, `RGX_EXTRACT` with its pattern first or with two patterns, `AND`, `OR` or `NOT` as a column, a dotted name after `AS` or `FROM`, a `FOREACH` inside a `FOREACH`, and a bare `*` that touches the next term. Put a value that is an operator's word in double quotes: `country:"IN"`.
+
+#### `opentide-esql`
+
+- **`FILLNULL` and `SAMPLE` values are an `ast::SignedConstant`.** `ast::FillNullCommand::value` and `ast::SampleCommand::probability` return it, because both may have a sign; its `Constant` variant holds what they returned before ([#5359](https://github.com/opentidehq/opentide/issues/5359)). New beside it:
+  - `FillNullCommand::default_token`, the `DEFAULT` of `FILLNULL DEFAULT`
+  - `FunctionCall::quoted_identifier`, a function's name in backquotes
+  - `MmrCommand::unary_expressions`, a value with a sign
+  - the `SyntaxKind::DEFAULT_KW` variant
+
+### Added
+
+#### `opentide-lsp`
+
+- **The editor checks each query as deployed, with its exclusions** ([#4455](https://github.com/opentidehq/opentide/issues/4455)). New request `opentide/compiledExclusions` (`{ uri, platform, tenant? }` → `{ variants: [{ tenants, exclusions, compiled }] }`); `opentide/compiledKql` takes an optional `uri`, a rule whose Sentinel exclusions for `tenant` the query then holds. New code lenses over a query (client command `opentide.showCompiledExclusions`, arguments `[uri, platform]`) and on each `exclusions.toml` entry. `exclusion_query` carries related information, and `exclusion_expired` the `Unnecessary` tag.
+- **`exclusion_adds_alerts`.** The language server reports an exclusion that could make its rule alert more on the entry's `match` or `raw`, in a rule and in `exclusions.toml`, with `relatedInformation` on the text of the rule that makes it unsafe ([#4740](https://github.com/opentidehq/opentide/issues/4740)).
+- **`workspace/diagnostic` in parts** ([#4817](https://github.com/opentidehq/opentide/issues/4817)): a pull with a `partialResultToken` is sent the reports of a large workspace as its files are ready, by `$/progress`, and is then answered with no items. A pull without a token has one answer, as before.
+- **`initializationOptions.holdWorkspaceDiagnostics`** ([#4817](https://github.com/opentidehq/opentide/issues/4817)): `opentide lsp` answers a workspace pull with a token only once there is something new, for a client that would pull again after every answer. Off by default. The WASI and browser builds answer at once.
+- **Help before `exclusion_adds_alerts`** ([#5013](https://github.com/opentidehq/opentide/issues/5013)). `textDocument/hover` on a rule block's `exclusions` key says which entries the rule takes and where the filter lands; `textDocument/completion` of an entry's `field` offers only the keys on a rule that takes an entry on them alone, and nothing on a rule that takes none.
+- **Completion of an exclusion's `field`** ([#5132](https://github.com/opentidehq/opentide/issues/5132)). `textDocument/completion` offers the columns of the query's result on a Sentinel, Defender or Elastic `esql` rule, and the ECS fields on an Elastic rule that reads ECS indices only, where they are known.
+
+#### `opentide-workspace`
+
+- **API: `opentide_workspace::exclusions`** is the KQL exclusion compiler, which `opentide_compile::exclusions` re-exports; `Workspace::compiled_exclusions` and `Workspace::exclusion_file_report` answer what an editor shows.
+- **API: `opentide_workspace::exclusions::Reach::limit`** says why a rule's form takes only some entries.
+- **API:** `opentide_workspace::exclusions::offered_fields` and `Workspace::offered_exclusion_fields` list the fields a block's exclusions can be on where the filter lands.
+
+#### `opentide-sigma`
+
+- **`opentide_sigma::rule` reads a file as what it says.** `rule::read` gives a file's rules, correlations and filters with typed values, conditions as `and`, `or`, `not` and names, and the place of each part, without the tree ([#4521](https://github.com/opentidehq/opentide/issues/4521)).
+
+#### `opentide-analysis`
+
+- **API: `analyze_queries_parsed`, `tide::analyze_queries_parsed` and `queries::Profiles::check_document`** ([#4806](https://github.com/opentidehq/opentide/issues/4806)): the queries of an object, checked on a parse the caller holds.
+- **API: `tide_diagnostics`** ([#4816](https://github.com/opentidehq/opentide/issues/4816)): the diagnostics `analyze` finds in a Tide object, without its tokens and symbols, from a parse the caller holds or from the text.
+
+#### `opentide-spl`
+
+- **`analyze` checks the arguments of commands** ([#5109](https://github.com/opentidehq/opentide/issues/5109)): the error `spl_command_arguments` is what Splunk 10.6.1 refuses in `stats` and its family, `chart`, `timechart`, `tstats`, `dedup`, `rename`, `sort`, `head`, `tail` and four others. `opentide_core::codes::SPL_COMMAND_ARGUMENTS` names it.
+- **The function catalog has 17 more `eval` functions** ([#5109](https://github.com/opentidehq/opentide/issues/5109)), each run on Splunk 10.6.1: `completions` and `hover` know `ismv`, `toarray`, `json_delete`, `mvreverse` and others.
+- **`analyze` checks the types of `eval` and `where`** ([#5109](https://github.com/opentidehq/opentide/issues/5109)): the errors `spl_type_mismatch` and `spl_function_arguments`, and `spl_unknown_function`, are what Splunk 10.6.1 refuses before a search runs.
+- **`analyze` checks `rex` and a backslash before a space** ([#5109](https://github.com/opentidehq/opentide/issues/5109)): `spl_command_arguments` also reports a `rex` pattern with no named group and a broken `mode=sed` expression, and `spl_parse_error` reports `path=C:\dir\ b=1`.
+- **`analyze` checks the arguments of more commands** ([#5109](https://github.com/opentidehq/opentide/issues/5109)): `spl_command_arguments` is also what Splunk 10.6.1 refuses in `join`, `lookup`, `inputlookup`, `inputcsv`, `outputlookup`, `foreach`, `spath`, `tojson`, `append`, `appendcols`, `appendpipe` and `convert`.
+
+#### `opentide-schema`
+
+- **API: `opentide_schema::objects::platform::exclusion::is_field_name`** says whether a condition of a platform's block may be on a name.
+
+### Changed
+
+#### `opentide-analysis`
+
+- **`validate`'s queries check reads the tree the workspace loaded** ([#4806](https://github.com/opentidehq/opentide/issues/4806)), instead of parsing each object's text again. The findings are the same.
+
+#### `opentide-workspace`
+
+- **The vocabulary check reads each schema once per process** ([#4806](https://github.com/opentidehq/opentide/issues/4806)), into a table of the fields it checks, instead of once per object.
+- **`Workspace::editor_lint` reads no object file again** ([#4816](https://github.com/opentidehq/opentide/issues/4816)): a finding is placed in the text of the parse it was made from. `validate`'s vocabulary check skips the fields an object does not write.
+
+#### `opentide-lsp`
+
+- **The first `workspace/diagnostic` does less work** ([#4816](https://github.com/opentidehq/opentide/issues/4816)): a file no editor has open is analysed from the workspace's own parse, for its diagnostics alone, and its path and text are read from the disk once. The findings are the same.
+- **Faster first diagnostics** ([#5057](https://github.com/opentidehq/opentide/issues/5057)). The server starts with about a quarter less processor time. The first file you open gets its diagnostics about 10% sooner on four cores, and about 25% sooner on two.
+
+#### `opentide-kql`
+
+- **A Sentinel table that looks misspelt is a warning until the workspace declares its tables** ([#5200](https://github.com/opentidehq/opentide/issues/5200)). `kql_table_misspelt` rejected queries that read a saved function, such as `ADOAuditLogs`. It stays an error where `visibility.toml` declares a `sentinel` log source, and for a table's name in another case.
+
+#### Across crates
+
+- **`@opentide/lsp-client`, `@opentide/lsp-worker` and `@opentide/wasi-host` are licensed under the EUPL-1.2**, like the rest of opentide. They were MIT, and the versions already published stay MIT.
+
+### Deprecated
+
+#### Across crates
+
+- **The `opentide-syntax` and `opentide-tide` crates are deprecated on crates.io** ([#4880](https://github.com/opentidehq/opentide/issues/4880)). Neither has been part of opentide since 1.2.0. A last version of each says so and has no code; the earlier ones will be yanked when 2.0.0 is released. If you depend on either, use the `opentide` crate. The wheels, npm packages and binaries are not affected.
+
+### Removed
+
+#### `opentide-kql`
+
+- **`compile_kql_query`, `Exclusion`, `LetValue` and `LetNameError` are gone** ([#4452](https://github.com/opentidehq/opentide/issues/4452)). The one KQL exclusion compiler is `opentide_compile::exclusions::compile`; `opentide_kql::filters` says whether a `raw` fragment only filters and which names a query declares.
+
+### Fixed
+
+#### `opentide-lucene`
+
+- **A Carbon Black Cloud network is no longer read as an unclosed regular expression.** `netconn_ipv4:10.20.0.0/24`, the form Carbon Black documents for the netconn IPv4 fields, was reported as `lucene_parse_error` in the Carbon Black dialect ([#4460](https://github.com/opentidehq/opentide/issues/4460)).
+- **A `~` after a wildcard term is a warning** (`lucene_fuzzy`), as after a regular expression: Lucene ignores it, whatever follows ([#4860](https://github.com/opentidehq/opentide/issues/4860)).
+- **A regular expression with nested repetitions no longer stalls the check.** `(((~(x)){4,27}){2,72}){3,35}` took half a second and some took several. The check now stops at its work budget, with the same findings ([#4869](https://github.com/opentidehq/opentide/issues/4869)).
+- **A Carbon Black Cloud network is one term of the query's tree.** `netconn_ipv4:192.168.0.0/24` is read whole, with its own text, by hover and the backtest's planner as by the checks ([#5023](https://github.com/opentidehq/opentide/issues/5023)).
+- **A large repeat of the empty string in a regular expression no longer stalls the check** ([#5467](https://github.com/opentidehq/opentide/issues/5467)). `(((()){0}){28332})` took over two seconds; it takes milliseconds, with the same findings.
+- **A regular expression that repeats complements is checked in under half the time** ([#5467](https://github.com/opentidehq/opentide/issues/5467)), with the same findings.
+
+#### `opentide-lsp`
+
+- **Sysdig policies and tenant names complete as values** ([#4704](https://github.com/opentidehq/opentide/issues/4704)). Editors showed them with the plain-text icon.
+- **The quick fix that declares a dataset no longer reads its name from the message** ([#4704](https://github.com/opentidehq/opentide/issues/4704)). A name with a quote in it was cut short. A finding's `data` now has `undeclared`, with the platform and the name.
+- **Two quick fixes no longer write inside a comment, a quoted name or another comparison** ([#4735](https://github.com/opentidehq/opentide/issues/4735)). In rare queries the fix that adds `METADATA` wrote into a comment or a name in backticks, or before the end of the list, and the one that writes `like` for `==` could change an earlier comparison. Where the place is in doubt, the editor now offers no edit.
+- **HarfangLab rules are checked as deployed.** The server checks the Sigma and YARA text deploy sends, so rules that were skipped or read differently are now checked, among them:
+  - numbers and `null` in dates and references
+  - a Sigma log source with no category or service
+  - a YARA block with no condition
+  ([#4757](https://github.com/opentidehq/opentide/issues/4757))
+- **The `METADATA` quick fix no longer writes inside a source or a comment** ([#4846](https://github.com/opentidehq/opentide/issues/4846)). `esql_metadata_id`'s fix read `FROM "a\"b"` as ending at the escaped quote, and `FROM """a""""` one quote early, and put the clause inside the string. A comment within a comment, and spaces around the colon of `cluster : index`, put it in the wrong place too. Such a query now gets the suggestion without an edit.
+- **The object index reads the folders `paths.toml` names** ([#4917](https://github.com/opentidehq/opentide/issues/4917)): `workspace/diagnostic`, `workspace/symbol`, references and lenses cover the closed objects of a folder outside `objects/`, as `validate` does, and follow a change of `paths.toml`.
+- **A change in the folder a linked `objects/` leads to is indexed** ([#4960](https://github.com/opentidehq/opentide/issues/4960)): `workspace/symbol`, references and lenses follow a `workspace/didChangeWatchedFiles` event that names the file by its real path.
+- **`exclusion_lifetime` checks only added or changed entries** ([#5015](https://github.com/opentidehq/opentide/issues/5015)). The server compares each `expires` with the merge base with the default branch and the head commit's date, and `opentide-lsp` does so too. Any change to an entry counts, not only a new `expires`. The server keeps the base between keystrokes and reads it again when HEAD or the default branch moves. With no base it is a warning on today's date.
+- **Typing in a large workspace no longer goes over every file to place a finding** ([#5197](https://github.com/opentidehq/opentide/issues/5197)). With 5,000 objects, checking the open file after a key takes 3.7 ms instead of 6.0, and 5.3 in 1.5.2.
+
+#### `opentide-core`
+
+- **A YAML value is read once, by `opentide_core::node::scalar`** ([#4757](https://github.com/opentidehq/opentide/issues/4757)). The loader and the editor's positions use the same reader, proved equal to a reference written from YAML 1.2.2, so the text a diagnostic stands on is the text deploy sends. In a file that does not load yet, an escape such as `\x+1` is no longer read as a character, and a `|+` block of empty lines keeps its line breaks.
+- **`falco::flatten_lists` inlines one level, as Falco's `compile_list_infos`**, and `falco::resolve_list` and `falco::value_passes` leave out the empty items at the start of a list ([#5249](https://github.com/opentidehq/opentide/issues/5249)).
+
+#### `opentide-kql`
+
+- **A reserved word used as a bare name is an error in every position.** Only a column read in an expression was checked. An assignment (`extend project = 1`), a `let`, a table, a member (`a.where`), a declared column and the names operators take are too, each with the words Kusto refuses there. The error (`kql_parse_error`) says to bracket the word ([#4812](https://github.com/opentidehq/opentide/issues/4812)).
+- **`sort` and `order` need their `by`**, as in Kusto ([#4812](https://github.com/opentidehq/opentide/issues/4812)).
+- **Four words are names where Kusto reads them:** `kind` in `mv-expand kind`, `toscalar` in an assignment, and the tables `range` and `let` ([#4812](https://github.com/opentidehq/opentide/issues/4812)).
+- **`compile_kql_query` refuses a `let` named by any reserved word.** `string` or `first` was written as it came, and the query failed ([#4812](https://github.com/opentidehq/opentide/issues/4812)).
+- **An empty set is an error**, as in Kusto: `in ()`, `in~ ()`, `has_any ()` and `has_all ()` ([#4860](https://github.com/opentidehq/opentide/issues/4860)).
+- **`top` takes one sort key.** `top 1 by a, b` is an error, and `ast::TopOperator` has `sort_item` for `sort_items` ([#4860](https://github.com/opentidehq/opentide/issues/4860)).
+- **`['f']` is a name wherever Kusto reads one**: a call, a named argument, a parameter, a plugin's column, and the names `let`, `as`, `parse`, `range`, `fork`, `facet`, `partition` and `scan` take. It is one `QUOTED_IDENT`, so `ast::FunctionCall` and `ast::ParseColumn` lose `l_brack_token` and `r_brack_token`, and `syntax::name_text` reads a name without its brackets ([#4879](https://github.com/opentidehq/opentide/issues/4879)).
+- **A `QUOTED_IDENT` may hold blanks, comments and any string**: `[ 'f' ]`, `[@'f']`; read it with `syntax::name_text`. In a `dynamic(...)` a bracket is always `L_BRACKET` ([#4938](https://github.com/opentidehq/opentide/issues/4938), [#5000](https://github.com/opentidehq/opentide/issues/5000)).
+- **`evaluate`'s output schema is parsed**, as `ast::EvaluateSchema`, and a function another scope stores, `database('d').f(1)`, too ([#4879](https://github.com/opentidehq/opentide/issues/4879)).
+- **`typeof` takes one type, or typed columns** (`ast::TableColumn`); `typeof(1)`, `dynamic()` and a keyword called as a table are errors ([#4879](https://github.com/opentidehq/opentide/issues/4879)).
+- **KQL: `kql_where_not_first` no longer suggests a change that alters the result.** It told authors to move a filter ahead of `summarize arg_max(TimeGenerated, *) by Id`, which asks for the last matching row instead of whether the last row matches. A filter after a `summarize`, or after a `join` of the default kind, is now reported only when it reads the keys alone. One after `union`, `make-series`, `evaluate`, `partition`, `as`, or a right or full `join` is not reported, nor one that reads a column a `join`, `lookup`, `mv-expand` or `parse-kv` may have made ([#4891](https://github.com/opentidehq/opentide/issues/4891)).
+- **11 Azure Monitor columns are no longer `kql_unknown_column`.** The catalog now also has the columns of Microsoft's table schemas in Azure-Sentinel: 44 more on 15 tables, among them `ConditionalAccessPoliciesV2` on three sign-in tables and `ClientIP_` on `OfficeActivity` ([#5168](https://github.com/opentidehq/opentide/issues/5168)).
+- **More of the queries Kusto accepts parse** ([#5200](https://github.com/opentidehq/opentide/issues/5200)). Each form was checked against Microsoft's own parser:
+  - a name that starts with a digit (`3rdPartyApp = countif(...)`)
+  - `join ... where` in place of `join ... on`
+  - `datatable() []`, and timespans such as `5millis` and `5micros`
+- **Columns Kusto names itself are known** ([#5200](https://github.com/opentidehq/opentide/issues/5200)). `make_bag(p)` makes `bag_p`, and a function that returns several values, such as `series_decompose_anomalies(l)`, makes a column for each. They were reported as `kql_unknown_column`.
+- **A function's parameter in `in (...)` is not reported as a table** ([#5200](https://github.com/opentidehq/opentide/issues/5200)).
+- **Every operator is read as Kusto reads it.** All short queries of each operator were put to Microsoft's parser and to ours, and the wrong verdicts are gone ([#5222](https://github.com/opentidehq/opentide/issues/5222)).
+  - Accepted now: `count as Name`, `search * and "x"`, `distinct *, b`, `parse-kv ... with ()`, a hint after `take`, `limit` and `sample`, several options of `consume`, and `(a) + 1` or `(a) == b` where a table could stand.
+  - Errors now: `parse-kv` without its columns, a `dynamic([...])` that ends in a comma, a `datatable` value or a parameter's default that is computed, `let f = view()` without a body, `externaldata` after a pipe, an unknown `hint.x`, and a computed `render` property.
+- **`count as Name` names its column**, and `distinct *, x = 1` keeps every column and adds `x` ([#5222](https://github.com/opentidehq/opentide/issues/5222)).
+- **`arg("").Resources` and `adx("…").T` are tables**, as those of `workspace("…")` are ([#5288](https://github.com/opentidehq/opentide/issues/5288)).
+- **`dynamic(...)` takes typed values**: `dynamic({"at": datetime(2024-01-01)})`, `dynamic([1d])`, another `dynamic(...)` ([#5288](https://github.com/opentidehq/opentide/issues/5288)).
+- **A function takes a piped table in parentheses**: `f((T | where a == 1))` ([#5288](https://github.com/opentidehq/opentide/issues/5288)).
+- **An operator's name with a hyphen is one word**, as Kusto reads it: `where top-nested == 1` is an error that says to write `['top-nested']`, where it was read as `top - nested`; `top-nestedb` is a subtraction and was an error ([#5314](https://github.com/opentidehq/opentide/issues/5314)).
+- **A comparison may compare another**, as in Kusto: `where Account has "x" == true` and `where a > 4 == false` were errors. `==`, `in` and `between` bind last, then `<` and its kind, each once ([#5346](https://github.com/opentidehq/opentide/issues/5346)).
+- **String operators bind tighter than arithmetic**, as in Kusto: `a has b + c` is read as `(a has b) + c`, and `a has b + c has d` is no longer an error ([#5346](https://github.com/opentidehq/opentide/issues/5346)).
+- **A misplaced `*` is an error**, as in Kusto: `where 1 + * == 2` and `where -* has "x"` were accepted ([#5346](https://github.com/opentidehq/opentide/issues/5346)).
+- **`has_ipv4`, `has_ipv4_prefix`, `has_any_ipv4` and `has_any_ipv4_prefix` are functions only**, as in Kusto: `where s has_ipv4 "10.0.0.1"` was accepted and failed to deploy. Write `has_ipv4(s, "10.0.0.1")` ([#5347](https://github.com/opentidehq/opentide/issues/5347)).
+- **`like`, `notlike`, `likecs` and `notlikecs` are read**, as Kusto reads them: old names of `contains` and its relatives, without wildcards. `kql_deprecated_operator` warns and names the current one ([#5347](https://github.com/opentidehq/opentide/issues/5347)).
+- **`materialize(...)` is refused where Kusto refuses it.** It must be the whole value of a `let`: `materialize(T) | take 1`, `join (materialize(T))`, `toscalar(materialize(T))` and `let x = materialize(T) | take 1;` were accepted and failed to deploy ([#5370](https://github.com/opentidehq/opentide/issues/5370)).
+- **KQL: a bracketed name reads after a keyword used as a column, however often** ([#5430](https://github.com/opentidehq/opentide/issues/5430)). A query with five or more names such as `step ['a']` or `on ['a']` was refused, and so was `['database']('d').T` after `join kind=inner`. A name with a line break in it is now refused with blanks inside its brackets too, as in Kusto.
+- **A function is no value of a function's body**, as in Kusto: `let f = () { () { 1 } }; f()` and `let f = () { view() { T } }; f()` were accepted. One `kql_parse_error` says to name the function first ([#5431](https://github.com/opentidehq/opentide/issues/5431)).
+- **A `view()` that ends a body is a call**, as in Kusto: `let f = () { view() }; f()` and `{ view() | take 1 }` were errors ([#5431](https://github.com/opentidehq/opentide/issues/5431)).
+- **`search *` may stand right before a `}`**, as in Kusto: `let f = () { search * }; f()` was an error ([#5432](https://github.com/opentidehq/opentide/issues/5432)).
+- **KQL: a function takes a piped table whose source stands in parentheses** ([#5450](https://github.com/opentidehq/opentide/issues/5450)). `f(((T) | take 1))` was reported as a parse error, where `f((T | take 1))` was read.
+- **KQL: `partition` refuses a `dynamic` list that never opens** ([#5480](https://github.com/opentidehq/opentide/issues/5480)). `T | partition by k in dynamic x 5) (take 1)` was accepted, and Kusto refuses it.
+- **A bracketed name parses as the value of any option** ([#5512](https://github.com/opentidehq/opentide/issues/5512)), as in Microsoft's parser: `summarize hint.shufflekey=['a b'] count() by ['a b']`. Where the option names no column (`getschema kind=['csl']`) the error is now the analysis's, and says to leave out the brackets.
+- **The parser refuses what Microsoft's refuses** ([#5513](https://github.com/opentidehq/opentide/issues/5513)):
+  - `print`, `union`, `range`, `search` or `find` on the right of a `join` or `lookup` without parentheses;
+  - `*1d`, `kind*` and `*long` as a column or table pattern;
+  - a keyword as an option's value (`union withsource=where`), and an option `externaldata` does not have;
+  - a `hint.*` that `mv-expand`, `mv-apply` and `make-series` do not know;
+  - a table's type in `parse`, and in `render` a signed title or a computed value (`xmin=(1)`).
+- **A `join` or `lookup` names the right side's columns past the names of both sides.** Beside `k, a`, the right side's `k, a, a1` are now `k1, a2, a1`, as Kusto gives them, where the schema had `k1, a1, a11`: a correct use of `a2` is no longer reported as an unknown column ([#5963](https://github.com/opentidehq/opentide/issues/5963)).
+- **The columns after `join kind=anti` are the left side's alone**, as after `leftanti`, its other name. The right side's were listed too ([#5969](https://github.com/opentidehq/opentide/issues/5969)).
+- **The columns after `mv-expand with_itemindex` are the ones Kusto gives** ([#6000](https://github.com/opentidehq/opentide/issues/6000)). The number's column comes after the expanded lists. Where its name is taken it is `k1`, `k2`, …, so a later `| where k1 > 0` is no longer reported as an unknown column.
+- **The columns after `mv-expand` or `mv-apply` of two lists of one name are the ones Kusto gives** ([#6110](https://github.com/opentidehq/opentide/issues/6110)). The later list's column is `x1`, `x2`, …, so a later `| where x1 > 0` is no longer reported as an unknown column.
+
+#### `opentide-datadog`
+
+- **A field with no value before `CIDR(…)` is an error** ([#4821](https://github.com/opentidehq/opentide/issues/4821)). `@a: CIDR(@ip, 10.0.0.0/8)` was read as the value `CIDR` and a group. As before `@a: @b:c`, the message is that a value is expected after `:`.
+- **An attribute with an escaped space is read in `CIDR(…)`** ([#5019](https://github.com/opentidehq/opentide/issues/5019)). `CIDR(@net\ ip, 10.0.0.0/8)` was a syntax error.
+- **Checking and colouring a Datadog query costs 6% fewer instructions** ([#5198](https://github.com/opentidehq/opentide/issues/5198)), and 8% fewer allocations, on Datadog's 2,895 published queries. The findings are the same.
+
+#### `opentide-eql`
+
+- **`in~(…)`, `like~(…)` and `regex~(…)` with nothing before them are syntax errors**, as in Elasticsearch ([#4821](https://github.com/opentidehq/opentide/issues/4821)). They were read as calls and reported as unknown functions.
+- **A block comment ends where Elasticsearch ends it, however many `/*` it holds** ([#5466](https://github.com/opentidehq/opentide/issues/5466)). Past a limit, a comment with nested openers ended at its first `*/`, so text added further down could change how the lines above it were read.
+
+#### `opentide-esql`
+
+- **The keyword of `RENAME` and `ENRICH` is no name in it.** `as` in `RENAME`, `with` in `ENRICH`, and `on` as an `ENRICH` policy are errors, as in Elasticsearch; in backquotes the first two are names ([#4860](https://github.com/opentidehq/opentide/issues/4860)).
+- **ES|QL: a name pattern may start with `@*` or `_*`.** `KEEP @*`, which Elasticsearch accepts, was reported as an error ([#4951](https://github.com/opentidehq/opentide/issues/4951)).
+- **Queries Elasticsearch accepts are no longer syntax errors**: a signed number after `:` and in a
+  map (`field : -1`, `{"boost": -1}`), a quoted name and `*` in one pattern (`` KEEP `my-field`* ``),
+  a quoted type, and names that are keywords only in other commands (`MV_EXPAND first`,
+  `CHANGE_POINT with`). ([#5221](https://github.com/opentidehq/opentide/issues/5221))
+- **Queries Elasticsearch refuses are now syntax errors**: a command's own keyword as a name
+  (`FROM metadata`, `ENRICH with`, `LOOKUP JOIN as ON a`), arrays of mixed types, an `ENRICH` mode
+  apart from its policy, `PROMQL` without a query, and wrong operands of `CHANGE_POINT`,
+  `HIGHLIGHT`, `DENSE_VECTOR`, `MMR` and `FUSE`.
+  ([#5221](https://github.com/opentidehq/opentide/issues/5221))
+- **The diagnostics agree with Elasticsearch on more queries.** A function's name in
+  backquotes (`` `abs`(x) ``), `FILLNULL -1 ON x` and `FILLNULL DEFAULT ON x` no longer fail. A cast
+  as a `LIKE` pattern (`x LIKE ("a*"::keyword)`) no longer fails either: it needs Elasticsearch 9.6
+  or later, and an information diagnostic says so. `LIMIT 1.5`, `SAMPLE 2`, `MMR` with a `LIMIT` of
+  0, a parameter in `METADATA`, a number with a sign in a `SET`, a `SET` with no query after it, and
+  a `/` in the name of a remote index or of a `LOOKUP JOIN` index, which Elasticsearch refuses, are
+  now errors. In `PROMQL`, a parenthesis or a `|` in a single-quoted string or a comment no longer
+  ends the query (`PROMQL rate(a{b='('}[5m])`).
+  ([#5359](https://github.com/opentidehq/opentide/issues/5359))
+- **A block comment ends where Elasticsearch ends it, however many `/*` it holds** ([#5466](https://github.com/opentidehq/opentide/issues/5466)). Past a limit, a comment with nested openers ended at its first `*/` and the rest of the comment was read as the query.
+
+#### `opentide-yaral`
+
+- **A search that starts with a word such as `rule_name` is checked as a search.** It was taken for a rule, and `yaral_section_missing` asked for its `meta` and `condition` sections. A comment before a rule the parser can't read no longer makes a search of it either ([#4878](https://github.com/opentidehq/opentide/issues/4878)).
+- **A comment inside a function's name is no part of the name** ([#5055](https://github.com/opentidehq/opentide/issues/5055)). `strings. /* c */ concat(…)` got `yaral_unknown_function`, and no hover.
+- **YARA-L searches take `left join` and `right join`** ([#5218](https://github.com/opentidehq/opentide/issues/5218)). `left join $e1.principal.hostname = %hosts.name` was reported as two unknown UDM fields. A detection rule has no such keyword, and says how to write the join instead.
+- **A condition may count a data table** ([#5220](https://github.com/opentidehq/opentide/issues/5220)). `$e and #hosts >= 0` was refused as `yaral_undefined_variable`, though `events` reads `%hosts.name`.
+- **Arithmetic after `nocase` or `in %list` is an error** ([#5219](https://github.com/opentidehq/opentide/issues/5219)). `$e.principal.hostname = "x" nocase + 1` had no finding.
+- **A join outside the events is an error** ([#5218](https://github.com/opentidehq/opentide/issues/5218)). Nothing read a `cross join` in `outcome` or `condition`, and `yaral_parse_error` now says where it belongs.
+
+#### `opentide-spl`
+
+- **A negation takes the whole comparison** ([#4953](https://github.com/opentidehq/opentide/issues/4953)): the tree of `where NOT a = 2`, also with `not` or `!`, is the negation of `a = 2`, as Splunk reads it. It was `NOT a`, compared with 2.
+- **`where !(…)` and `mvexpand "field"` parse** ([#4953](https://github.com/opentidehq/opentide/issues/4953)): a `!` directly after `where` negates, and the field of `mvexpand` may be in quotes. Both were syntax errors.
+- **SPL's lexer follows Splunk 10.6.1.** White space is ASCII's six characters. A comment ends at the
+  first three backticks. A macro call takes spaces and tabs before its name and before its closing
+  backtick. A backslash in a string takes a line feed. An `EvalCommand` may hold an expression that
+  starts with a macro, which `EvalCommand::exprs` returns.
+  ([#5018](https://github.com/opentidehq/opentide/issues/5018))
+- **SPL's lexer keeps an escaped backtick in its word.** A backtick after an odd run of backslashes
+  neither opens a macro nor ends its arguments, unless it starts a run of three (a comment).
+  ([#5020](https://github.com/opentidehq/opentide/issues/5020))
+- **Every word is a field name in a command's arguments.** An `Identifier` may hold any `FIELD_WORD`,
+  such as `größe`, `a\b` or `-a.b`, and the quotes inside a word (`user's`).
+  ([#5043](https://github.com/opentidehq/opentide/issues/5043))
+- **A field in double quotes, and extra commas in a list, parse** ([#5084](https://github.com/opentidehq/opentide/issues/5084)): `sort`, `join`, `makemv`, `regex` and `fieldformat` take `"Display Name"`, and a list of fields takes a comma before, after or twice between its fields, as Splunk does. A `SortItem` may hold a `Str`, and a `Comparison`'s field is a `NameOrString`.
+- **SPL's lexer keeps an escaped punctuation character in its word.** A parenthesis, a bracket, a `|`, a
+  comma, `=`, `<`, `>` or `!` after an odd run of backslashes ends no search word, as in Splunk.
+  ([#5099](https://github.com/opentidehq/opentide/issues/5099))
+- **Commas between search terms, and wildcard fields in a comparison, parse.** A trailing backslash and
+  a stray `IN` no longer do. A `FieldRef` may hold a `Glob`.
+  ([#5106](https://github.com/opentidehq/opentide/issues/5106))
+- **`parse` takes the arguments Splunk takes** ([#5109](https://github.com/opentidehq/opentide/issues/5109)): a condition in `head`, an `eval(...)` of aggregates in `chart`, `limit=` in `tail`, options of `dedup` after `sortby` and with a number or a text as value, options of `makemv` after its field, and `rex field="..."`.
+- **A comma that joins two search words separates them** (`error,fatal`). After a comparison's value it
+  is still an error, whose message names `IN (a, b)`.
+  ([#5116](https://github.com/opentidehq/opentide/issues/5116))
+- **`parse` takes a macro that more follows, and a field named `search`** ([#5186](https://github.com/opentidehq/opentide/issues/5186)): `` | `m` a=1 `` is a `MACRO_STAGE` node, and `search=5` at the start of a query is a term.
+- **`parse` takes more of what Splunk takes** ([#5186](https://github.com/opentidehq/opentide/issues/5186)): a dataset as a `join`'s source, commas and macros in the lookups, calls as fields of `join`, `lookup` and `foreach`, and one assignment in `fieldformat`. `metasearch` and `inputcsv`'s `where` are read as a search.
+- **`analyze` reports more of what Splunk refuses** ([#5186](https://github.com/opentidehq/opentide/issues/5186)): `foreach mode=json_array` with no field, a `fieldformat` that is not one assignment, `metasearch AND`, and a `transaction` filter's `eval(...)` that is no condition.
+- **SPL: `stats`, `chart`, `timechart` and `tstats` take more of what Splunk takes.** A `reset_before` or `reset_after` condition is read as `eval` reads it (`reset_after=a-b>1`, `(a=1)AND(b=1)`), `by sum(b)` groups by that field, `stats by host` is no longer an empty command, `geostats` takes several `by` fields with `translatetoxy=f`, and a chart's `where` may hold options alone. ([#5186](https://github.com/opentidehq/opentide/issues/5186))
+- **SPL: more of what Splunk refuses is reported**: an option a command does not take or takes once, a reset condition that a blank cuts or that runs into the next word, a chart's `where` or `limit` that cannot rank or cut series, `by"host"`, an open `PREFIX(` outside `tstats`, a `tstats` `span` with no `_time`, an aggregate `mstats` does not have, and `stats sum(a) by sum(a)`. ([#5186](https://github.com/opentidehq/opentide/issues/5186))
+- **SPL: `table`, `fields`, `rename`, `dedup`, `sort`, `rex` and their like take more of what Splunk takes.** A field's name goes to the next blank or comma (`table sum(bytes)`, `fields a>b`, `rename sum(*) as *`), `rename` takes `to` and `->` as it takes `as`, `rex` takes a pattern without quotes, and the options and the count of `dedup` and `sort` may stand among the fields. ([#5186](https://github.com/opentidehq/opentide/issues/5186))
+- **SPL: more of what Splunk refuses is reported**: an option that `fillnull`, `mvexpand` or `makemv` does not take, an option written twice, a blank beside an option's `=`, `makemv` with both `delim` and `tokenizer`, `num()` with no field in `sort`, `rename "a"as b`, `mvexpand 'a b'` and `mvexpand ( a )`. ([#5186](https://github.com/opentidehq/opentide/issues/5186))
+- **A negation is read as Splunk reads it.** `not (a=1)` negates in any case of the word, and `NOT(a=1)`, whose parenthesis touches it, is a `FUNCTION_CALL`, reported as `spl_unknown_function`. After a negated comparison only `AND`, `OR` and `XOR` go on: `NOT a=1=2` is `spl_parse_error`. ([#5227](https://github.com/opentidehq/opentide/issues/5227))
+- **About 1,000 nested negations no longer abort a 1 MB stack** ([#5227](https://github.com/opentidehq/opentide/issues/5227)). Each negation in `eval` and `where` is a level of `max_depth`, so `NOT f(NOT f(...` stops at 512 with one `spl_parse_error`.
+- **SPL: numbers are read as Splunk reads them.** `1e5`, `1.5e-3`, `1.` and `.5e3` in `eval` and `where` are no longer `spl_parse_error`. ([#5291](https://github.com/opentidehq/opentide/issues/5291))
+- **SPL: more of what Splunk refuses is reported**: a number that is none or too large (`1.2.3`, `1e`, `1e309`), a point that joins right after a number (`5.b`: write `5 . b`), and, in an expression, a name with a `:` (`a:b`: write `'a:b'`) or that goes on after a point and a number (`a.0.b`: write `'a.0.b'`). ([#5291](https://github.com/opentidehq/opentide/issues/5291))
+- **In an expression `number` is one token with its point and exponent** (`1.5e-3`, and a malformed `1.2.3`), and a `Number` node may end in a `.` (`1.`): read the value from the node's text. ([#5291](https://github.com/opentidehq/opentide/issues/5291))
+- **`TERM(...)` and `CASE(...)` read their text to the first `)`**, past blanks, macros and subsearches, and a backslash takes the character after it. `TermClause`, `CaseClause` and `PrefixClause` have `term_texts()`, `macro_calls()` and `subsearches()` in place of `term_text()` and `macro_call()`. `TERM (a)`, with a blank, is a word and a group. ([#5313](https://github.com/opentidehq/opentide/issues/5313))
+- **A `Value` can be a `TermClause`, a `CaseClause` or a `Subsearch`** (`x=TERM(a)`, `x IN (CASE(a))`, `index=[search b]`). ([#5313](https://github.com/opentidehq/opentide/issues/5313))
+- **A word takes the empty parentheses that touch it** (`a.b()`), as a wildcard did. ([#5313](https://github.com/opentidehq/opentide/issues/5313))
+- **New `spl_parse_error`s, for what Splunk refuses**: a list after a comparison operator (`x=(a)`), `f()` as a field or in a list, `IN` as a value, and a `by` with no term before it in the `where` of `tstats`. ([#5313](https://github.com/opentidehq/opentide/issues/5313))
+- **Commas and `TERM(` are read as Splunk reads them**: in the `where` of `tstats`, `mstats` and `inputlookup` a comma separates terms (`index=a,sourcetype=b`), but in a subsearch, and `TERM(` or `CASE(` right after a comma is a word and a group, but in parentheses and in such a `where`. ([#5313](https://github.com/opentidehq/opentide/issues/5313))
+- **SPL: no truncation warning for a word of the first search** ([#5592](https://github.com/opentidehq/opentide/issues/5592)): with no leading `|`, the first stage is search terms, so `transaction=a` or a leading word `join` no longer raises `spl_subsearch_truncation`. A stage after a `|`, and a command that starts a subsearch, still do. The wildcard, leading-`NOT`, search-operator and tag checks read that stage as a search too, so `append *fail` now warns about its wildcard.
+- **SPL: valid `stats`, `chart`, `timechart` and `tstats` searches are no longer refused.** A comma ends an option's value (`limit="5",count`, `current=f,window="5"`), an option may follow a comma in `by` (`by _time, span=1h`), `tstats` and `mstats` read `groupby` as `by`, and a chart's `where` over several aggregates may compare with a word (`where sum > x`), which Splunk does not read. ([#5639](https://github.com/opentidehq/opentide/issues/5639))
+- **Four kinds of valid Splunk searches are no longer refused** ([#5653](https://github.com/opentidehq/opentide/issues/5653)): a `+` before a text or a condition (`where a=+"x"`); a number beside a text in quotes in the condition of `streamstats`' `reset_before` and `reset_after` (`reset_after=(1="x")`); a name for two results, or a field grouped by twice, with `tstats prestats=t`; and a name with a value given twice in `sort` (`sort a=1 a=1 b`), which is a key there. Splunk 10.6.1 takes them. They were `spl_type_mismatch` and `spl_command_arguments`.
+- **SPL: signature help, hover and completion find the command as the parser does** ([#5656](https://github.com/opentidehq/opentide/issues/5656)): after a `"` that never closes, a `|` followed by a command's name starts a new stage, so help there is that command's and not that of a call left open before it. Any other `|` or bracket there is part of the string being typed, as in a regular expression. An escaped `\|`, `\(` or `\"`, and a `|` or a parenthesis in a `'` string, are text.
+- **A pipe or a comma may touch a `reset_before` or `reset_after` condition** ([#5902](https://github.com/opentidehq/opentide/issues/5902)): in `streamstats count reset_after=(a=1)|search src_ip=10.0.0.0/8`, and after a condition in quotes, the searches after the pipe were read as an expression, and valid ones were syntax errors. The same held for a comma, as in `reset_after=(a=1),dc(a-b)`.
+
+#### Across crates
+
+- **Typed tree accessors no longer return another child's token** ([#4970](https://github.com/opentidehq/opentide/issues/4970)). In the trees of Exabeam, Falco, KQL, S1QL and Sigma, where a node has two children of the same token kind, the second one's accessor returned the first. `Call::arguments` in Exabeam began with the function's name, and `Aggregation::group` in Sigma was the counted field.
+
+#### `opentide-sigma`
+
+- **A line at the column of a colon with no key before it is no text of the value** ([#5053](https://github.com/opentidehq/opentide/issues/5053)). After `: |`, a comment was read as the value's text, and a finding on the document covered it.
+- **A tag left open (`!<` with no `>`) ends with its line** ([#5468](https://github.com/opentidehq/opentide/issues/5468)). It took in the line break, so the next line was not read as a line of its own, and a rule got other findings with LF line endings than with CRLF.
+
+#### `opentide-s1ql`
+
+- **A second comparison operator is a syntax error wherever it stands.** `x and a = 1 = 2`, `x a = 1 = 2` and `a in ('b') + 1` had no error, in a rule and in a hunt, where `a = 1 = 2` was `s1ql_parse_error` ([#5073](https://github.com/opentidehq/opentide/issues/5073)).
+- **A method follows any operand it touches in a rule body, as in a hunt.** `resources[*].name.len() > 40` was `s1ql_parse_error` ("an empty group"), and `tags[*].contains('x')` was read as a field and a string; it is `s1ql_unknown_function` now, because a rule body has no array methods. The tree has a `METHOD_CALL` for them, and for `(a + b).len()` and `array_get(tags, 0).name`. No accessor follows such a path in a rule body, as in a hunt: `f(x).b[*]` is `s1ql_parse_error` ([#5101](https://github.com/opentidehq/opentide/issues/5101)).
+- **An unquoted glob in a hunt is no path of its `*`.** `| filter tgt.file.name != *.exe` was read as one value, `*.exe`, and passed; it is a comparison with `*` and a name, as in a rule, and is `s1ql_not_star` ([#5101](https://github.com/opentidehq/opentide/issues/5101)).
+- **A hunt's subquery may start with a literal.** `a in (5 > 3 | group 1 by a)` and `a in ('x' contains 'y' | group 1 by a)` were `s1ql_parse_error`, because the parser took the parentheses for a list; so was one that starts with a `+` or an operator word. A mistake such as a missing comma (`a in ('x' 'y')`) is told what a list and what a subquery look like ([#5196](https://github.com/opentidehq/opentide/issues/5196)).
+- **A named subquery in a `group` is `s1ql_named_subquery`, and so is one after `=`.** `| group n = (a = 1 | group 1 by b)` was `s1ql_parse_error`, where `let` and `columns` gave the check's own code. `| let n = b = (a = 1 | limit 1)` passed: a query in parentheses is a value of `in` alone ([#5196](https://github.com/opentidehq/opentide/issues/5196)).
+- **Many quoted names on one long line are read in linear time.** Each backtick read the rest of its line again, so a one-line query with thousands of them slowed down with the square of its length.
+
+#### `opentide-workspace`
+
+- **What a linked folder does not hold is missing, not broken** ([#5127](https://github.com/opentidehq/opentide/issues/5127)): `FileSystem::kind_if_present` and `read_if_present` returned an error for a path whose nearest existing folder was a symbolic link, so the configuration of a workspace opened through one did not load.
+
+#### `opentide-falco`
+
+- **A backspace before or after a tuning's `and` or `or` is a blank.** Falco skips one as it does a space, so a condition appended to a rule may start with `and` and a backspace, or have one before its `and`. Both were reported as a syntax error ([#5183](https://github.com/opentidehq/opentide/issues/5183)).
+- **Lists expand as Falco expands them, one level deep.** A list that names another list takes that list's items as written, so in a chain of three lists the innermost name stays a value. Empty items at the start of a list leave nothing. Falco limits no expansion; opentide expands a condition to 8 MiB (256 MiB written over all its lists, 8 MiB of items in one list), and past that the condition is a `falco_parse_error` and an exception that writes one is a `falco_exception` ([#5249](https://github.com/opentidehq/opentide/issues/5249)).
+- **A quoted string that holds a NUL character is a syntax error.** Falco reads a string to the first NUL, so it never finds the closing quote and refuses to load the rule. `len("\0") = 1`, with a real NUL, was accepted ([#5266](https://github.com/opentidehq/opentide/issues/5266)).
+- **An empty list at Falco's nesting limit is refused.** Inside 31 levels of `a and(`, Falco answers `proc.name in ()` with `parser fatal error: recursion is unbalanced`. It was accepted ([#5267](https://github.com/opentidehq/opentide/issues/5267)).
+- **The check of exceptions gives Falco's answers in five more places** ([#5458](https://github.com/opentidehq/opentide/issues/5458)). `exceptions::check` refuses `comps` given as one text beside a list of one field, an empty list of `fields`, and an empty text in `fields`, `comps` or `values`. It takes an empty list of `comps` as an absent one, and a list inside a list of values as Falco writes it.
+
+#### `opentide-parse`
+
+- **A parser makes room for its events from the number of tokens** ([#5198](https://github.com/opentidehq/opentide/issues/5198)), so the list grows once at most in most parses.
+
+#### `opentide-cql`
+
+- **CQL takes every argument name CrowdStrike's grammar does.** `$enrich(user-name=x)`, `eval(#host = 1)`, `eval(404 = 1)` and `?{#host=*}` were reported as `cql_parse_error` ([#5216](https://github.com/opentidehq/opentide/issues/5216)).
+- **CQL takes every parameter name CrowdStrike's grammar does.** `a=?*`, `a=?+a`, `a=?:a` and `a=?a/b` were reported as `cql_parse_error` ([#5295](https://github.com/opentidehq/opentide/issues/5295)).
+- **CQL reports an array element that assigns no function call.** `[x := 1]` and `groupBy(a, function=[x := a+b])` passed, though CrowdStrike's grammar refuses them. They are now a `cql_parse_error` ([#5296](https://github.com/opentidehq/opentide/issues/5296)).
+
+#### `opentide-exabeam`
+
+- **An Exabeam field whose name starts with a keyword is no longer refused** ([#5217](https://github.com/opentidehq/opentide/issues/5217)): `from-host:"x"`, `web in-reply:"x"`. Nor are blanks around the dot of a context table (`user IN "table" . "column"`).
+
+#### `opentide-lower`
+
+- **ES|QL: `BUCKET` of a number gives what Elasticsearch gives.** `BUCKET(f, 0.1)` of `12.0` was
+  `11.9`, and is `12.0`: the quotient is rounded to a double before its floor is taken, as
+  Elasticsearch's `Bucket.java` does. A negative width (`BUCKET(n, -5)`) and a width of 0 (null) are
+  lowered, where they were an engine call ([#5242](https://github.com/opentidehq/opentide/issues/5242)).
+- **ES|QL: a span in a text may have a sign.** `TO_DATEPERIOD("-3 days")` and
+  `TO_TIMEDURATION("+3 hours ")` are spans, as in Elasticsearch, where they were an engine call
+  ([#5242](https://github.com/opentidehq/opentide/issues/5242)).
+- **ES|QL: `IN` of one value beside `TO_LOWER` or `TO_UPPER` is compared as Elasticsearch compares it** ([#5242](https://github.com/opentidehq/opentide/issues/5242)). `WHERE "k" IN (TO_LOWER(s))` and `WHERE TO_LOWER(s) IN (CONCAT("", "k"))` kept a row whose `s` is the Kelvin sign (U+212A); Elasticsearch, which compares with the letter case of ASCII ignored and does not compute the call, does not. Such an `IN` is now read as `==` of the same sides is, and an `IN` of tuples against a query asks the engine as a box that depends on its arguments alone.
+- **ES|QL: a list of one truth value is that value as a condition** ([#5242](https://github.com/opentidehq/opentide/issues/5242)). `WHERE [true]` keeps the rows, as Elasticsearch 9.5.6 does; the module held no row.
+- **SPL: `stats count()` is no longer read as `stats count`** ([#5244](https://github.com/opentidehq/opentide/issues/5244)): Splunk reads `count()` as `count(*)`, a column for each field, and refuses it with `as`. The stage is now a box that Splunk answers, where a count of the rows was given.
+- **SPL: `n.2.5`, a plus sign and a field beside a list give what Splunk gives** ([#5244](https://github.com/opentidehq/opentide/issues/5244)): in `eval` and `where`, a name with points puts the field and the number after the first point together (`n.2.5` is `n` and `2.5`, "52.5" where `n` is 5). It put `n`, `2` and `5` together. A plus sign before a value is that value (`+lower(s)` is the text), where it was added to `0`, which gave nothing for a text. A field and a list compare as texts (`n=split(m, ",")` holds for `5` and `5,7`, and not for `5.0`), where numbers were compared. A number that is computed is never equal to a text that is made (`len(s)="5"`), and `_time` beside a field that holds a text compares as texts. `Lowered::guessed` lists the comparisons that Splunk decides by the type a value has in a row (`coalesce(a, 5)="5"`): the module says what holds for most rows. What is proved of `eval` and `where` holds where it and `Lowered::large` are empty.
+- **A YARA-L query is lowered as Google's pages say in these cases** ([#5246](https://github.com/opentidehq/opentide/issues/5246)).
+  - An entity of the graph is bounded only by the ends of `metadata.interval` that it has, from its start and before its end. `yaral:interval_edges` is no open value any more.
+  - An aggregate leaves out a row whose events are all absent only where its argument has no value with their fields missing, under the open value `yaral:absent_values`. One that reads data tables alone has no such test: a missing argument is left out as it is, and the default of a `coalesce` counts.
+  - A `group` in a sliding window has no `$pivot` key, only the bounds of the window.
+  - Below the `group` of a query whose events may be absent stands a filter that the events of each thing of `match` are there. Of a rule without `allow_zero_values` another filter asks for a value of each thing of `match` that no test of a zero value is of, as a whole time or a data table's column; else an event without the field is in the group of the missing value.
+  - The join of two variables of events, or of detections, tests that they are two, under the open value `yaral:same_event`.
+  - The rows of `detection.` are in each hop window that their `time_window` overlaps, and in the other windows by the open value `yaral:detection_windows`.
+  - `window.median` and `window.range` give floats, of whole numbers too: `2.0`, where they gave `2`.
+  - The order of `window.last` has a value that stays missing first, so it is not the last. An absent integer is 0 there, as before.
+  - `earliest` and `latest` read their `min` or `max` through a `bin` of a microsecond, under the open value `yaral:microsecond_round`.
+  - The columns behind `select` and `unselect` have `metadata.enrichment_state` in a search of single events, and `metadata.entity_type` and `metadata.interval.start_time` in one of entities. Those behind `select` have them too where the one event or entity is joined to data tables.
+  - `arrays.min` and `arrays.max` give floats, of whole numbers too: `2.0`, where they gave `2`.
+  - A grouped field beside a regular expression or a reference list is the tests of its fields, where it was a box.
+  - The number of a variable of a data table is that of its rows, where it was a box.
+  - `dedup` on a repeated field is a box, where it was a `keep` for each list.
+  - Two `limit` or two `dedup` sections are a box (`yaral.limit`, `yaral.dedup`), and so is a line of `outcome` that assigns no variable, as `($n = 1)` (`yaral.outcome`), which was left out.
+- **A YARA-L call that has no value is the box `yaral` of the whole call, as the meaning says.** A function the profile does not know, a call with a named argument, a word or `*` beside a function that takes none, `nocase` after a function but `re.regex`, and a time zone that the page refuses (`PST`, `EST`, a name without an area) were boxes named after the function, or, for `nocase`, were lowered with a letter case the pages do not give ([#5246](https://github.com/opentidehq/opentide/issues/5246)).
+- **`timestamp.get_*` and `timestamp.as_unix_seconds` use `GMT` where the call names no zone, as the page says, and a first argument that is no whole number is the box.** The default was `UTC`, which semantics reads differently from `GMT`.
+- **A YARA-L test used as a value is `true` or `false`, never no value.** Where the vendor's answer for a part of the test is no value, `not f($e.principal.port)` in an outcome had none either; the test does not hold then, so it is `false` ([#5246](https://github.com/opentidehq/opentide/issues/5246)).
+- **A YARA-L call with an argument more than its function takes is a box with all of its arguments.** `timestamp.get_hour($e.metadata.event_timestamp.seconds, "UTC", $e.target.hostname)`, the other `timestamp.get_*` functions, `math.round(x, 2, y)` and `cast.as_string(x, "d", y)` lowered the call of the arguments the page names and dropped the last one without a word, so a field that the answer depends on was not read ([#5453](https://github.com/opentidehq/opentide/issues/5453)).
+- **A KQL `join` or `lookup` gives no two columns one name.** Beside `k, a`, the right side's `a` and `a1` both became `a1`; they are `a2` and `a1` now ([#5963](https://github.com/opentidehq/opentide/issues/5963)).
+- **KQL: a text that a row lacks is `""` after an `inner` join too, under the name that the join gives it.** It was so only after the outer kinds ([#5964](https://github.com/opentidehq/opentide/issues/5964)).
+- **KQL: each list of an `mv-expand` or `mv-apply` is read of the row as it came.** One that an earlier list names was read with the type of that one's elements ([#5987](https://github.com/opentidehq/opentide/issues/5987)).
+- **A YARA-L rule with an entity's type in `match` is evaluated.** With `$g.graph.metadata.entity_type = $t` and `match: $t over 5m`, the filter that leaves out an entity without a type had a key that the module format refuses, so the whole stage was replaced by one whose rows are not known ([#6023](https://github.com/opentidehq/opentide/issues/6023)).
+- **A YARA-L search of events beside a data table shows every field of its event.** With `$e.principal.hostname = %t.host` and `unselect: $e.principal.port`, or neither `select` nor `unselect`, the rows had only the columns that the query reads, under the variable's name. They now have the event's fields under their own names, without those that `unselect` lists, beside the table's columns that the query reads ([#6024](https://github.com/opentidehq/opentide/issues/6024)).
+- **A YARA-L query no longer guesses where a missing value stands in an ascending order, or which of two settings counts.** Google's pages say neither. With `order: $r asc` and `limit`, a row without `$r` came last; whether it comes first or last is now an open value, `missing_order`. With one option written twice, such as `allow_zero_values`, the whole query is now a part whose rows are not known, as with two `limit` sections ([#6025](https://github.com/opentidehq/opentide/issues/6025)).
+- **KQL: a column keeps its lists up to the `mv-expand` or `mv-apply` that reads them.** After an earlier expansion, `iff`, `coalesce`, `take_any`, `arg_max`, `summarize`, `join`, `lookup`, `union` or a `let`, a bag gave one row or none and a list of one list gave a row for each element of the inner one ([#6078](https://github.com/opentidehq/opentide/issues/6078)). The modules of those queries read such a column with the new `held` term.
+- **KQL: `toscalar` takes the first row of a sorted table.** `toscalar(T | sort by n desc)` gave the value of any row, because the sort was left out. The order is now also kept where the rows go through `as`, `invoke`, `mv-apply` or the parameter of a function, so that `take` after them takes the right rows ([#6164](https://github.com/opentidehq/opentide/issues/6164)).
+- **KQL: `toscalar(U)` reads the `let` named `U`**, also where a column of the rows has that name ([#6165](https://github.com/opentidehq/opentide/issues/6165)).
+- **KQL: `project-reorder` says which column of a table is its first.** `toscalar(T | project-reorder n)` and `x in (T | project-reorder n)` read the column that was first before it. Patterns and `asc`, `desc`, `granny-asc` and `granny-desc` are read too ([#6169](https://github.com/opentidehq/opentide/issues/6169)).
+
+#### `opentide-mir`
+
+- **An `expand` of several columns goes by `missing` where one of them is missing** ([#6022](https://github.com/opentidehq/opentide/issues/6022)). Where no column gives an element, `missing` now decides if one or more of the columns is missing, and `empty` only if each is an empty list. `opentide-lower` writes KQL's `mv-expand` with `missing: keep`, so a null list beside an empty one keeps its row, as Kusto does.
+
+#### `opentide-kuery`
+
+- **A Lucene range split over lines is reported.** `kuery_lucene_syntax` finds `[a TO b]` and `{a TO b}` when a line break or a tab, not a space, divides them.
+
 ## [1.5.2] - 2026-12-25
 
 Two deploy fixes in the connectors, for CrowdStrike and Sysdig. The language server is the same as in 1.5.1.
@@ -2398,7 +2798,8 @@ The first working server serves KQL, SPL and Tide YAML over stdio and WASM, with
 - **A frozen HighlightSpec with generated editor maps.** Semantic tokens use the standard LSP legend.
 - **Stdio and WASM hosts, with Zed, Helix and Neovim samples.**
 
-[Unreleased]: https://github.com/opentidehq/opentide/compare/v1.5.2...HEAD
+[Unreleased]: https://github.com/opentidehq/opentide/compare/v1.6.0...HEAD
+[1.6.0]: https://github.com/opentidehq/opentide/releases/tag/v1.6.0
 [1.5.2]: https://github.com/opentidehq/opentide/releases/tag/v1.5.2
 [1.5.1]: https://github.com/opentidehq/opentide/releases/tag/v1.5.1
 [1.5.0]: https://github.com/opentidehq/opentide/releases/tag/v1.5.0

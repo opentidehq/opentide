@@ -1,1 +1,0 @@
-- **More of SPL's `chart` and `stats` is read.** `chart` without a field gives one row, as `stats` does; `| chart count` at the start of a search has none, and `| stats last(x) count` there has the one of its count, as in Splunk. Each was left to the host to answer ([#5244](https://github.com/opentidehq/opentide/issues/5244)).

@@ -1,1 +1,0 @@
-- **CQL: `match(mode=glob)` reads a `\` before a `*` as itself.** A pattern such as `C:\*` in a lookup file matched the text `C:*` and not the paths under `C:\`, so a rule could miss the events it was written for. ([#5245](https://github.com/opentidehq/opentide/issues/5245))

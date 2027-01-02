@@ -1,1 +1,0 @@
-- **KQL: `with_itemindex` no longer overwrites a column** ([#6000](https://github.com/opentidehq/opentide/issues/6000)). Where a known column or an expanded list of `mv-expand` or `mv-apply` already has the name, the number of each element now goes under `k1`, `k2`, … after the lists, as in Sentinel and Defender. The other column keeps its values.

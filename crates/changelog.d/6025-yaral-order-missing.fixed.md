@@ -1,2 +1,0 @@
-#### `opentide-lower`
-- **A YARA-L query no longer guesses where a missing value stands in an ascending order, or which of two settings counts.** Google's pages say neither. With `order: $r asc` and `limit`, a row without `$r` came last; whether it comes first or last is now an open value, `missing_order`. With one option written twice, such as `allow_zero_values`, the whole query is now a part whose rows are not known, as with two `limit` sections ([#6025](https://github.com/opentidehq/opentide/issues/6025)).

@@ -1,1 +1,0 @@
-- **An explained KQL query compares a datetime or timespan with a number by its ticks** ([#5243](https://github.com/opentidehq/opentide/issues/5243)). `==` was false and `!=` true of every number, where Kusto matches `1s == 10000000` and a datetime with its ticks from the year 1.

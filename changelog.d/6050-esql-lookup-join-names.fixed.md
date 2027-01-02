@@ -1,1 +1,0 @@
-- **ES|QL's `LOOKUP JOIN` reads each index it names** ([#6050](https://github.com/opentidehq/opentide/issues/6050)). An index in quotes (`LOOKUP JOIN "hosts" ON ip`) was looked for under a name with the quotes in it. With two joins, a column that only one of the two indices has was taken from both or from none.

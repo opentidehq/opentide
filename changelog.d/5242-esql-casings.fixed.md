@@ -1,1 +1,0 @@
-- **ES|QL compares `TO_LOWER` and `TO_UPPER` as Elasticsearch does** ([#5242](https://github.com/opentidehq/opentide/issues/5242)). Casings of a casing, `` `to_lower`(s) ``, and a `LIKE`, `RLIKE` or `IN` of one text in an `OR` no longer compute the call where Elasticsearch does not, so a letter past ASCII, such as the Kelvin sign, matches the same events.

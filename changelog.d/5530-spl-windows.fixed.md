@@ -1,1 +1,0 @@
-- **`opentide explain query` reads the time window of a Splunk search as Splunk does** ([#5530](https://github.com/opentidehq/opentide/issues/5530)). `Earliest` is a field, `earliest=-3600` is an hour, the greatest of two `earliest` counts, and `hoursago=2` or `earliest!=-1h` is no longer a test of a field.

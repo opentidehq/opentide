@@ -1,1 +1,0 @@
-- **`opentide explain query` finds what EQL's lists of patterns do** ([#5241](https://github.com/opentidehq/opentide/issues/5241)). `not ?gone like ("*", "a")`, where no index has the field, finds every event.

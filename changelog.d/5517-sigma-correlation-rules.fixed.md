@@ -1,6 +1,0 @@
-- **`opentide explain query` reads more Sigma correlations** ([#5517](https://github.com/opentidehq/opentide/issues/5517)). Some counted wrong, and some were an open question to the product though pySigma has an answer:
-  - A rule named twice in `rules`, by its `id` and its `name` for example, counts once. One event of it no longer meets `gte: 2` in a `temporal`, nor is it added twice in a `value_sum`. Only a `temporal_ordered`, whose order says something, asks for it again; with a `condition` too, that is an open question.
-  - A rule that an alias leaves out is grouped by the field with the alias's own name.
-  - A `field` in the condition of an `event_count`, a `temporal` or a `temporal_ordered` is not read, and is listed under what is left out.
-  - A `temporal_ordered` whose condition holds for all of its rules and also for fewer, such as `gte: 2` of three, asks for all of them, in their order. One that a single rule meets, such as `gte: 1`, stays an open question.
-  - A field without a name leaves only that correlation open, no longer the whole file.

@@ -1,1 +1,0 @@
-- **The editor shows the first findings sooner** ([#5057](https://github.com/opentidehq/opentide/issues/5057)). The first file you open is checked about 10% sooner on four cores, and about 25% sooner on two.

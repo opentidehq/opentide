@@ -1,1 +1,0 @@
-- **An explained KQL `array_slice` of a value that is no list is null** ([#5243](https://github.com/opentidehq/opentide/issues/5243)). It sliced it as a list of one, and with both bounds below zero a list shorter than the start gave too many elements. A column of an event can read a list of one as its element, so there it is sliced as before.

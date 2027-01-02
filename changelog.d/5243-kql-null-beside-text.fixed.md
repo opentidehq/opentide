@@ -1,1 +1,0 @@
-- **An explained KQL query drops a row when both sides of `==` or `!=` are null** ([#5243](https://github.com/opentidehq/opentide/issues/5243)). `long(null) != "x"` and `long(null) != ""` kept it, though neither text is a number.

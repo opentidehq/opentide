@@ -1,1 +1,0 @@
-- **Splunk searches with `where !(…)` or `mvexpand "field"` pass validation** ([#4953](https://github.com/opentidehq/opentide/issues/4953)): `opentide validate` and the language server reported a syntax error for both, which Splunk runs.

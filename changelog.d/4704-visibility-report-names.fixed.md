@@ -1,1 +1,0 @@
-- **The visibility report names a dataset whole** ([#4704](https://github.com/opentidehq/opentide/issues/4704)). `opentide generate explorer --include-visibility` and the terminal interface cut an undeclared table's name at a quote in it, such as `O'Brien_CL`.

@@ -1,1 +1,0 @@
-- **ES|QL's `INLINE STATS` replaces a column also where its aggregate is null** ([#6049](https://github.com/opentidehq/opentide/issues/6049)). Where a key may be a list, `INLINE STATS h = MAX(n) BY k` left the row's old `h` in place when no row of its group had an `n`. Elasticsearch gives null there.

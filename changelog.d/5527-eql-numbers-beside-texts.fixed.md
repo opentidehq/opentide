@@ -1,1 +1,0 @@
-- **`opentide explain query` compares a number with a text field as Elasticsearch does** ([#5527](https://github.com/opentidehq/opentide/issues/5527)). In EQL, `s == 1.50` finds the text `1.5` and `s == 1e10` the text `1.0E10`. Before, the number was compared as the query writes it.

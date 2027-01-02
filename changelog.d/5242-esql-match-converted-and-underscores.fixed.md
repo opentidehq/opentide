@@ -1,1 +1,0 @@
-- **ES|QL's `:`, `MATCH` and `MATCH_PHRASE` match a converted field and a text of underscores as Elasticsearch does** ([#5242](https://github.com/opentidehq/opentide/issues/5242)). `title::keyword : "a b"` finds the text whole, as the engine does, and no longer its words when the field is a text field. A text with no word in it, such as `x : "_"`, finds nothing in a text field.

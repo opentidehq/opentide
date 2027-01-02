@@ -1,1 +1,0 @@
-- **Numbers with blanks around them in SPL's aggregates.** `sum`, `avg`, `stdev`, `var`, `range`, the percentiles, `min` and `max` of `stats` and its kin read a text such as `" 7"` as the number in it, as Splunk does. It was read as no number ([#5244](https://github.com/opentidehq/opentide/issues/5244)).

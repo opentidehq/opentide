@@ -1,1 +1,0 @@
-- **ES|QL reads `TO_LOWER(x) RLIKE` with a range as Elasticsearch does** ([#5242](https://github.com/opentidehq/opentide/issues/5242)). Case is ignored for a single letter and not for a range, so `TO_LOWER(x) RLIKE "[a-f0-9]{32}"` does not match a hash in upper case. Each pattern of a list of `RLIKE` or `LIKE` is read the same way, so `("a[a-f]", "B")` does not match `AB`.

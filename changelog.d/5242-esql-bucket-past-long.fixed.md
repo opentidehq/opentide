@@ -1,1 +1,0 @@
-- **ES|QL's `BUCKET` of a large number is a number** ([#5242](https://github.com/opentidehq/opentide/issues/5242)). `BUCKET(x, 5.0)` gave null where `x` divided by the width is past a whole number of 64 bits: `STATS c = COUNT(*) BY BUCKET(x, 5.0)` counted an event with an `x` of `1e20` among those without one. It is `1e20` now, as in Elasticsearch 9.5.6.

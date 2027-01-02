@@ -1,3 +1,0 @@
-- **CQL's `!join()` and `match()` lower more of what the pages write** ([#5245](https://github.com/opentidehq/opentide/issues/5245)). A call the lowering used to leave as a box is a stage now.
-  - `!join(…, include=[…])`: the `include` is disregarded, as the page's own example needs; before, the call was a box.
-  - `match(…, include=[])`: an `include` that is written and empty adds no column; before, it added every column of the file.

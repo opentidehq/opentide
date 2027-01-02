@@ -1,1 +1,0 @@
-- **SPL's `median` rounds numbers written with a power** ([#6171](https://github.com/opentidehq/opentide/issues/6171)). `opentide explain query`: `median` of `1` and `1e1` is 6, as on Splunk, and not 5.5.

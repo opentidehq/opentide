@@ -1,1 +1,0 @@
-- **`opentide explain query` takes SPL's percentiles of the numbers alone** ([#6109](https://github.com/opentidehq/opentide/issues/6109)). `perc50` of a few numbers among many texts is exact, where the translation allowed an estimate. A number with a blank beside it is left out of a percentile and of `median`, as on Splunk.

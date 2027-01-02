@@ -1,1 +1,0 @@
-- **`== null` of a function in EQL reads a missing place as its default** ([#5241](https://github.com/opentidehq/opentide/issues/5241)). `substring("abc", n) == null` selected events without `n`, which Elasticsearch does not. A run of more than 8 operators compared with `null`, as `null+1+1+1+1+1+1+1+1+1 == null`, is now left to Elasticsearch: it found nothing.

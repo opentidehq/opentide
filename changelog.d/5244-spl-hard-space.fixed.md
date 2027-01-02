@@ -1,1 +1,0 @@
-- **`opentide explain query` no longer takes a no-break space in an SPL word for a blank** ([#5244](https://github.com/opentidehq/opentide/issues/5244)). A word such as `"*a b*"` with a no-break space between the two was taken apart there. Splunk looks for the text as it is.

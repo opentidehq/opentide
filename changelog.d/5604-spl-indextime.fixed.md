@@ -1,1 +1,0 @@
-- **`opentide explain query` no longer reads a Splunk event's `_indextime` after the search took it away** ([#5604](https://github.com/opentidehq/opentide/issues/5604)). After `fields - _indextime` or a `rename` of it, the field is not there.

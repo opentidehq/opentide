@@ -1,6 +1,0 @@
-- **An exclusion's filter on an Elastic rule takes away exactly the events it describes** ([#5252](https://github.com/opentidehq/opentide/issues/5252)). The filters and the Falco exceptions that deploy writes beside a query are now proved, and what the proof found is fixed. `opentide explain query` shows the changed conditions.
-  - A `term` with a `*` in it, or a `wildcard` that ignores case, on a `constant_keyword` field.
-  - A `term` of `true` or `false` that ignores case, on a field of unknown mapping.
-  - A `term` of several words, or of a capital letter, on a field that is cut into words.
-  - Numbers, addresses and dates on a typed field, which the index reads its own way and now answers.
-  - A field the event has no column for (`_id`), an empty `should`, and an empty pattern.

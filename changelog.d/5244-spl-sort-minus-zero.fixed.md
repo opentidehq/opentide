@@ -1,1 +1,0 @@
-- **SPL's `sort` by texts that start with `-00x`** no longer puts them in a wrong place beside a text that starts with no number, such as `-:` or `/` ([#5244](https://github.com/opentidehq/opentide/issues/5244)): Splunk's order goes in a circle there, so the module says that the order is not known.

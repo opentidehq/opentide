@@ -1,1 +1,0 @@
-- **An explained KQL `datetime_add` of more than about 292 years stays as written** ([#5243](https://github.com/opentidehq/opentide/issues/5243)). The length was cut short at that, so the time it gave was wrong.

@@ -1,1 +1,0 @@
-- **`opentide explain query` reads SPL's `rename a as b, a as a` as Splunk does** ([#5244](https://github.com/opentidehq/opentide/issues/5244)). Of two pairs with one old name the later counts, also where it changes nothing: `a` stays, where it was moved to `b`.

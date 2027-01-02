@@ -1,1 +1,0 @@
-- **`opentide explain query` leaves SPL's `fillnull` of a time to Splunk** ([#5244](https://github.com/opentidehq/opentide/issues/5244)). A `fillnull` that names `_time` or a column of times, such as `max(_time) as last`, is a box: Splunk gives no time to an event that lacks one, and the translation did.

@@ -1,4 +1,0 @@
-#### `opentide-lower`
-- **KQL: `toscalar` takes the first row of a sorted table.** `toscalar(T | sort by n desc)` gave the value of any row, because the sort was left out. The order is now also kept where the rows go through `as`, `invoke`, `mv-apply` or the parameter of a function, so that `take` after them takes the right rows ([#6164](https://github.com/opentidehq/opentide/issues/6164)).
-- **KQL: `toscalar(U)` reads the `let` named `U`**, also where a column of the rows has that name ([#6165](https://github.com/opentidehq/opentide/issues/6165)).
-- **KQL: `project-reorder` says which column of a table is its first.** `toscalar(T | project-reorder n)` and `x in (T | project-reorder n)` read the column that was first before it. Patterns and `asc`, `desc`, `granny-asc` and `granny-desc` are read too ([#6169](https://github.com/opentidehq/opentide/issues/6169)).

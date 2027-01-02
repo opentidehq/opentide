@@ -1,1 +1,0 @@
-- **ES|QL's `INLINE STATS` keeps the order of a `SORT` before it** ([#6125](https://github.com/opentidehq/opentide/issues/6125)). In `SORT id DESC | INLINE STATS c = COUNT(*) BY k | LIMIT 2` the `SORT` was dropped, so the `LIMIT` took any two rows. It now takes the first two of the order, as Elasticsearch does.

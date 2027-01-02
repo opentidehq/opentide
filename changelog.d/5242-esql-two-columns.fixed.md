@@ -1,1 +1,0 @@
-- **ES|QL tells apart columns whose names differ in letter case** ([#5242](https://github.com/opentidehq/opentide/issues/5242)). `Foo == 1 AND foo == 2` could never match, and beside `STATS` aggregates a key could be read from the other column.

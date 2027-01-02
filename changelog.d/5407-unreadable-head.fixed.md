@@ -1,1 +1,0 @@
-- **`--changed` fails on a checkout it cannot read** ([#5407](https://github.com/opentidehq/opentide/issues/5407)). `validate query`, `lint`, `backtest` and `deploy` could pass with "HEAD names no commit yet" and check or deploy nothing when the commit was there but did not read. A SHA-256 or reftable repository is refused by name. Since 1.0.0.

@@ -1,2 +1,0 @@
-- **`opentide explain query` gives no row where SPL's `stats` has no value** ([#6061](https://github.com/opentidehq/opentide/issues/6061)). Without `by` and without a count, `stats`, `chart` and `tstats` gave a row of nothing.
-- **SPL's `percent` of `top` and `rare` is right where a `by` field has several values** ([#6061](https://github.com/opentidehq/opentide/issues/6061)). The total counts an event once for each value of the `by` field.

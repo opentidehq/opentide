@@ -1,2 +1,0 @@
-- **KQL: two lists of one name in `mv-expand` and `mv-apply` get Kusto's names** ([#6110](https://github.com/opentidehq/opentide/issues/6110)). `mv-expand x=a, x=b` now gives `x` and `x1`, as in Sentinel and Defender, where both lists wrote `x` before. Where the table has a column `x`, `mv-expand` still writes it, with the last list. Two lists with no name are `Column1` and `Column2`.
-- **`mv-apply` of two lists of one name is evaluated** ([#6110](https://github.com/opentidehq/opentide/issues/6110)). It was a part of the query that opentide did not evaluate.

@@ -1,1 +1,0 @@
-- **CQL joins with an impossible limit**: `opentide explain query` no longer states a result for `join()`, `selfJoin()`, `match()` or `readFile()` asked for no rows, or for more than CrowdStrike's page allows (such as `join(limit=200001)` or `match(nrows=501)`). It reports the call as one it can't translate. ([#5245](https://github.com/opentidehq/opentide/issues/5245))

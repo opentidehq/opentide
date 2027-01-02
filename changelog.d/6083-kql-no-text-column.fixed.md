@@ -1,1 +1,0 @@
-- **`opentide explain query` reads `* !has "word"` as Kusto does where no column holds text** ([#6083](https://github.com/opentidehq/opentide/issues/6083)). It is false for every row of such a table, where it was true. A `real` column is now also found by a number with an exponent, a comma or a closing point, such as `* has "1e5"`.

@@ -1,1 +1,0 @@
-- **`opentide explain query` reads SPL's `fields` as Splunk does** ([#5244](https://github.com/opentidehq/opentide/issues/5244)). `fields host` keeps `_indextime` and every other field whose name begins with `_`, which were dropped, and a pattern such as `fields user*` or `table src*` is translated where the fields of the events are not listed.

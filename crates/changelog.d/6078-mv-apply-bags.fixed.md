@@ -1,2 +1,0 @@
-#### `opentide-lower`
-- **KQL: a column keeps its lists up to the `mv-expand` or `mv-apply` that reads them.** After an earlier expansion, `iff`, `coalesce`, `take_any`, `arg_max`, `summarize`, `join`, `lookup`, `union` or a `let`, a bag gave one row or none and a list of one list gave a row for each element of the inner one ([#6078](https://github.com/opentidehq/opentide/issues/6078)). The modules of those queries read such a column with the new `held` term.

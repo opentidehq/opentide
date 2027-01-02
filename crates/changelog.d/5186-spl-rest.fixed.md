@@ -1,3 +1,0 @@
-#### `opentide-spl`
-- **`parse` takes more of what Splunk takes** ([#5186](https://github.com/opentidehq/opentide/issues/5186)): a dataset as a `join`'s source, commas and macros in the lookups, calls as fields of `join`, `lookup` and `foreach`, and one assignment in `fieldformat`. `metasearch` and `inputcsv`'s `where` are read as a search.
-- **`analyze` reports more of what Splunk refuses** ([#5186](https://github.com/opentidehq/opentide/issues/5186)): `foreach mode=json_array` with no field, a `fieldformat` that is not one assignment, `metasearch AND`, and a `transaction` filter's `eval(...)` that is no condition.

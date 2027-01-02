@@ -1,5 +1,0 @@
-- **`opentide explain query` computes SPL's `replace` in `eval` and `where` as Splunk does** ([#5244](https://github.com/opentidehq/opentide/issues/5244)). Measured on Splunk Enterprise 10.6.1:
-  - A group that the pattern does not have stays as written: `replace("abc","(b)","\2")` is `a\2c`. It was nothing.
-  - `\12` is the twelfth group, and `\\` is one backslash.
-  - A number in which nothing is found stays a number, so `isnum(replace(n,"x",""))` is true of it.
-  - A pattern whose matches Splunk looks for anew behind each one, such as `\bx` or `x*`, is asked of Splunk. It gave another text for some events. So are `$` alone, a pattern that only looks ahead (`(?=b)`) and one with `(?m)`.

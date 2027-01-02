@@ -1,2 +1,0 @@
-#### `opentide-lower`
-- **A YARA-L call with an argument more than its function takes is a box with all of its arguments.** `timestamp.get_hour($e.metadata.event_timestamp.seconds, "UTC", $e.target.hostname)`, the other `timestamp.get_*` functions, `math.round(x, 2, y)` and `cast.as_string(x, "d", y)` lowered the call of the arguments the page names and dropped the last one without a word, so a field that the answer depends on was not read ([#5453](https://github.com/opentidehq/opentide/issues/5453)).

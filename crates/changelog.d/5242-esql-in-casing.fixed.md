@@ -1,2 +1,0 @@
-#### `opentide-lower`
-- **ES|QL: `IN` of one value beside `TO_LOWER` or `TO_UPPER` is compared as Elasticsearch compares it** ([#5242](https://github.com/opentidehq/opentide/issues/5242)). `WHERE "k" IN (TO_LOWER(s))` and `WHERE TO_LOWER(s) IN (CONCAT("", "k"))` kept a row whose `s` is the Kelvin sign (U+212A); Elasticsearch, which compares with the letter case of ASCII ignored and does not compute the call, does not. Such an `IN` is now read as `==` of the same sides is, and an `IN` of tuples against a query asks the engine as a box that depends on its arguments alone.

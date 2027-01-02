@@ -1,1 +1,0 @@
-- **KQL's `bin`, `ago` and `now` answer as Kusto does in three more cases**: `bin` of an `int` by a whole number is a `long`, `bin` of a span by a width below zero, which Kusto rounds up, is no longer given as null, and `ago(timespan(null))` and `now(timespan(null))` are the time of the run ([#5243](https://github.com/opentidehq/opentide/issues/5243)).

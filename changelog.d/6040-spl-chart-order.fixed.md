@@ -1,1 +1,0 @@
-- **`opentide explain query` keeps the order of SPL's `chart` by one field** ([#6040](https://github.com/opentidehq/opentide/issues/6040)). `head`, `tail` and `reverse` after it pick the rows that Splunk picks.

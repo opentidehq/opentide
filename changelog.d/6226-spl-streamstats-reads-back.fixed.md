@@ -1,1 +1,0 @@
-- **SPL's `streamstats current=f` that overwrites a field it reads is given as not known** ([#6226](https://github.com/opentidehq/opentide/issues/6226)). Splunk reads there what it has just written: `current=f sum(n) as n` of 1 to 5 is 1, 1, 2, 4, 8.

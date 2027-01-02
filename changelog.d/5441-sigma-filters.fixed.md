@@ -1,1 +1,0 @@
-- **Sigma filters reach the rules they name** ([#5441](https://github.com/opentidehq/opentide/issues/5441)). `explain query` did not apply a filter, or a correlation, that writes a rule's id in upper case or without hyphens. A filter with several conditions, which Sigma does not define, is now shown as open.

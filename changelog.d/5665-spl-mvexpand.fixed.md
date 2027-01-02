@@ -1,1 +1,0 @@
-- **`opentide explain query` drops a Splunk row whose `makemv` leaves no value at a later `mvexpand`, as Splunk does** ([#5665](https://github.com/opentidehq/opentide/issues/5665)). A row without the field stays.

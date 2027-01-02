@@ -1,2 +1,0 @@
-#### `opentide-spl`
-- **Four kinds of valid Splunk searches are no longer refused** ([#5653](https://github.com/opentidehq/opentide/issues/5653)): a `+` before a text or a condition (`where a=+"x"`); a number beside a text in quotes in the condition of `streamstats`' `reset_before` and `reset_after` (`reset_after=(1="x")`); a name for two results, or a field grouped by twice, with `tstats prestats=t`; and a name with a value given twice in `sort` (`sort a=1 a=1 b`), which is a key there. Splunk 10.6.1 takes them. They were `spl_type_mismatch` and `spl_command_arguments`.

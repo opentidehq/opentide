@@ -1,1 +1,0 @@
-- **`opentide explain query` reads `rex` into a field that the event already has as Splunk does** ([#5665](https://github.com/opentidehq/opentide/issues/5665)). A match writes over the old value, so `stats by` counts the event once. Where the field that `rex` reads has several values, the matches are added to the old value.

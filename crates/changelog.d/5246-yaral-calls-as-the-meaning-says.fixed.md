@@ -1,3 +1,0 @@
-#### `opentide-lower`
-- **A YARA-L call that has no value is the box `yaral` of the whole call, as the meaning says.** A function the profile does not know, a call with a named argument, a word or `*` beside a function that takes none, `nocase` after a function but `re.regex`, and a time zone that the page refuses (`PST`, `EST`, a name without an area) were boxes named after the function, or, for `nocase`, were lowered with a letter case the pages do not give ([#5246](https://github.com/opentidehq/opentide/issues/5246)).
-- **`timestamp.get_*` and `timestamp.as_unix_seconds` use `GMT` where the call names no zone, as the page says, and a first argument that is no whole number is the box.** The default was `UTC`, which semantics reads differently from `GMT`.

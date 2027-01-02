@@ -21,7 +21,7 @@ opentide reads the query languages themselves. A mistake shows up on your machin
 ## Get started
 
 ```bash
-pip install opentide==1.5.2
+pip install opentide==1.6.0
 opentide setup          # a detection repository: your platforms, CI, editor and agent
 opentide validate       # check every object and every query, offline
 ```
