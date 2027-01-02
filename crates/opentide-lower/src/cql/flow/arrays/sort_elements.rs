@@ -12,7 +12,7 @@ use super::split_nodes::lemma_cell;
 #[cfg(verus_keep_ghost)]
 use crate::cql::stages::Asked;
 #[cfg(verus_keep_ghost)]
-use crate::cql::stages::rows::{ReadAs, folded, stand};
+use crate::cql::stages::rows::{ReadAs, arranged, folded, stand};
 #[cfg(verus_keep_ghost)]
 use crate::told::expanded::{
     Opening, cell, lemma_count, lemma_expand_tells, lemma_row_is, lists_of, rows_of, spread,
@@ -211,6 +211,80 @@ pub(in crate::cql) proof fn lemma_elements_table(
     }
 }
 
+/// One item for each of `n` rows: no row has two.
+pub(in crate::cql) open spec fn each_once(out: Seq<Item>, n: nat) -> bool {
+    &&& out.len() == n
+    &&& forall|i: int, j: int| 0 <= i < j < n ==> (#[trigger] out[i]).row != (#[trigger] out[j]).row
+}
+
+/// The values of items that are sorted by [`text_key`] are the elements in an order that
+/// `array:sort()` of texts allows.
+#[verifier::spinoff_prover]
+pub(in crate::cql) proof fn lemma_text_arranged(
+    q: Asked,
+    order: Seq<By>,
+    descending: bool,
+    items: Seq<Value>,
+    rows: Table,
+    each: Text,
+    value: spec_fn(Record) -> Value,
+    by: spec_fn(Record) -> Seq<Value>,
+    out: Seq<Item>,
+)
+    requires
+        order.len() == 1,
+        order[0].missing is Last,
+        order[0].dir is Desc <==> descending,
+        rows.len() == items.len(),
+        forall|i: int|
+            0 <= i < items.len() ==> value_at((#[trigger] rows[i]).row, each) == one(items[i]),
+        forall|i: int| 0 <= i < items.len() ==> one(#[trigger] items[i]) == items[i],
+        forall|row: Record| #[trigger] value(row) == value_at(row, each),
+        forall|row: Record| #[trigger] by(row) == seq![text_key(q, one(value_at(row, each)))],
+        are_sorted(order, rows, every(rows.len()), value, by, out),
+        each_once(out, items.len()),
+    ensures
+        ({
+            let turn = out.map_values(|i: Item| i.row);
+            let sorted = Seq::new(items.len(), |i: int| items[turn[i]]);
+            &&& is_order(turn, items.len())
+            &&& out.map_values(|i: Item| i.value) == sorted
+            &&& arranged(q, sorted, false, descending)
+        }),
+{
+    hide(places);
+    hide(stand);
+    let turn = out.map_values(|i: Item| i.row);
+    let sorted = Seq::new(items.len(), |i: int| items[turn[i]]);
+    let n = items.len();
+    assert forall|k: int| 0 <= k < n implies {
+        let r = (#[trigger] out[k]).row;
+        &&& 0 <= r < n
+        &&& out[k].value == items[r]
+        &&& out[k].place == as_keys(seq![text_key(q, items[r])])
+    } by {
+        assert(out[k] == item_of(rows, value, by, out[k].row));
+        let r = out[k].row;
+        assert(every(rows.len()).contains(r));
+        assert(value(rows[r].row) == value_at(rows[r].row, each));
+        assert(by(rows[r].row) == seq![text_key(q, one(value_at(rows[r].row, each)))]);
+        assert(one(items[r]) == items[r]);
+    }
+    assert(out.map_values(|i: Item| i.value) =~= sorted);
+    assert forall|i: int, j: int| 0 <= i < j < sorted.len() implies !(stand(
+        q,
+        ReadAs::Text,
+        !descending,
+        false,
+        false,
+        #[trigger] sorted[i],
+        #[trigger] sorted[j],
+    ) is After) by {
+        lemma_text_order(q, order, descending, sorted[i], sorted[j]);
+        assert(!(places(order, out[i].place, out[j].place, order.len()) is After));
+    }
+}
+
 /// What a text sort orders an element by: its letters without case, and no value for none.
 pub(in crate::cql) open spec fn text_key(q: Asked, x: Value) -> Value {
     if x is Missing {
@@ -275,8 +349,14 @@ pub(in crate::cql) proof fn lemma_sorted_list(
         forall|k: int| 0 <= k < members.len() ==> good(table[#[trigger] members[k]].row),
     ensures
         a.order matches Some(means::Choice::Set(keys)) && exists|out| #[trigger]
-            are_sorted(opentide_semantics::meaning::by(w, keys), table, members, value, by, out)
-                && values_in_turn(
+            each_once(out, members.len()) && are_sorted(
+                opentide_semantics::meaning::by(w, keys),
+                table,
+                members,
+                value,
+                by,
+                out,
+            ) && values_in_turn(
                 w.env,
                 opentide_semantics::meaning::agg(w, a),
                 table,
@@ -323,6 +403,7 @@ pub(in crate::cql) proof fn lemma_sorted_list(
     }
     lemma_items_sorted(order, table, members, read, value, by);
     let out = opentide_semantics::function::sorted(read.map_values(of), item_order(order));
+    assert(each_once(out, members.len()));
     assert(are_sorted(order, table, members, value, by, out));
 }
 
@@ -379,7 +460,8 @@ pub(in crate::cql) proof fn lemma_sorted_group(
                 value,
                 by,
                 out,
-            ) && (table(w, p, at) matches Ok(got) && got.len() == 1 && got[0].row == row_said(
+            ) && each_once(out, rows.len()) && (table(w, p, at) matches Ok(got) && got.len() == 1
+                && got[0].row == row_said(
                 aggs,
                 seq![
                     listed_said(
@@ -403,9 +485,14 @@ pub(in crate::cql) proof fn lemma_sorted_group(
         lemma_sorted_list(w, a, rows, members, turn, here, value, by, good);
         let out = choose|out| #[trigger]
             are_sorted(opentide_semantics::meaning::by(w, keys), rows, members, value, by, out)
-                && values_in_turn(w.env, made, rows, members, turn, here) == Ok::<Seq<Value>, Stop>(
-                out.map_values(|i: Item| i.value),
-            );
+                && each_once(out, members.len()) && values_in_turn(
+                w.env,
+                made,
+                rows,
+                members,
+                turn,
+                here,
+            ) == Ok::<Seq<Value>, Stop>(out.map_values(|i: Item| i.value));
         let said = listed_said(made.agg, out.map_values(|i: Item| i.value));
         assert(opentide_semantics::aggregate::aggregate(
             w.env,
@@ -563,6 +650,7 @@ pub(in crate::cql) proof fn lemma_sorted_term(
                     by,
                     out,
                 )
+                &&& each_once(out, items.len())
                 &&& term(w, x, at) == Ok::<Value, Stop>(
                     one(
                         column(
