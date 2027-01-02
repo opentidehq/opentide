@@ -1,0 +1,1 @@
+- **SPL's `sort ip(…)` knows the addresses that Splunk does** ([#6265](https://github.com/opentidehq/opentide/issues/6265)): also those of six numbers (`5.0.1.2.3.4`), and one with a plus or a blank before it. They stood behind the others, among the texts.

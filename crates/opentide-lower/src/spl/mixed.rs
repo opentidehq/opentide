@@ -43,6 +43,11 @@ pub(in crate::spl) const HEX: &str = r"^[\t-\r ]*([+-]?)0[xX]([0-9a-fA-F]+)";
 #[verus_verify]
 pub(in crate::spl) const ADDRESS: &str = r"^(\d+)\.(\d+)\.(\d+)\.(\d+)\z";
 
+/// An address as `sort ip(…)` takes one: of four numbers or of six, each with a plus or none, and
+/// blanks before the first. Splunk 10.6.1: one of five, seven or eight is a text to it.
+const ADDRESS_OF_IP: &str =
+    r"^[\t-\r ]*\+?(\d+)\.\+?(\d+)\.\+?(\d+)\.\+?(\d+)(?:\.\+?(\d+)\.\+?(\d+))?\z";
+
 /// A whole number as it is mostly written, or no text at all: they go together with every other.
 #[verus_verify]
 pub(in crate::spl) const PLAIN: &str = r"^(?:0|-?[1-9]\d*)?\z";
@@ -52,7 +57,7 @@ pub(in crate::spl) const PLAIN: &str = r"^(?:0|-?[1-9]\d*)?\z";
 pub(in crate::spl) const LONG_HEX: &str = r"^[\t-\r ]*[+-]?0[xX]0*[1-9a-fA-F][0-9a-fA-F]{13}";
 
 /// The least whole number beside which another is the same double: 2^53.
-const LEAST_LONG: i64 = 0x20_0000_0000_0000;
+pub(super) const LEAST_LONG: i64 = 0x20_0000_0000_0000;
 
 /// Digits and nothing else.
 #[verus_verify]
@@ -354,12 +359,20 @@ fn numeric(of: &Term) -> [Term; 3] {
     [place, size, text]
 }
 
-/// The keys of `sort ip(…)`: the addresses by their numbers, and then the others by the text.
+/// The keys of `sort ip(…)`: the addresses by their numbers, of which the shorter of two that begin
+/// alike is first, and then the others by the text.
 // unproved(pending #5244)
 fn by_address(of: &Term) -> [Term; 2] {
+    let is_one = || matches(of.again(), ADDRESS_OF_IP);
+    let numbers = |upto: u32| {
+        let all = (1..=upto).map(|group| number(part(of, ADDRESS_OF_IP, group)));
+        Term::call("list", all.collect())
+    };
+    let six = Predicate::present(part(of, ADDRESS_OF_IP, 5));
+    let all = Term::choose(vec![(six, numbers(6)), (is_one(), numbers(4))], None);
     let none = Term::constant(Constant::Missing);
-    let text = Term::choose(vec![(matches(of.again(), ADDRESS), none)], Some(of.again()));
-    [address(of), text]
+    let text = Term::choose(vec![(is_one(), none)], Some(of.again()));
+    [all, text]
 }
 
 /// A column that is looked at as a whole before it is put in order.
