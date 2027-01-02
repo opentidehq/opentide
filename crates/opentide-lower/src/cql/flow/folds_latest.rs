@@ -303,10 +303,7 @@ pub open spec fn last_in_order(
             Value,
             opentide_semantics::env::Stop,
         >(value(table[i].row))
-    &&& a.order matches Some(order) && order.len() == 1 && forall|
-        at: Scope,
-        i: int,
-    |
+    &&& a.order matches Some(order) && order.len() == 1 && forall|at: Scope, i: int|
         #![trigger (order[0].term)(at), table[i]]
         0 <= i < table.len() && at.row == table[i].row ==> (order[0].term)(at) == Ok::<
             Value,
@@ -504,7 +501,7 @@ proof fn lemma_present_last(s: Seq<Value>)
 }
 
 /// The rows in an order that the engine picks are those rows.
-proof fn lemma_picked_rows(order: Seq<int>, rows: Seq<int>, n: nat)
+pub(super) proof fn lemma_picked_rows(order: Seq<int>, rows: Seq<int>, n: nat)
     requires
         is_order(order, n),
         forall|k: int| 0 <= k < rows.len() ==> 0 <= #[trigger] rows[k] < n,

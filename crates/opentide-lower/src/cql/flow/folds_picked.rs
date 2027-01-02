@@ -36,7 +36,7 @@ use super::columns::{lemma_field_settled, settled};
 #[cfg(verus_keep_ghost)]
 use super::super::stages::read::aggregates::plain_in;
 #[cfg(verus_keep_ghost)]
-use super::folds::Said;
+use super::folds::{Said, says_at, says_of};
 #[cfg(verus_keep_ghost)]
 use super::folds_extreme::lemma_number_key_shape;
 #[cfg(verus_keep_ghost)]
@@ -45,7 +45,7 @@ use super::folds_latest_said::lemma_says_there;
 use super::sort_reads::reads_as;
 #[cfg(verus_keep_ghost)]
 use super::folds_latest::{
-    by_rows, height, last_in_order, lemma_greatest, taken_row,
+    by_rows, height, last_in_order, lemma_greatest, lemma_picked_rows, taken_row,
 };
 #[cfg(verus_keep_ghost)]
 use super::sort_page::lemma_numbers;
@@ -451,10 +451,9 @@ proof fn lemma_picked_aggregate(
         );
     let get = |k: Text| opentide_semantics::canonical::get(j, k);
     assert forall|k: Text|
-        k != "at"@ && k != "via"@ && k != "written"@ implies #[trigger] opentide_semantics::canonical::get(
-        j,
-        k,
-    ) == if k == "where"@ {
+        k != "at"@ && k != "via"@ && k
+            != "written"@ implies #[trigger] opentide_semantics::canonical::get(j, k) == if k
+        == "where"@ {
         Some(meets.formal())
     } else if k == "skip_missing"@ {
         Some(formal::Json::Bool(false))
@@ -480,7 +479,6 @@ proof fn lemma_picked_aggregate(
     assert(opentide_semantics::canonical::get(j, "name"@) == Some(formal::Json::Str(column)));
     reveal(opentide_semantics::form::agg);
 }
-
 
 /// Every row number that passes stands once among those that pass, and no other.
 proof fn lemma_as_ordered_those(order: Seq<int>, n: nat, pass: spec_fn(int) -> bool)
@@ -573,8 +571,9 @@ proof fn lemma_those_are(n: nat, pass: spec_fn(int) -> bool)
         assert(every(n).last() == n - 1);
         let front = those_that(every(less), pass);
         let all = those_that(every(n), pass);
-        assert forall|k: int| #![trigger all[k]] 0 <= k < all.len() implies 0 <= all[k] < n
-            && pass(all[k]) by {
+        assert forall|k: int| #![trigger all[k]] 0 <= k < all.len() implies 0 <= all[k] < n && pass(
+            all[k],
+        ) by {
             if k < front.len() {
                 assert(all[k] == front[k]);
             }
@@ -650,10 +649,9 @@ proof fn lemma_each_kept(
                 },
             ),
     ensures
-        opentide_semantics::env::each_row(n, each) == Ok::<
-            Seq<int>,
-            opentide_semantics::env::Stop,
-        >(those_that(every(n), pass)),
+        opentide_semantics::env::each_row(n, each) == Ok::<Seq<int>, opentide_semantics::env::Stop>(
+            those_that(every(n), pass),
+        ),
     decreases n,
 {
     reveal_with_fuel(opentide_semantics::env::each_row, 2);
@@ -886,11 +884,15 @@ proof fn lemma_picked_made(
     let y = said[0].by;
     assert forall|here: Scope|
         #![trigger crate::cql::flow::sound(g0, s.query, s.cols, here.row)]
-        crate::cql::flow::sound(g0, s.query, s.cols, here.row) implies opentide_semantics::meaning::term(
-        w,
-        y,
-        here,
-    ) == Ok::<Value, opentide_semantics::env::Stop>(number(here.row)) by {
+        crate::cql::flow::sound(
+            g0,
+            s.query,
+            s.cols,
+            here.row,
+        ) implies opentide_semantics::meaning::term(w, y, here) == Ok::<
+        Value,
+        opentide_semantics::env::Stop,
+    >(number(here.row)) by {
         assert(worth(w, key_term, here, number(here.row)));
         assert(crate::told::gives(w, y, here, number(here.row)));
         reveal(crate::told::gives);
@@ -911,10 +913,8 @@ proof fn lemma_picked_made(
         assert(made.order matches Some(o) && o.len() == 1);
         assert forall|here: Scope, i: int|
             #![trigger (made.of->Some_0)(here), table[i]]
-            0 <= i < table.len() && here.row == table[i].row implies (made.of->Some_0)(here) == Ok::<
-            Value,
-            opentide_semantics::env::Stop,
-        >(value(table[i].row)) by {}
+            0 <= i < table.len() && here.row == table[i].row implies (made.of->Some_0)(here)
+            == Ok::<Value, opentide_semantics::env::Stop>(value(table[i].row)) by {}
         assert forall|here: Scope, i: int|
             #![trigger ((made.order->Some_0)[0].term)(here), table[i]]
             0 <= i < table.len() && here.row == table[i].row implies ((made.order->Some_0)[0].term)(
@@ -1019,8 +1019,25 @@ proof fn lemma_picked_value(
     hide(has_plans);
     let g0 = ground(w);
     let n = table.len();
-    lemma_picked_made(names, s, j, base, column, f, by, of, key_term, keys_written, written, meets,
-        greatest, w, a, table, at);
+    lemma_picked_made(
+        names,
+        s,
+        j,
+        base,
+        column,
+        f,
+        by,
+        of,
+        key_term,
+        keys_written,
+        written,
+        meets,
+        greatest,
+        w,
+        a,
+        table,
+        at,
+    );
     let made = opentide_semantics::meaning::agg(w, a);
     let by_order = made.order->Some_0;
     let own = opentide_semantics::aggregate::own_scope(a, group_own(at));
@@ -1075,7 +1092,14 @@ pub open spec fn exact_of(
 
 /// What the events read in an order of the rows have in the two columns.
 #[verifier::spinoff_prover]
-proof fn lemma_events_read(g: Ground, s: Shape, table: Table, rows_read: Seq<int>, f: Text, by: Text)
+proof fn lemma_events_read(
+    g: Ground,
+    s: Shape,
+    table: Table,
+    rows_read: Seq<int>,
+    f: Text,
+    by: Text,
+)
     requires
         f.len() > 0,
         by.len() > 0,
@@ -1153,10 +1177,11 @@ proof fn lemma_picked_read(
         #![trigger rows_read[i], rows_read[k]]
         0 <= i < rows_read.len() && 0 <= k < rows_read.len() && pass(rows_read[i]) && pass(
             rows_read[k],
-        ) implies (by_rows(by_order, table, number)(rows_read[i], rows_read[k]) is After <==> height(
-        number_of(read[i](by)),
+        ) implies (by_rows(by_order, table, number)(rows_read[i], rows_read[k]) is After
+        <==> height(number_of(read[i](by)), greatest) > height(
+        number_of(read[k](by)),
         greatest,
-    ) > height(number_of(read[k](by)), greatest)) by {
+    )) by {
         let (x, y) = (read[i](by), read[k](by));
         assert(plain(x) && plain(y));
         lemma_numbers(x);
@@ -1220,6 +1245,279 @@ proof fn lemma_picked_says(
         let p = taken_at(read, by, greatest);
         if p >= 0 {
             assert(read[p](f) == value(table[rows_read[p]].row));
+        }
+    }
+}
+
+/// A value that the last of the passing rows has, sorted from the order the engine picks, is
+/// what the event taken has, of the events in the order the aggregates read them.
+#[verifier::spinoff_prover]
+proof fn lemma_picked_view(
+    e: Env,
+    g0: Ground,
+    s: Shape,
+    table: Table,
+    at: Scope,
+    by: Text,
+    f: Text,
+    greatest: bool,
+    by_order: Seq<opentide_semantics::keys::By>,
+    v: Value,
+)
+    requires
+        f.len() > 0,
+        by.len() > 0,
+        forall|i: int| 0 <= i < table.len() ==> fit(g0, s, (#[trigger] table[i]).row),
+        by_order.len() == 1,
+        by_order[0].dir is Asc <==> greatest,
+        by_order[0].missing is First,
+        settled(v),
+        one_string(v),
+        ({
+            let n = table.len();
+            let passed = those_that(every(n), numbered(table, g0, s, by));
+            let pick = taken_row(
+                by_order,
+                table,
+                as_ordered(picked(e, group_at(at).site, n), passed),
+                number_at(g0, s, by),
+            );
+            if passed.len() == 0 {
+                v is Missing
+            } else {
+                v == field_at(g0, s, f)(table[pick].row)
+            }
+        }),
+    ensures
+        says_taken(by, greatest, f)(e, arranged(events(g0, s, table), read_order(e, table, at)), v),
+{
+    hide(crate::cql::meaning::field);
+    hide(crate::cql::flow::sound);
+    hide(taken_at);
+    hide(fit);
+    hide(those_that);
+    hide(taken_row);
+    hide(opentide_semantics::keys::as_ordered);
+    hide(picked);
+    hide(number_key);
+    let n = table.len();
+    let value = field_at(g0, s, f);
+    let number = number_at(g0, s, by);
+    let pass = numbered(table, g0, s, by);
+    let turn = group_at(at).site;
+    let passed = those_that(every(n), pass);
+    // The events read, in the order of the rows.
+    let order = picked(e, turn, n);
+    assert(is_order(order, n)) by {
+        reveal(picked);
+        assert(is_order(Seq::new(n, |i: int| i), n));
+    }
+    let rows_read = read_order(e, table, at);
+    assert(rows_read == as_ordered(order, every(n))) by {
+        reveal(opentide_semantics::keys::in_picked_order);
+    }
+    lemma_read_order(e, table, at);
+    crate::told::lemma_is_order(order, n);
+    lemma_as_ordered_those(order, n, pass);
+    let read = arranged(events(g0, s, table), rows_read);
+    lemma_events_read(g0, s, table, rows_read, f, by);
+    assert forall|k: int| 0 <= k < rows_read.len() implies number(
+        table[#[trigger] rows_read[k]].row,
+    ) == number_key(read[k](by)) && (#[trigger] pass(rows_read[k]) <==> !(number(
+        table[rows_read[k]].row,
+    ) is Missing)) by {
+        assert(read[k](by) == field_at(g0, s, by)(table[rows_read[k]].row));
+    }
+    assert forall|k: int| 0 <= k < rows_read.len() implies (#[trigger] read[k])(f) == value(
+        table[rows_read[k]].row,
+    ) by {}
+    assert(those_that(rows_read, pass).len() == 0 <==> passed.len() == 0) by {
+        lemma_those_are(n, pass);
+        assert forall|k: int| 0 <= k < passed.len() implies 0 <= #[trigger] passed[k] < n by {
+            assert(passed[k] == those_that(every(n), pass)[k]);
+        }
+        lemma_picked_rows(order, passed, n);
+        let some = as_ordered(order, passed);
+        if some.len() > 0 {
+            assert(some.contains(some[0]));
+        }
+        if passed.len() > 0 {
+            assert(passed.contains(passed[0]));
+            assert(some.contains(passed[0]));
+        }
+        assert(rows_read == as_ordered(order, every(n)));
+        assert(those_that(rows_read, pass) == some);
+    }
+    lemma_picked_says(e, rows_read, read, by, f, greatest, by_order, table, number, pass, value, v);
+}
+
+/// One reading of the aggregate over all rows of a table gives a value that the event taken
+/// has, of those events in the order the aggregates read them.
+#[verifier::spinoff_prover]
+proof fn lemma_picked_run(
+    names: Names,
+    s: Shape,
+    j: formal::Json,
+    base: formal::Json,
+    column: Text,
+    f: Text,
+    by: Text,
+    of: Term,
+    key_term: Term,
+    keys_written: OrderWritten,
+    written: Choice<OrderWritten>,
+    meets: Predicate,
+    greatest: bool,
+    w: World,
+    a: means::Aggregate,
+    table: Table,
+    at: Scope,
+)
+    requires
+        dressed(j, base),
+        picked_json(base, column, of, written, meets),
+        written.formal() == keys_written.formal(),
+        by_the_number(keys_written, key_term, greatest),
+        made_for(names, s, of, key_term, meets, by, f),
+        has_plans(w, names),
+        says_aggregate(j, a),
+        forall|i: int| 0 <= i < table.len() ==> fit(ground(w), s, (#[trigger] table[i]).row),
+    ensures
+        a.name == column,
+        opentide_semantics::aggregate::aggregate(
+            w.env,
+            opentide_semantics::meaning::agg(w, a),
+            table,
+            every(table.len()),
+            group_at(at).site,
+            group_own(at),
+        ) matches Ok(v) && says_taken(by, greatest, f)(
+            w.env,
+            arranged(events(ground(w), s, table), read_order(w.env, table, at)),
+            v,
+        ),
+{
+    hide(has_plans);
+    hide(crate::cql::meaning::field);
+    hide(crate::cql::flow::sound);
+    hide(opentide_semantics::aggregate::exact);
+    hide(those_that);
+    hide(taken_at);
+    hide(made_for);
+    hide(picked_json);
+    hide(by_the_number);
+    hide(fit);
+    let g0 = ground(w);
+    let n = table.len();
+    lemma_picked_made(
+        names,
+        s,
+        j,
+        base,
+        column,
+        f,
+        by,
+        of,
+        key_term,
+        keys_written,
+        written,
+        meets,
+        greatest,
+        w,
+        a,
+        table,
+        at,
+    );
+    let made = opentide_semantics::meaning::agg(w, a);
+    let by_order = made.order->Some_0;
+    let own = opentide_semantics::aggregate::own_scope(a, group_own(at));
+    let value = field_at(g0, s, f);
+    let number = number_at(g0, s, by);
+    let pass = numbered(table, g0, s, by);
+    let passed = those_that(every(n), pass);
+    lemma_picked_value(
+        names,
+        s,
+        j,
+        base,
+        column,
+        f,
+        by,
+        of,
+        key_term,
+        keys_written,
+        written,
+        meets,
+        greatest,
+        w,
+        a,
+        table,
+        at,
+    );
+    let turn = group_at(at).site;
+    let v = opentide_semantics::aggregate::exact(w.env, made, table, every(n), turn, own)->Ok_0.0;
+    assert(f.len() > 0 && by.len() > 0) by {
+        reveal(made_for);
+    }
+    lemma_picked_view(w.env, g0, s, table, at, by, f, greatest, by_order, v);
+    assert(opentide_semantics::aggregate::aggregate(
+        w.env,
+        made,
+        table,
+        every(n),
+        turn,
+        group_own(at),
+    ) == Ok::<Value, opentide_semantics::env::Stop>(v));
+}
+
+/// The aggregate says the value of its field that the event taken has, of all rows.
+pub proof fn lemma_says_taken(
+    names: Names,
+    s: Shape,
+    j: formal::Json,
+    base: formal::Json,
+    column: Text,
+    f: Text,
+    by: Text,
+    of: Term,
+    key_term: Term,
+    keys_written: OrderWritten,
+    written: Choice<OrderWritten>,
+    meets: Predicate,
+    greatest: bool,
+)
+    requires
+        dressed(j, base),
+        picked_json(base, column, of, written, meets),
+        written.formal() == keys_written.formal(),
+        by_the_number(keys_written, key_term, greatest),
+        made_for(names, s, of, key_term, meets, by, f),
+    ensures
+        says_of(names, s, j, column, says_taken(by, greatest, f)),
+{
+    assert forall|w: World, a: means::Aggregate, rows: Table, at: Scope| #[trigger]
+        says_at(names, s, j, column, says_taken(by, greatest, f), w, a, rows, at) by {
+        if has_plans(w, names) && says_aggregate(j, a) && (forall|i: int|
+            0 <= i < rows.len() ==> fit(ground(w), s, (#[trigger] rows[i]).row)) {
+            lemma_picked_run(
+                names,
+                s,
+                j,
+                base,
+                column,
+                f,
+                by,
+                of,
+                key_term,
+                keys_written,
+                written,
+                meets,
+                greatest,
+                w,
+                a,
+                rows,
+                at,
+            );
         }
     }
 }
