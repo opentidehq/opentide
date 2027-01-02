@@ -104,6 +104,8 @@ pub mod filled;
 #[cfg(verus_keep_ghost)]
 pub mod firsts;
 #[cfg(verus_keep_ghost)]
+pub mod firsts_of_one;
+#[cfg(verus_keep_ghost)]
 pub mod folded;
 #[cfg(verus_keep_ghost)]
 pub mod groups;

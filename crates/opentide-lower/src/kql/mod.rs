@@ -421,8 +421,8 @@ struct Ignored {
 enum Held {
     /// An argument.
     Value(Term, Type),
-    /// A table that is made already, and the order of its rows.
-    Rows(Plan, Columns, bool, Vec<(String, Dir, Place)>),
+    /// A table that is made already, the order of its rows, and the lists that its columns have.
+    Rows(Plan, Columns, bool, Vec<(String, Dir, Place)>, Copies),
 }
 
 /// What a `let` of a table became.

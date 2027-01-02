@@ -238,8 +238,9 @@ fn a_state_folder_that_changes_between_two_reads_is_no_failure() {
     const UUID: &str = "00000000-0000-4000-8000-000000000001";
     const OTHER: &str = "00000000-0000-4000-8000-000000000002";
     let ws = Path::new("/ws");
-    let states = ws.join(".opentide/states/deployment");
-    let records = ws.join(".opentide/inflight/deployment");
+    // Joined name by name: a finding names a folder with the system's own separators.
+    let folder = |kind: &str| ws.join(".opentide").join(kind).join("deployment");
+    let (states, records) = (folder("states"), folder("inflight"));
     let tree = |folder: &Path, misses: usize, deleted: &str| {
         let inner = MemoryFs::new();
         let change = r#", "changes": {"sentinel_one": {"prod": [{"platform": "github", "number": 7, "url": "https://github.com/acme/rules/pull/7", "version": 1, "recorded_at": "2027-01-01T00:00:00+00:00"}]}}"#;
