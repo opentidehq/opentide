@@ -635,6 +635,33 @@ spec fn among_of(q: Asked, sought: Among) -> spec_fn(Value) -> bool {
     |v: Value| value_among(q, sought, v)
 }
 
+/// Two values that are one and the same once read as one are in one value of a list alike.
+proof fn lemma_member_alike(within: Within, a: Value, b: Value, of: Value, case: Case)
+    requires
+        one(a) == one(b),
+    ensures
+        member(within, a, of, case) == member(within, b, of, case),
+{
+}
+
+/// And among what is sought.
+#[verifier::spinoff_prover]
+proof fn lemma_among_alike(q: Asked, sought: Among, a: Value, b: Value)
+    requires
+        one(a) == one(b),
+    ensures
+        value_among(q, sought, a) == value_among(q, sought, b),
+{
+    hide(member);
+    if let Among::Rows(within, rows, nocase) = sought {
+        let case = letter_case(q, nocase);
+        assert forall|how: Within, of: Value| #[trigger]
+            member(how, a, of, case) == member(how, b, of, case) by {
+            lemma_member_alike(how, a, b, of, case);
+        }
+    }
+}
+
 /// A list of one value is among it where that value is.
 proof fn lemma_among_one(q: Asked, sought: Among)
     ensures
@@ -642,21 +669,11 @@ proof fn lemma_among_one(q: Asked, sought: Among)
             #![trigger among_of(q, sought)(a), among_of(q, sought)(b)]
             one(a) == one(b) ==> among_of(q, sought)(a) == among_of(q, sought)(b),
 {
+    hide(value_among);
     assert forall|a: Value, b: Value|
         #![trigger among_of(q, sought)(a), among_of(q, sought)(b)]
         one(a) == one(b) implies among_of(q, sought)(a) == among_of(q, sought)(b) by {
-        if let Among::Rows(within, rows, nocase) = sought {
-            let case = letter_case(q, nocase);
-            assert forall|of: Value| #[trigger]
-                member(within, a, of, case) == member(within, b, of, case) by {}
-            assert(found_among(q, within, a, rows.is, case) == found_among(
-                q,
-                within,
-                b,
-                rows.is,
-                case,
-            ));
-        }
+        lemma_among_alike(q, sought, a, b);
     }
 }
 

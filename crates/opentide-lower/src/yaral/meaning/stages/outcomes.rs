@@ -38,7 +38,7 @@ use super::reads::{is_table, parts_of, reached_by};
 #[cfg(verus_keep_ghost)]
 use crate::told::second;
 #[cfg(verus_keep_ghost)]
-use crate::yaral::meaning::asked::{Asked, From, Seen, Typing};
+use crate::yaral::meaning::asked::{Asked, From, Seen, untyped};
 #[cfg(verus_keep_ghost)]
 use crate::yaral::meaning::value;
 
@@ -225,7 +225,7 @@ pub open spec fn as_float(v: Value) -> Value {
 /// The values that are not zero, where a second argument says to ignore zeros.
 pub open spec fn zeros_left_out(values: Seq<Value>, ignore: bool) -> Seq<Value> {
     if ignore {
-        values.filter(|v: Value| !is_zero(v, Typing::Unknown))
+        values.filter(|v: Value| !is_zero(v, untyped()))
     } else {
         values
     }

@@ -15980,8 +15980,42 @@
   ],
   "environment": {
    "open": {
-    "yaral:uncatalogued_type": {
+    "yaral:uncatalogued_type:Collection.metadata.id": {
      "value": ""
+    }
+   }
+  }
+ },
+ {
+  "name": "each field that the schema does not have has a zero value of its own",
+  "query": "rule r {\n  events:\n    $e.metadata.first_unknown = \"\"\n    $e.metadata.second_unknown = 0\n  condition:\n    $e\n}",
+  "covers": [
+   "operator::="
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/expressions",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A"
+    }
+   },
+   {
+    "fields": {
+     "metadata.first_unknown": "x"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "yaral:uncatalogued_type:Metadata.first_unknown": {
+     "value": ""
+    },
+    "yaral:uncatalogued_type:Metadata.second_unknown": {
+     "value": 0
     }
    }
   }

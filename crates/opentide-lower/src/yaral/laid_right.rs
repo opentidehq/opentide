@@ -8,7 +8,7 @@
 //!
 //! Only ghost code: a normal build has none of it.
 use opentide_semantics::algebra::seqs::lemma_filter_has;
-use opentide_semantics::value::{Text, one};
+use opentide_semantics::value::Text;
 use opentide_yaral::reading::{Kind, Line, Part, Path, Query, Says};
 use vstd::prelude::*;
 
@@ -16,12 +16,12 @@ use super::Lowering;
 use super::fed::input_right;
 use super::fields::Raw;
 use super::laid::{Depths, copies_none, copying, goes_through, opens_for, read_through, unders};
-use super::meaning::asked::{From, Root, Step, Typing};
-use super::meaning::fields::{own_column, rootless, step_of, steps_of, takes_list, zero};
+use super::meaning::asked::{From, Root, Step};
+use super::meaning::fields::{own_column, rootless, step_of, steps_of, takes_list};
 use super::meaning::stages::copies::unnested;
 use super::meaning::stages::events::Ctx;
 use super::meaning::stages::reads::{Use, all_uses, match_by, parts_of, reading_parts};
-use super::own::{lemma_first_steps, names_only, repeated_at};
+use super::own::{lemma_first_steps, names_only, repeated_at, zeros_single};
 use super::parts::{children, lemma_preorder, preorder, preorders};
 use super::read_rows::Reads;
 use super::read_vars::{
@@ -383,7 +383,7 @@ pub(super) proof fn lemma_input_right(l: Lowering, ctx: Ctx, i: int, r: Reads)
         lists_plain(ctx.query),
         r.came is Events,
         r.q.env == r.world.env,
-        one(zero(r.q, Typing::Unknown)) == zero(r.q, Typing::Unknown),
+        zeros_single(r.q),
     ensures
         input_right(ctx, l.inputs@[i].var@, r),
 {

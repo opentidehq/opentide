@@ -18,7 +18,7 @@ use opentide_semantics::json as formal;
 use opentide_semantics::meaning::{World, reached, table, time_or_missing};
 use opentide_semantics::module as means;
 use opentide_semantics::nodes;
-use opentide_semantics::value::{Text, one};
+use opentide_semantics::value::Text;
 use opentide_semantics::words::Clock;
 use vstd::prelude::*;
 
@@ -33,8 +33,7 @@ use super::joins::{is_source_of, reads_table};
 use super::joint::own_rows;
 use super::laid::{copies_none, copying, laid_out, layout_of, message_at, opens_for, unders};
 use super::matched::{along, matched};
-use super::meaning::asked::Typing;
-use super::meaning::fields::{rootless, steps_of, zero};
+use super::meaning::fields::{rootless, steps_of};
 use super::meaning::stages::conditions::may_lack;
 use super::meaning::stages::copies::{Copy, groups_read, unnested};
 use super::meaning::stages::data::Source;
@@ -46,6 +45,7 @@ use super::members::{
     each_holds, lemma_events_rows, member_of, options_of, row_of_member, sifted_of, stands,
 };
 use super::node_rows::copied_plainly;
+use super::own::zeros_single;
 use super::paired::{Link, inputs_told, links_told, spine, vars_of};
 use super::read_rows::{
     Reads, bound_holds, bound_told, lemma_options, lemma_read_rows, reads_over, row_is,
@@ -242,7 +242,7 @@ pub(super) proof fn lemma_source_stored(
 pub(super) open spec fn input_right(ctx: Ctx, var: Text, r: Reads) -> bool {
     let read = unnested(ctx.query, var);
     &&& r.q.env == r.world.env
-    &&& one(zero(r.q, Typing::Unknown)) == zero(r.q, Typing::Unknown)
+    &&& zeros_single(r.q)
     &&& !(r.input.source is Stage)
     &&& laid_out(r.input.depths@, message_at(r.input.source))
     &&& opens_for(r.input.depths@, message_at(r.input.source), unders(copying(r.came, read)))

@@ -14,7 +14,7 @@ use vstd::prelude::*;
 use super::boxed::told_each;
 use super::expr::plain_literal;
 use super::marked::names_in;
-use super::meaning::asked::{Asked, Defined, Typing, defined};
+use super::meaning::asked::{Asked, Defined, defined, untyped};
 use super::meaning::fields::{field_value, path_type, seen};
 use super::meaning::stages::events::{Bound, Ctx, Held, Picks, asked_at};
 use super::meaning::stages::reads::{Use, named, sides, uses, variables};
@@ -907,7 +907,7 @@ spec fn found_so(q: Asked, part: Part, depth: nat) -> bool {
             within,
             one(value_in(q, *a, depth + 1, None)),
             b.is,
-            case_of_sides(q, nocase, typing(q, *a), Typing::Unknown),
+            case_of_sides(q, nocase, typing(q, *a), untyped()),
         ) {
             Some(found) => found,
             None => super::meaning::box_holds_at(q, part, None),
@@ -961,8 +961,8 @@ proof fn lemma_own_in(q: Asked, u: Asked, part: Part, v: Text, depth: nat)
         lemma_atom_in(u, part, depth);
         lemma_same_value(q, u, *a, v, depth + 1);
         let x = one(value_in(q, *a, depth + 1, None));
-        let case = case_of_sides(q, nocase, typing(q, *a), Typing::Unknown);
-        assert(case == case_of_sides(u, nocase, typing(u, *a), Typing::Unknown));
+        let case = case_of_sides(q, nocase, typing(q, *a), untyped());
+        assert(case == case_of_sides(u, nocase, typing(u, *a), untyped()));
         lemma_among_same(q, u, within, x, b.is, case);
         assert(super::meaning::box_holds_at(q, part, None) == super::meaning::box_holds_at(
             u,

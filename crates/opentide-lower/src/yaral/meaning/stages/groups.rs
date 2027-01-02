@@ -55,7 +55,7 @@ use crate::told::filled::row_value;
 #[cfg(verus_keep_ghost)]
 use crate::told::second;
 #[cfg(verus_keep_ghost)]
-use crate::yaral::meaning::asked::{Asked, Defined, From, Typing, defined};
+use crate::yaral::meaning::asked::{Asked, Defined, From, defined, untyped};
 #[cfg(verus_keep_ghost)]
 use crate::yaral::meaning::fields::looked;
 #[cfg(verus_keep_ghost)]
@@ -524,7 +524,7 @@ pub open spec fn passes_zero(ctx: Ctx, held: Held) -> bool {
                 if held.typed.contains_key(x@) {
                     held.typed[x@]
                 } else {
-                    Typing::Unknown
+                    untyped()
                 },
             ),
             _ => true,

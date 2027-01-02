@@ -42,7 +42,7 @@ use super::kinds::pattern_cased;
 #[cfg(verus_keep_ghost)]
 use super::kinds::{case_taken, is_read, without_letters};
 #[cfg(verus_keep_ghost)]
-use super::meaning::asked::{Asked, Typing};
+use super::meaning::asked::{Asked, untyped};
 #[cfg(verus_keep_ghost)]
 use super::meaning::functions::found_in;
 #[cfg(verus_keep_ghost)]
@@ -233,7 +233,7 @@ impl Lowering<'_, '_> {
                     lemma_fits_fewer(*old(self), *self, ctx, q, w, s);
                     lemma_same_enum(*old(self), ctx, q, w, s, *other);
                     lemma_holds_pattern(q, *expr, depth as nat);
-                    let asked = case_of_sides(q, nocase, typing(q, *other), Typing::Unknown);
+                    let asked = case_of_sides(q, nocase, typing(q, *other), untyped());
                     let v = meant(q, *other, below, None);
                     let by = if without_letters(pattern@) { Case::Exact } else { asked };
                     assert(is_read(letters) ==> case_taken(letters, w.env) == by);
@@ -334,7 +334,7 @@ proof fn lemma_holds_pattern(q: Asked, part: Part, depth: nat)
         ) matches Some((pattern, other)) && holds(q, part, depth) == (literal_found(
             pattern,
             meant(q, other, depth + 1, None),
-            case_of_sides(q, nocase, typing(q, other), Typing::Unknown),
+            case_of_sides(q, nocase, typing(q, other), untyped()),
         ) != (sign is Ne))),
 {
     hide(literal_found);

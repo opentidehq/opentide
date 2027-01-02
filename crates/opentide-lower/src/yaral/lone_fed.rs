@@ -34,8 +34,8 @@ use super::laid_lines::{lemma_laid_ready, lines_valued};
 use super::laid_right::lemma_input_right;
 use super::lines::Steps;
 use super::lone_above::lemma_col_line;
-use super::meaning::asked::{Root, Typing};
-use super::meaning::fields::{start, steps_of, zero};
+use super::meaning::asked::Root;
+use super::meaning::fields::{start, steps_of};
 use super::meaning::stages::conditions::may_lack;
 use super::meaning::stages::copies::groups_read;
 use super::meaning::stages::data::{Source, data_of};
@@ -45,6 +45,7 @@ use super::meaning::stages::groups::{Span, keeps, nanos, spans_of, step_name, wi
 use super::meaning::stages::reads::from_of;
 use super::meaning::stages::reads::{match_by, variables};
 use super::members::{member_of, options_of};
+use super::own::zeros_single;
 
 use super::ordinary::lemma_col_named;
 use super::ordinary::{
@@ -249,7 +250,7 @@ pub(super) open spec fn run_read(ctx: Pages, w: World) -> bool {
     &&& ctx.data == data_of(w.env, w.run)
     &&& admits(w.module, w.env)
     &&& answers_boxes(ctx.base, w)
-    &&& one(zero(ctx.base, Typing::Unknown)) == zero(ctx.base, Typing::Unknown)
+    &&& zeros_single(ctx.base)
 }
 
 /// Whether an event has what the schema gives it at each plain field and on the way to it, and no
@@ -1053,7 +1054,7 @@ proof fn lemma_fed_told(
     assert(reads_plainly(ctx.query) && literal_lines(ctx.query) && assigned_once(ctx.query)) by {
         reveal(rule_of_one);
     }
-    assert(one(zero(r.q, Typing::Unknown)) == zero(r.q, Typing::Unknown)) by {
+    assert(zeros_single(r.q)) by {
         reveal(run_read);
     }
     assert(r.q.env == r.world.env) by {

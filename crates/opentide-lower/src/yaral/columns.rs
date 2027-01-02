@@ -244,6 +244,8 @@ impl Lowering<'_, '_> {
                 let mut name = "%".to_owned();
                 name.push_str(table.as_str());
                 let input = self.input_named(name.as_str())?;
+                name.push('.');
+                name.push_str(column.as_str());
                 let step = fields::Step::Field {
                     name: column.clone(),
                     repeated: false,
@@ -254,7 +256,7 @@ impl Lowering<'_, '_> {
                     input,
                     fields::Path {
                         steps,
-                        zero: Zero::Open,
+                        zero: Zero::Open(name),
                         list: false,
                         open: vec![false],
                         timed: false,

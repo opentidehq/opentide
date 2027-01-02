@@ -82,7 +82,7 @@ reason = "Search compares case-insensitively by default on one page and case-sen
 
 [[open]]
 name = "uncatalogued_type"
-reason = "The catalogue of UDM fields does not have this field, so its zero value is not known."
+reason = "The catalogue of UDM fields does not have this field, so its zero value is not known. Each such field has its own answer."
 
 [[open]]
 name = "empty_list"

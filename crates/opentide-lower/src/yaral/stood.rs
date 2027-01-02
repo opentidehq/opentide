@@ -50,7 +50,7 @@ use super::linked::{
     Chained, Said, agree, agreed, all_told, at_places, given_to, input_at, lemma_linked_rows,
 };
 use super::matched::matched;
-use super::meaning::asked::{Asked, Typing};
+use super::meaning::asked::{Asked, Typing, untyped};
 use super::meaning::fields::{field_value, path_type};
 use super::meaning::functions::letter_case;
 use super::meaning::holds;
@@ -681,7 +681,7 @@ pub(super) open spec fn zero_held(h: Held, x: Text) -> bool {
         if h.typed.contains_key(x) {
             h.typed[x]
         } else {
-            Typing::Unknown
+            untyped()
         },
     )
 }
