@@ -22,7 +22,7 @@ use opentide_semantics::value::{Order, Record, Text, Value, key, keys};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use super::super::meaning::{Asked as AskedRow, field};
+use super::super::meaning::{Asked as AskedRow, Layout, column_of, field, list_of};
 #[cfg(verus_keep_ghost)]
 use super::super::seen::one_string;
 #[cfg(verus_keep_ghost)]
@@ -52,7 +52,7 @@ use super::sort_reads::reads_as;
 #[cfg(verus_keep_ghost)]
 use super::ways::number_key;
 #[cfg(verus_keep_ghost)]
-use super::{Shape, arranged, asked, events, fit, worth, worth_there};
+use super::{Shape, arranged, asked, event_of, events, fit, worth, worth_there};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 #[cfg(verus_keep_ghost)]
@@ -1520,6 +1520,21 @@ pub proof fn lemma_says_taken(
             );
         }
     }
+}
+
+/// `@timestamp` of the events, as a stage reads it, is whole milliseconds or nothing, so a
+/// value that [`plain_in`] takes: `selectFromMax(@timestamp, ..)` is said of it.
+pub proof fn lemma_timestamp_plain(g: Ground, query: Text, cols: Layout, row: Record)
+    requires
+        !cols.elements.contains_key("@timestamp"@),
+        !cols.made.contains(column_of("@timestamp"@)),
+    ensures
+        plain(event_of(g, query, cols, row)("@timestamp"@)),
+{
+    reveal_strlit("@timestamp");
+    assert("@timestamp"@.len() == 10 && "@timestamp"@.last() == 'p');
+    let q = asked(g, query, cols, row);
+    assert(list_of(q, "@timestamp"@) is None);
 }
 
 } // verus!
