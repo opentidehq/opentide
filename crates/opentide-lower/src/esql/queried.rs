@@ -8,7 +8,6 @@
 
 use opentide_core::ByteSpan;
 use opentide_esql::reading::{Expr, Pipeline};
-use vstd::prelude::*;
 
 use super::condition::negated_if;
 use super::expr::{Lower, Stands, pure_of};
