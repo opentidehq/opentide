@@ -1,7 +1,10 @@
 //! Calls: which way a call goes, by the profile's row for its function, and
 //! the functions that are made here.
 //!
-//! Verus: pending #5246
+//! Verus: proved in #5246
+//!
+//! Not what `arrays.min` and `arrays.length` of a repeated field give: [`coded_min`] and
+//! [`coded_length`] say little or nothing.
 
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
@@ -28,12 +31,12 @@ use vstd::prelude::*;
 use super::NEST;
 use super::aggs::AGGREGATES;
 use super::arrays;
+use super::arrays::list_of;
 #[cfg(verus_keep_ghost)]
 use super::boxes::{
-    box_value, lemma_box_value, lemma_grows_on, lemma_same_readable, lemma_simple_has_no_each,
-    readable, readable_one, simple,
+    asked, box_value, carry, lemma_box_value, lemma_boxed_worth, lemma_grows_on,
+    lemma_same_readable, lemma_simple_has_no_each, readable, readable_one, simple,
 };
-use super::captures::replacement;
 #[cfg(verus_keep_ghost)]
 use super::captures::{each_holds, mir_groups, text_or_none};
 use super::captures::{found, groups_in, is_said, swapped};
@@ -43,7 +46,7 @@ use super::coded::{cut_at, first_written, in_a_row, text_or_default};
 #[cfg(verus_keep_ghost)]
 use super::columns::{lemma_one_grew, reads};
 #[cfg(verus_keep_ghost)]
-use super::compare::single;
+use super::compare::{of_each, single};
 #[cfg(verus_keep_ghost)]
 use super::dates::{
     dated, format_text, is_dated, is_second, is_written, lemma_default_setting, lemma_week_said,
@@ -55,8 +58,10 @@ use super::expr::regex_literal;
 #[cfg(verus_keep_ghost)]
 use super::expr::{
     covered as value_covered, gives_truth, gives_value, lemma_placed_worth, lemma_same_ready,
-    lemma_still, ready, taken_reading,
+    lemma_still, ready, taken_reading, value_measure,
 };
+#[cfg(verus_keep_ghost)]
+use super::expr::{covered as expr_covered, ready as expr_ready};
 #[cfg(verus_keep_ghost)]
 use super::fields::lists_last;
 use super::fields::{self, Source};
@@ -67,11 +72,11 @@ use super::fits::{
 };
 #[cfg(verus_keep_ghost)]
 use super::gathering::{
-    gathers_fields, group_call, group_fits, group_ready, lemma_group_column, lemma_group_meant,
-    lemma_has_zero, lemma_same_group, path_at, read_as,
+    call_of, gathers_fields, group_call, group_fits, group_ready, lemma_group_column,
+    lemma_group_meant, lemma_has_zero, lemma_same_group, path_at, read_as,
 };
 #[cfg(verus_keep_ghost)]
-use super::kinds::{case_taken, goes_by, is_read, without_letters};
+use super::kinds::{case_taken, goes_by, is_read, text_in, with_case, without_letters};
 use super::kinds::{pattern_cased, put_case};
 use super::letters::each_letter;
 use super::listed::Whole;
@@ -84,16 +89,21 @@ use super::meaning::asked::{Asked, Defined, defined};
 #[cfg(verus_keep_ghost)]
 use super::meaning::fields::{column_value, elements, item};
 #[cfg(verus_keep_ghost)]
+use super::meaning::functions::is_filter as meaning_filter;
+#[cfg(verus_keep_ghost)]
 use super::meaning::functions::{
     argument, as_string, call_value, capture, coalesce, coded, coded_of, concat, folded, found_in,
     group, has_metric_argument, join, letter_case, literal_at, math_log, math_round,
     metric_argument, names_groups, replace, replaces, settings_written, split_text, takes,
-    tests_text, text_or, time_part, trim, unix_seconds, vendor_told,
+    tests_text, text_or, time_part, trim, unix_seconds, vendor_told, vendor_told_of,
 };
+#[cfg(verus_keep_ghost)]
+use super::meaning::is_boolean;
 #[cfg(verus_keep_ghost)]
 use super::meaning::{
     boxed_as, boxed_as_at, calculated, called, counted, depth_limit, each_list, eaches_of,
-    field_here, given, held, holds, leaf, literal_found, nested, tested, towers, value_in as meant,
+    field_here, given, held, holds, leaf, literal_found, nested, source_at, takes_whole, tested,
+    told, towers, value_in as meant,
 };
 use super::numbers::{logarithm, nearest, nearest_to};
 #[cfg(verus_keep_ghost)]
@@ -106,7 +116,7 @@ use super::patterns::found_alike;
 use super::patterns::{groups, patterns_of};
 #[cfg(verus_keep_ghost)]
 use super::readings::{chosen, has_group, unflagged};
-use super::readings::{found_by_either, swapped_by};
+use super::readings::{found_by, found_by_either, swapped_by};
 #[cfg(verus_keep_ghost)]
 use super::spelled::ends_repeated;
 use super::stamps::seconds_of;
@@ -114,17 +124,23 @@ use super::stamps::seconds_of;
 use super::stamps::{is_stamp, stamped};
 use super::times::zone_of;
 use super::trims::trimmed;
+#[cfg(verus_keep_ghost)]
+use super::words::of_word;
 use super::{Ctx, Lowering};
 #[cfg(verus_keep_ghost)]
 use crate::called::{all_worth, lemma_one_again};
 #[cfg(verus_keep_ghost)]
 use crate::fill::{Hole, expression_gives, has, number};
+#[cfg(verus_keep_ghost)]
+use crate::form::Boxed;
 use crate::form::{
-    Argument, Choice, Constant, Duration, Json, Predicate, Term, Unknown, Value, Why, copy, under,
+    Argument, Choice, Constant, Duration, Json, Predicate, Term, Unknown, Value, Why,
 };
 #[cfg(verus_keep_ghost)]
-use crate::made::{dressed, lemma_dressed, plainly, says, says_term};
-use crate::profile::{Given, Lowers, Row, Template, asks};
+use crate::made::{box_says, dressed, lemma_dressed, plainly, says, says_term};
+#[cfg(verus_keep_ghost)]
+use crate::profile::EntrySays;
+use crate::profile::{Given, Lowers, Row, Signature, Template, asks};
 use crate::texts::behind_flag;
 #[cfg(verus_keep_ghost)]
 use crate::told::exact::{lemma_only_tells, may_be, only};
@@ -139,8 +155,12 @@ use crate::told::filled::{
     stays_worth, tidy, tidy_test,
 };
 #[cfg(verus_keep_ghost)]
+use crate::told::lemma_text_worth;
+#[cfg(verus_keep_ghost)]
 use crate::told::{gives, lemma_settled_gives, lemma_truth_tells, second, tells, true_when, worth};
 use crate::words::{Case, Truth};
+#[cfg(verus_keep_ghost)]
+use opentide_mir::json;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::number::arithmetic;
 
@@ -572,7 +592,8 @@ pub(super) open spec fn matches_literal(part: Part, call: Call, depth: nat) -> b
 pub(super) open spec fn covered(part: Part, depth: nat) -> bool
     decreases part, 1nat,
 {
-    part.is matches Kind::Call(call) && (is_boxed(call) || (match defined(call.name@) {
+    part.is matches Kind::Call(call) && (is_boxed(call) || (asks_vendor(call, depth)
+        && !takes_list_of(call.name@)) || (match defined(call.name@) {
         Some(Defined::Value(_)) | Some(Defined::Test(_)) => true,
         Some(Defined::Here) => of_texts(part, call, depth) || of_two(part, call, depth)
             || of_arrays(part, call),
@@ -583,6 +604,143 @@ pub(super) open spec fn covered(part: Part, depth: nat) -> bool
             #[trigger] children(part)[i],
             depth + 1,
         )))
+}
+
+/// The term of an argument of a box that is one.
+pub(super) open spec fn term_in(of: Argument) -> Term {
+    match of {
+        Argument::Of(term) => term,
+        _ => arbitrary(),
+    }
+}
+
+/// The name of a written argument, where it has one.
+pub(super) open spec fn name_of(of: Written) -> Option<Seq<char>> {
+    match of.name {
+        Some(name) => Some(name@),
+        None => None,
+    }
+}
+
+/// Whether the lowering of an argument is proved to keep what is there: `*`, a filter, a
+/// word, or a part that is covered.
+pub(super) open spec fn argument_covered(of: Written, below: nat) -> bool
+    decreases of,
+{
+    of.value matches Some(part) ==> meaning_filter(of) || part.is is Word || expr_covered(
+        part,
+        below,
+    )
+}
+
+/// The same of each argument of a call.
+pub(super) open spec fn arguments_covered(call: Call, below: nat) -> bool
+    decreases call, 0nat,
+{
+    forall|i: int| 0 <= i < call.args@.len() ==> argument_covered(#[trigger] call.args@[i], below)
+}
+
+/// What an argument is: `*`, a word's own text, or the value of its part. This is the
+/// meaning's `given` for a function that takes no whole list, as those that are boxes.
+pub(super) open spec fn argument_value(q: Asked, of: Written, below: nat) -> Has {
+    match of.value {
+        None => Has::Str(seq!['*']),
+        Some(part) => match part.is {
+            Kind::Word(word) => Has::Str(word@),
+            _ => meant(q, part, below, None),
+        },
+    }
+}
+
+/// [`argument_value`] of each argument of a call.
+pub(super) open spec fn argument_values(q: Asked, call: Call, below: nat) -> Seq<Has> {
+    Seq::new(call.args@.len(), |i: int| argument_value(q, call.args@[i], below))
+}
+
+/// What the vendor is told of one argument of a call (`vendor_told`).
+pub(super) open spec fn argument_told(q: Asked, call: Call, i: int, below: nat) -> Has {
+    let of = call.args@[i];
+    let said = vendor_told_of(q, of, argument_value(q, of, below));
+    match of.name {
+        Some(name) => Has::List(seq![Has::Str(name@), said]),
+        None => Has::List(seq![said]),
+    }
+}
+
+/// What is needed of a filter to say what it is told: its box is asked of all that the
+/// meaning tells it, and none of that is missing, as `list` leaves out what is.
+pub(super) open spec fn filter_ready(l: Lowering, ctx: Ctx, q: Asked, part: Part) -> bool {
+    &&& simple(part)
+    &&& readable(l, ctx, q, part, true)
+    &&& forall|i: int| 0 <= i < told(q, part).len() ==> !((#[trigger] told(q, part)[i]) is Missing)
+}
+
+/// Whether a part is a call that the vendor is asked, with each of its arguments.
+pub(super) open spec fn vendor_call(part: Part) -> bool {
+    part.is matches Kind::Call(call) && defined(call.name@) == Some(Defined::Vendor) && !is_boxed(
+        call,
+    ) && !takes_list_of(call.name@) && !is_aggregate(call) && !call.nocase
+}
+
+/// An argument is as ready in a lowering that has grown.
+pub(super) proof fn lemma_same_argument(
+    was: Lowering,
+    is: Lowering,
+    ctx: Ctx,
+    q: Asked,
+    of: Written,
+    below: nat,
+)
+    requires
+        grows(was, is),
+    ensures
+        argument_ready(is, ctx, q, of, below) == argument_ready(was, ctx, q, of, below),
+    decreases of,
+{
+    if let Some(part) = of.value {
+        lemma_same_filter(was, is, ctx, q, part);
+        lemma_same_ready(was, is, ctx, q, part, below);
+    }
+}
+
+/// A filter is as ready in a lowering that has grown.
+proof fn lemma_same_filter(was: Lowering, is: Lowering, ctx: Ctx, q: Asked, part: Part)
+    requires
+        grows(was, is),
+    ensures
+        filter_ready(is, ctx, q, part) == filter_ready(was, ctx, q, part),
+{
+    assert forall|k: int| 0 <= k < preorder(part).len() implies readable_one(
+        is,
+        ctx,
+        q,
+        #[trigger] preorder(part)[k],
+    ) == readable_one(was, ctx, q, preorder(part)[k]) by {
+        lemma_same_readable(was, is, ctx, q, preorder(part)[k]);
+    }
+}
+
+/// What is needed of one argument to say what it is told: a filter is ready
+/// ([`filter_ready`]), and another part is ready and has a value.
+pub(super) open spec fn argument_ready(
+    l: Lowering,
+    ctx: Ctx,
+    q: Asked,
+    of: Written,
+    below: nat,
+) -> bool
+    decreases of,
+{
+    &&& argument_covered(of, below)
+    &&& of.value matches Some(part) ==> if meaning_filter(of) {
+        filter_ready(l, ctx, q, part)
+    } else {
+        part.is is Word || expr_ready(l, ctx, q, part, below) && !(argument_value(
+            q,
+            of,
+            below,
+        ) is Missing)
+    }
 }
 
 /// Whether a function's row tests a text in the letter case that a search's own setting may
@@ -949,6 +1107,86 @@ proof fn lemma_given(q: Asked, part: Part, call: Call, i: int, depth: nat)
     hide(towers);
     assert(!metric_argument(call, i));
     lemma_arguments(call);
+}
+
+/// The term of a call that only the vendor answers is worth what the meaning gives for it.
+#[verifier::spinoff_prover]
+proof fn lemma_vendor_value(
+    was: Lowering,
+    is: Lowering,
+    r: Term,
+    part: Part,
+    call: Call,
+    ctx: Ctx,
+    depth: nat,
+)
+    requires
+        part.is == Kind::Call(call),
+        depth < depth_limit(),
+        call.args@.len() <= 32,
+        vendor_call(part),
+        asks_vendor(call, depth),
+        answered_by_vendor(was, is, r, call, ctx, depth),
+    ensures
+        gives_value(was, is, r, part, ctx, depth),
+{
+    assert forall|q: Asked, w: World, s: Scope|
+        #![trigger fits(is, ctx, q, w, s), meant(q, part, depth, None)]
+        fits(is, ctx, q, w, s) && ready(was, ctx, q, part, depth) implies worth(
+        w,
+        r,
+        s,
+        meant(q, part, depth, None),
+    ) by {
+        assert(!group_call(part)) by {
+            reveal_strlit("group");
+        }
+        assert forall|i: int| 0 <= i < call.args@.len() implies argument_ready(
+            was,
+            ctx,
+            q,
+            #[trigger] call.args@[i],
+            depth + 1,
+        ) by {
+            assert(!of_each(part));
+            assert(!of_word(part));
+            assert(call_of(part) == call);
+            assert(ready(was, ctx, q, part, depth));
+            assert(call_of(part).args@[i] == call.args@[i]);
+        }
+        lemma_vendor_meant(q, part, call, depth);
+    }
+}
+
+/// The meaning of such a call is the vendor's answer for what it is told.
+#[verifier::spinoff_prover]
+proof fn lemma_vendor_meant(q: Asked, part: Part, call: Call, depth: nat)
+    requires
+        part.is == Kind::Call(call),
+        depth < depth_limit(),
+        !q.totals.dom().contains(part.at),
+        call.args@.len() <= 32,
+        vendor_call(part),
+    ensures
+        meant(q, part, depth, None) == (q.said)(
+            call.name@,
+            vendor_told(q, call, argument_values(q, call, depth + 1)),
+        ),
+{
+    lemma_asked_of(q, part, call, depth);
+    let args = all_given(q, part, call, depth);
+    assert forall|i: int| 0 <= i < call.args@.len() implies #[trigger] args[i] == argument_values(
+        q,
+        call,
+        depth + 1,
+    )[i] by {
+        assert(!takes_whole(call, i));
+    }
+    assert(args =~= argument_values(q, call, depth + 1));
+    assert(call_value(q, call, args, boxed_as(q, "yaral"@, part)) == (q.said)(
+        call.name@,
+        vendor_told(q, call, args),
+    ));
 }
 
 /// The meaning of a call whose row is an expression or a test of its values.
@@ -2302,6 +2540,7 @@ proof fn lemma_carried(
         fits(is, ctx, q, w, s),
         ready(was, ctx, q, part, depth),
         part.is matches Kind::Call(call) && !is_boxed(call),
+        !vendor_call(part),
     ensures
         !of_lists(part) ==> read_at(q, part, depth + 1) == values_at(q, part, depth + 1),
         read_at(q, part, depth + 1).len() == given.len(),
@@ -2756,7 +2995,14 @@ impl Lowering<'_, '_> {
                         };
                     }
                     Lowers::Box(_) => {
-                        return self.call_elsewhere(expr, call, row, ctx, depth);
+                        let r = self.call_elsewhere(expr, call, row, ctx, depth);
+                        proof! {
+                            if all {
+                                assert(defined(call.name@) == Some(Defined::Vendor));
+                                lemma_vendor_value(was, *self, r, *expr, *call, ctx, depth as nat);
+                            }
+                        }
+                        return r;
                     }
                     Lowers::Test(_) => {
                         if let Some(test) = self.test_row(expr, call, ctx, depth) {
@@ -2837,7 +3083,7 @@ impl Lowering<'_, '_> {
                 ctx,
                 depth as nat,
             ),
-        decreases *expr, 6nat,
+        decreases *expr, 6nat, 0nat,
     )]
     pub(super) fn call_truth_of(
         &mut self,
@@ -3421,7 +3667,9 @@ impl Lowering<'_, '_> {
             depth < NEST,
             expr.is matches Kind::Call(of) && of == *call,
         ensures
-            covered(*expr, depth as nat) && !is_boxed(*call) && proved_in(*old(self)) ==> grows(
+            covered(*expr, depth as nat) && !is_boxed(*call) && !vendor_call(*expr) && proved_in(
+                *old(self),
+            ) ==> grows(
                 *old(self),
                 *final(self),
             ) && carries(*old(self), *final(self), r@, *expr, ctx, depth as nat + 1),
@@ -3437,7 +3685,8 @@ impl Lowering<'_, '_> {
             let ghost was = *self;
             let ghost below = depth as nat + 1;
             let ghost of = children(*expr);
-            let ghost all = covered(*expr, depth as nat) && !is_boxed(*call) && proved_in(was);
+            let ghost all = covered(*expr, depth as nat) && !is_boxed(*call) && !vendor_call(*expr)
+                && proved_in(was);
         }
         proof! { lemma_still(was); }
         let mut i = 0;
@@ -3453,7 +3702,8 @@ impl Lowering<'_, '_> {
                 forall|k: int| 0 <= k < args@.len() ==> *(#[trigger] args@[k]).1 == of[k],
                 i <= args@.len(),
                 out@.len() == i,
-                all ==> covered(*expr, depth as nat) && !is_boxed(*call) && proved_in(was) && grows(
+                all ==> covered(*expr, depth as nat) && !is_boxed(*call) && !vendor_call(*expr)
+                    && proved_in(was) && grows(
                     was,
                     *self,
                 ),
@@ -4165,8 +4415,10 @@ fn reads_case(name: &str) -> bool {
 }
 
 /// [`put_case`] of a case.
-// unproved(pending #5246)
-#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        json(r) == with_case(json(filled), case.formal()),
+)]
 fn put_case_of(filled: Json, case: Choice<Case>) -> Json {
     put_case(filled, &case.json())
 }
@@ -4428,8 +4680,42 @@ impl Lowering<'_, '_> {
 
     /// A call of a function that only the vendor answers, or that is not one expression
     /// with holes.
-    // unproved(pending #5246)
-    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        requires
+            depth < NEST,
+            expr.is matches Kind::Call(of) && of == *call,
+            call.args@.len() <= ARGUMENTS,
+        ensures
+            // One that only the vendor answers.
+            proved_in(*old(self)) && is_row_of(row.says(), call.name@) && asks_vendor(*call, depth as nat) ==> answered_by_vendor(
+                *old(self),
+                *final(self),
+                r,
+                *call,
+                ctx,
+                depth as nat,
+            ),
+            // One that has no meaning here, but for an aggregate, is the box of the part.
+            proved_in(*old(self)) && is_row_of(row.says(), call.name@) && !is_aggregate(*call) && (call.nocase || has_metric_argument(*call))
+                && defined(call.name@) != Some(Defined::Vendor) ==> is_part_box(
+                *old(self),
+                *final(self),
+                r,
+                *expr,
+                ctx,
+            ),
+            // One of a regular expression of one text.
+            is_row_of(row.says(), call.name@) && codes_covered(*old(self), *expr, *call, depth as nat) ==> coded_as(
+                *old(self),
+                *final(self),
+                r,
+                *expr,
+                *call,
+                ctx,
+                depth as nat,
+            ),
+        decreases *expr, 4nat,
+    )]
     fn call_elsewhere(
         &mut self,
         expr: &Part,
@@ -4438,24 +4724,393 @@ impl Lowering<'_, '_> {
         ctx: Ctx,
         depth: u32,
     ) -> Term {
+        proof! { lemma_no_aggregate_regex(*call); }
         let name = call.name.as_str();
-        let at = expr.at;
         if AGGREGATES.contains(&name) && !names_arguments(call) {
             return self.aggregate(expr, name, call, depth);
         }
-        let made = match &row.lowers {
-            _ if call.nocase => None,
-            Lowers::Box(signature) => {
-                let args = self.box_arguments(call, ctx, depth);
-                Some(Term::boxed(signature.of(name, args)))
-            }
-            _ if metric_arguments(call) => None,
-            _ => self.coded(expr, name, call, ctx, depth),
-        };
-        match made {
-            Some(term) => term.at(self.session.place(at), self.session.via()),
-            None => self.boxed_call(expr, Why::Unsupported, ctx),
+        if call.nocase {
+            return self.boxed_call(expr, Why::Unsupported, ctx);
         }
+        if let Lowers::Box(signature) = &row.lowers {
+            return self.asked_of_vendor(call, signature, expr.at, ctx, depth);
+        }
+        if metric_arguments(call) {
+            return self.boxed_call(expr, Why::Unsupported, ctx);
+        }
+        self.made_in_code(expr, call, ctx, depth)
+    }
+
+    /// A call that only the vendor answers: the box of its arguments.
+    #[verus_spec(r =>
+        requires
+            depth < NEST,
+        ensures
+            proved_in(*old(self)) && asks_vendor(*call, depth as nat) ==> answered_by_vendor(
+                *old(self),
+                *final(self),
+                r,
+                *call,
+                ctx,
+                depth as nat,
+            ),
+        decreases *call, 1nat,
+    )]
+    fn asked_of_vendor(
+        &mut self,
+        call: &Call,
+        signature: &Signature,
+        at: ByteSpan,
+        ctx: Ctx,
+        depth: u32,
+    ) -> Term {
+        proof_decl! { let ghost was = *self; }
+        let args = self.box_arguments(call, ctx, depth);
+        let of = signature.of(call.name.as_str(), args);
+        proof_decl! { let ghost boxed = of; }
+        let made = Term::boxed(of);
+        proof_decl! { let ghost bare = made; }
+        let r = made.at(self.session.place(at), self.session.via());
+        proof! {
+            if proved_in(was) && asks_vendor(*call, depth as nat) {
+                lemma_boxed_answer(was, *self, bare, boxed, *call, ctx, depth as nat);
+                lemma_placed_answer(was, *self, bare, r, *call, ctx, depth as nat);
+            }
+        }
+        r
+    }
+
+    /// A call that is made here in code, or the box of the part where the code makes nothing.
+    #[verus_spec(r =>
+        requires
+            depth < NEST,
+            expr.is matches Kind::Call(of) && of == *call,
+            !has_metric_argument(*call),
+        ensures
+            codes_covered(*old(self), *expr, *call, depth as nat) ==> coded_as(
+                *old(self),
+                *final(self),
+                r,
+                *expr,
+                *call,
+                ctx,
+                depth as nat,
+            ),
+        decreases *expr, 3nat, 1nat,
+    )]
+    fn made_in_code(&mut self, expr: &Part, call: &Call, ctx: Ctx, depth: u32) -> Term {
+        proof_decl! { let ghost was = *self; }
+        let at = expr.at;
+        let Some(made) = self.coded(expr, call.name.as_str(), call, ctx, depth) else {
+            proof_decl! { let ghost mid = *self; }
+            let r = self.boxed_call(expr, Why::Unsupported, ctx);
+            proof! {
+                if codes_covered(was, *expr, *call, depth as nat) {
+                    lemma_part_boxed(was, mid, *self, r, *expr, ctx);
+                }
+            }
+            return r;
+        };
+        proof! { name_letters!(); }
+        proof_decl! { let ghost bare = made; }
+        let r = made.at(self.session.place(at), self.session.via());
+        proof! {
+            if codes_covered(was, *expr, *call, depth as nat) {
+                lemma_placed_coded(was, *self, bare, r, *expr, *call, ctx, depth as nat);
+            }
+        }
+        r
+    }
+
+    /// The arguments of a function that only the vendor answers, one for each written one,
+    /// each the list of its name, where it has one, and its value (`vendor_told`). A word is
+    /// its own text, and `*` a list of nothing. A filter is told as a box of it is:
+    /// [`Self::filter_told`].
+    #[verus_spec(r =>
+        requires
+            depth < NEST,
+        ensures
+            arguments_covered(*call, depth as nat + 1) && proved_in(*old(self)) ==> {
+                &&& grows(*old(self), *final(self))
+                &&& r@.len() == call.args@.len()
+                &&& forall|i: int|
+                    0 <= i < r@.len() ==> (#[trigger] r@[i] matches Argument::Of(term) && plainly(
+                        term.formal(),
+                    ))
+                &&& forall|q: Asked, w: World, s: Scope, i: int|
+                    #![trigger fits(*final(self), ctx, q, w, s), r@[i]]
+                    fits(*final(self), ctx, q, w, s) && 0 <= i < r@.len() && argument_ready(
+                        *old(self),
+                        ctx,
+                        q,
+                        call.args@[i],
+                        depth as nat + 1,
+                    ) ==> worth(
+                        w,
+                        term_in(r@[i]),
+                        s,
+                        vendor_told(q, *call, argument_values(q, *call, depth as nat + 1))[i],
+                    )
+            },
+        decreases *call, 0nat,
+    )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(clippy::too_many_lines, reason = "one walk, with its proof")
+    )]
+    fn box_arguments(&mut self, call: &Call, ctx: Ctx, depth: u32) -> Vec<Argument> {
+        let mut out: Vec<Argument> = Vec::new();
+        proof_decl! {
+            let ghost was = *self;
+            let ghost below = depth as nat + 1;
+            let ghost all = arguments_covered(*call, below) && proved_in(was);
+        }
+        proof! { lemma_still(was); }
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                depth < NEST,
+                below == depth as nat + 1,
+                i <= call.args@.len(),
+                out@.len() == i,
+                all ==> arguments_covered(*call, below) && proved_in(was) && grows(was, *self),
+                all ==> forall|k: int|
+                    0 <= k < out@.len() ==> (#[trigger] out@[k] matches Argument::Of(term) && plainly(
+                        term.formal(),
+                    )),
+                all ==> forall|q: Asked, w: World, s: Scope, k: int|
+                    #![trigger fits(*self, ctx, q, w, s), out@[k]]
+                    fits(*self, ctx, q, w, s) && 0 <= k < out@.len() && argument_ready(
+                        was,
+                        ctx,
+                        q,
+                        call.args@[k],
+                        below,
+                    ) ==> worth(w, term_in(out@[k]), s, argument_told(q, *call, k, below)),
+            decreases call.args@.len() - i,
+        ))]
+        while i < call.args.len() {
+            let argument = &call.args[i];
+            let place = self.session.place(argument.at);
+            proof_decl! { let ghost (before, had) = (*self, out@); }
+            proof! { lemma_still(before); }
+            let filter = match &argument.value {
+                Some(of) => match &argument.name {
+                    Some(name) => is_filter(Some(name.as_str()), of),
+                    None => is_filter(None, of),
+                },
+                None => false,
+            };
+            proof! {
+                if argument.value is Some {
+                    assert(meaning_filter(call.args@[i as int]) == filter);
+                }
+                if all && !filter {
+                    assert(argument_covered(call.args@[i as int], below));
+                }
+            }
+            let value = match &argument.value {
+                None => {
+                    let made = list_of(Vec::new());
+                    proof_decl! { let ghost bare = made; }
+                    let value = made.at(place, self.session.via());
+                    proof! {
+                        assert forall|w: World, s: Scope| #[trigger] worth(w, value, s, Has::List(Seq::empty())) by {
+                            assert(all_worth(w, Seq::empty(), s, Seq::empty()));
+                            lemma_placed_worth(w, value, bare, s, Has::List(Seq::empty()));
+                        }
+                    }
+                    value
+                }
+                Some(of) if filter => self.filter_told(of, ctx),
+                Some(Part {
+                    is: Kind::Word(word),
+                    at,
+                    ..
+                }) => {
+                    let made = Term::text(word);
+                    proof_decl! { let ghost bare = made; }
+                    let value = made.at(self.session.place(*at), self.session.via());
+                    proof! {
+                        assert forall|w: World, s: Scope| #[trigger] worth(w, value, s, Has::Str(word@)) by {
+                            lemma_text_worth(w, bare, s, word@);
+                            lemma_placed_worth(w, value, bare, s, Has::Str(word@));
+                        }
+                    }
+                    value
+                }
+                Some(of) => self.value(of, ctx, depth + 1),
+            };
+            proof_decl! { let ghost (between, told_value) = (*self, value); }
+            proof! {
+                if all {
+                    if !filter && argument.value is Some && !(argument.value->0.is is Word) {
+                        lemma_grows_on(was, before, between);
+                    } else if filter {
+                        lemma_grows_on(was, before, between);
+                    }
+                    assert(grows(was, between));
+                }
+            }
+            let mut told = Vec::new();
+            if let Some(name) = &argument.name {
+                let made = Term::text(name);
+                proof_decl! { let ghost bare = made; }
+                let named = made.at(place, self.session.via());
+                proof! {
+                    assert forall|w: World, s: Scope| #[trigger] worth(w, named, s, Has::Str(name@)) by {
+                        lemma_text_worth(w, bare, s, name@);
+                        lemma_placed_worth(w, named, bare, s, Has::Str(name@));
+                    }
+                }
+                told.push(named);
+            }
+            told.push(value);
+            proof_decl! { let ghost items = told@; }
+            let made = list_of(told);
+            proof_decl! { let ghost bare = made; }
+            let listed = made.at(place, self.session.via());
+            proof_decl! { let ghost one = listed; }
+            out.push(Argument::Of(listed));
+            proof! {
+                if all {
+                    assert(out@[i as int] == Argument::Of(one));
+                    assert forall|k: int| 0 <= k < out@.len() implies (#[trigger] out@[k] matches Argument::Of(term) && plainly(term.formal())) by {
+                        if k < i {
+                            assert(out@[k] == had[k]);
+                        }
+                    }
+                    assert forall|q: Asked, w: World, s: Scope, k: int|
+                        #![trigger fits(*self, ctx, q, w, s), out@[k]]
+                        fits(*self, ctx, q, w, s) && 0 <= k < out@.len() && argument_ready(
+                            was,
+                            ctx,
+                            q,
+                            call.args@[k],
+                            below,
+                        ) implies worth(w, term_in(out@[k]), s, argument_told(q, *call, k, below)) by {
+                        if k == i {
+                            let given = call.args@[k];
+                            let held = argument_value(q, given, below);
+                            let said = vendor_told_of(q, given, held);
+                            if given.value is Some && meaning_filter(given) {
+                                let of = given.value->0;
+                                lemma_same_filter(was, before, ctx, q, of);
+                                assert(worth(w, told_value, s, Has::List(super::meaning::told(q, of).push(Has::Str(source_at(q.query, of.at))))));
+                            } else if given.value is Some && !(given.value->0.is is Word) {
+                                let of = given.value->0;
+                                lemma_same_ready(was, before, ctx, q, of, below);
+                                assert(worth(w, told_value, s, held));
+                            }
+                            assert(worth(w, told_value, s, said));
+                            let values = match given.name {
+                                Some(name) => seq![Has::Str(name@), said],
+                                None => seq![said],
+                            };
+                            assert(all_worth(w, items, s, values));
+                            assert forall|j: int| 0 <= j < values.len() implies !((#[trigger] values[j]) is Missing) by {}
+                            assert(worth(w, bare, s, Has::List(values)));
+                            lemma_placed_worth(w, one, bare, s, Has::List(values));
+                        } else {
+                            assert(out@[k] == had[k]);
+                            lemma_fits_fewer(before, *self, ctx, q, w, s);
+                            assert(worth(w, term_in(had[k]), s, argument_told(q, *call, k, below)));
+                        }
+                    }
+                }
+            }
+            i += 1;
+        }
+        proof! {
+            if all {
+                assert forall|q: Asked, k: int| 0 <= k < call.args@.len() implies #[trigger] argument_told(q, *call, k, below)
+                    == vendor_told(q, *call, argument_values(q, *call, below))[k] by {}
+            }
+        }
+        out
+    }
+
+    /// What a metrics function is told of a filter: what the filter reads, and its text,
+    /// which are what a box of it is asked of. It tests each value of the metric, so
+    /// whether it holds of this event is not told. As `list` leaves out what is missing,
+    /// the meaning's list is said where nothing the filter reads is ([`filter_ready`]).
+    #[verus_spec(r =>
+        ensures
+            plainly(r.formal()),
+            grows(*old(self), *final(self)),
+            forall|q: Asked, w: World, s: Scope|
+                #![trigger fits(*final(self), ctx, q, w, s), told(q, *of)]
+                fits(*final(self), ctx, q, w, s) && filter_ready(*old(self), ctx, q, *of) ==> worth(
+                    w,
+                    r,
+                    s,
+                    Has::List(told(q, *of).push(Has::Str(source_at(q.query, of.at)))),
+                ),
+    )]
+    fn filter_told(&mut self, of: &Part, ctx: Ctx) -> Term {
+        let (args, _, _) = self.part_args(of, ctx, true);
+        let mut items: Vec<Term> = Vec::new();
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= args@.len(),
+                forall|w: World, s: Scope, values: Seq<Has>|
+                    #[trigger] carry(w, args@, s, values) ==> all_worth(w, items@, s, values.take(i as int)),
+                items@.len() == i,
+            decreases args@.len() - i,
+        ))]
+        while i < args.len() {
+            proof_decl! { let ghost had = items@; }
+            let term = match &args[i] {
+                Argument::Of(term) => term.again(),
+                _ => Term::constant(Constant::Missing),
+            };
+            proof_decl! { let ghost taken = term; }
+            items.push(term);
+            proof! {
+                assert forall|w: World, s: Scope, values: Seq<Has>|
+                    #[trigger] carry(w, args@, s, values) implies all_worth(w, items@, s, values.take(i + 1)) by {
+                    assert(all_worth(w, had, s, values.take(i as int)));
+                    assert(args@[i as int] matches Argument::Of(t) && worth(w, t, s, values[i as int]));
+                    assert(worth(w, taken, s, values[i as int]));
+                    assert forall|k: int| 0 <= k < items@.len() implies worth(w, #[trigger] items@[k], s, values.take(i + 1)[k]) by {
+                        if k < i {
+                            assert(items@[k] == had[k]);
+                            assert(worth(w, had[k], s, values.take(i as int)[k]));
+                        }
+                    }
+                }
+            }
+            i += 1;
+        }
+        proof_decl! { let ghost given = items@; }
+        let made = list_of(items);
+        proof_decl! { let ghost bare = made; }
+        let r = made.at(self.session.place(of.at), self.session.via());
+        proof! {
+            assert forall|q: Asked, w: World, s: Scope|
+                #![trigger fits(*self, ctx, q, w, s), told(q, *of)]
+                fits(*self, ctx, q, w, s) && filter_ready(*old(self), ctx, q, *of) implies worth(
+                w,
+                r,
+                s,
+                Has::List(told(q, *of).push(Has::Str(source_at(q.query, of.at)))),
+            ) by {
+                let values = told(q, *of).push(Has::Str(source_at(q.query, of.at)));
+                assert(asked(q, *of, true) == told(q, *of));
+                assert(carry(w, args@, s, values));
+                assert(values.take(values.len() as int) =~= values);
+                assert(all_worth(w, given, s, values));
+                assert forall|k: int| 0 <= k < values.len() implies !((#[trigger] values[k]) is Missing) by {
+                    if k < values.len() - 1 {
+                        assert(values[k] == told(q, *of)[k]);
+                    }
+                }
+                assert(worth(w, bare, s, Has::List(values)));
+                lemma_placed_worth(w, r, bare, s, Has::List(values));
+            }
+        }
+        r
     }
 
     /// `re.regex` with a pattern that the query writes, where something says how it takes
@@ -4513,62 +5168,565 @@ impl Lowering<'_, '_> {
     }
 }
 
+verus! {
+
+/// The meaning's [`coded_of`] of a value and a pattern: a name for a trigger, which takes no
+/// sequence literal.
+pub(super) open spec fn capture_coded(
+    q: Asked,
+    call: Call,
+    v: Has,
+    text: Seq<char>,
+    unknown: Has,
+) -> Has {
+    coded_of(q, call, seq![v, Has::Str(text)], unknown)
+}
+
+/// The same of a value, a pattern and a replacement.
+pub(super) open spec fn replace_coded(
+    q: Asked,
+    call: Call,
+    v: Has,
+    text: Seq<char>,
+    new: Seq<char>,
+    unknown: Has,
+) -> Has {
+    coded_of(q, call, seq![v, Has::Str(text), Has::Str(new)], unknown)
+}
+
+// ---- The functions that are not one expression
+/// Whether a row of the profile is a box, or the code's, just where the meaning names the function
+/// as one.
+pub(super) open spec fn is_row_of(row: EntrySays, name: Seq<char>) -> bool {
+    &&& (row.lowers is Box) == (defined(name) == Some(Defined::Vendor))
+    &&& (row.lowers is Code) == (defined(name) == Some(Defined::Here))
+}
+
+/// The box of the arguments as they are told is worth the vendor's answer for them.
+proof fn lemma_boxed_answer(
+    was: Lowering,
+    is: Lowering,
+    made: Term,
+    of: Boxed,
+    call: Call,
+    ctx: Ctx,
+    depth: nat,
+)
+    requires
+        grows(was, is),
+        of.name@ == call.name@,
+        of.args@.len() == call.args@.len(),
+        plainly(made.formal()),
+        forall|x: means::Term| #[trigger]
+            says_term(made.formal(), x) ==> (x matches means::Term::Opaque(said) && box_says(
+                of,
+                said,
+            )),
+        forall|i: int|
+            0 <= i < of.args@.len() ==> (#[trigger] of.args@[i] matches Argument::Of(term)
+                && plainly(term.formal())),
+        forall|q: Asked, w: World, s: Scope, i: int|
+            #![trigger fits(is, ctx, q, w, s), of.args@[i]]
+            fits(is, ctx, q, w, s) && 0 <= i < of.args@.len() && argument_ready(
+                was,
+                ctx,
+                q,
+                call.args@[i],
+                depth + 1,
+            ) ==> worth(
+                w,
+                term_in(of.args@[i]),
+                s,
+                vendor_told(q, call, argument_values(q, call, depth + 1))[i],
+            ),
+    ensures
+        answered_by_vendor(was, is, made, call, ctx, depth),
+{
+    assert forall|q: Asked, w: World, s: Scope|
+        #![trigger fits(is, ctx, q, w, s), argument_values(q, call, depth + 1)]
+        fits(is, ctx, q, w, s) && (forall|i: int|
+            0 <= i < call.args@.len() ==> argument_ready(
+                was,
+                ctx,
+                q,
+                #[trigger] call.args@[i],
+                depth + 1,
+            )) implies worth(
+        w,
+        made,
+        s,
+        (q.said)(call.name@, vendor_told(q, call, argument_values(q, call, depth + 1))),
+    ) by {
+        let values = vendor_told(q, call, argument_values(q, call, depth + 1));
+        assert(values.len() == of.args@.len());
+        assert forall|i: int| 0 <= i < of.args@.len() implies (
+        #[trigger] of.args@[i] matches Argument::Of(term) && plainly(term.formal()) && worth(
+            w,
+            term,
+            s,
+            values[i],
+        )) by {
+            assert(argument_ready(was, ctx, q, call.args@[i], depth + 1));
+            assert(worth(w, term_in(of.args@[i]), s, values[i]));
+        }
+        assert(carry(w, of.args@, s, values));
+        lemma_boxed_worth(w, q, s, of, made, values);
+    }
+}
+
+/// The same of the term at its place.
+proof fn lemma_placed_answer(
+    was: Lowering,
+    is: Lowering,
+    made: Term,
+    r: Term,
+    call: Call,
+    ctx: Ctx,
+    depth: nat,
+)
+    requires
+        answered_by_vendor(was, is, made, call, ctx, depth),
+        dressed(r.formal(), made.formal()),
+        plainly(r.formal()),
+    ensures
+        answered_by_vendor(was, is, r, call, ctx, depth),
+{
+    assert forall|q: Asked, w: World, s: Scope|
+        #![trigger fits(is, ctx, q, w, s), argument_values(q, call, depth + 1)]
+        fits(is, ctx, q, w, s) && (forall|i: int|
+            0 <= i < call.args@.len() ==> argument_ready(
+                was,
+                ctx,
+                q,
+                #[trigger] call.args@[i],
+                depth + 1,
+            )) implies worth(
+        w,
+        r,
+        s,
+        (q.said)(call.name@, vendor_told(q, call, argument_values(q, call, depth + 1))),
+    ) by {
+        let v = (q.said)(call.name@, vendor_told(q, call, argument_values(q, call, depth + 1)));
+        assert(worth(w, made, s, v));
+        lemma_placed_worth(w, r, made, s, v);
+    }
+}
+
+/// What the code made of a function of a regular expression is said of it at its place.
+proof fn lemma_placed_coded(
+    was: Lowering,
+    is: Lowering,
+    made: Term,
+    r: Term,
+    part: Part,
+    call: Call,
+    ctx: Ctx,
+    depth: nat,
+)
+    requires
+        codes_covered(was, part, call, depth),
+        call.name@ != "re.replace"@ ==> captures_as(
+            was,
+            is,
+            made,
+            call,
+            children(part)[0],
+            one_text(children(part)[1])->0,
+            ctx,
+            depth + 1,
+        ),
+        call.name@ == "re.replace"@ ==> swaps_as(
+            was,
+            is,
+            made,
+            call,
+            children(part)[0],
+            one_text(children(part)[1])->0,
+            string_text(children(part)[2])->0,
+            ctx,
+            depth + 1,
+        ),
+        dressed(r.formal(), made.formal()),
+        plainly(r.formal()),
+    ensures
+        coded_as(was, is, r, part, call, ctx, depth),
+{
+    let of = children(part)[0];
+    let text = one_text(children(part)[1])->0;
+    let below = depth + 1;
+    if call.name@ == "re.replace"@ {
+        let new = string_text(children(part)[2])->0;
+        assert forall|q: Asked, w: World, s: Scope, unknown: Has|
+            #![trigger fits(is, ctx, q, w, s), replace_coded(q, call, meant(q, of, below, None), text, new, unknown)]
+            fits(is, ctx, q, w, s) && ready(was, ctx, q, of, below) && meant(
+                q,
+                of,
+                below,
+                None,
+            ) is Str implies worth(
+            w,
+            r,
+            s,
+            replace_coded(q, call, meant(q, of, below, None), text, new, unknown),
+        ) by {
+            let v = replace_coded(q, call, meant(q, of, below, None), text, new, unknown);
+            assert(worth(w, made, s, v));
+            lemma_placed_worth(w, r, made, s, v);
+        }
+        assert(swaps_as(was, is, r, call, of, text, new, ctx, below));
+    } else {
+        assert forall|q: Asked, w: World, s: Scope, unknown: Has|
+            #![trigger fits(is, ctx, q, w, s), capture_coded(q, call, meant(q, of, below, None), text, unknown)]
+            fits(is, ctx, q, w, s) && ready(was, ctx, q, of, below) && meant(
+                q,
+                of,
+                below,
+                None,
+            ) is Str && (call.name@ == "re.capture_all"@ ==> each_holds(
+                text,
+                meant(q, of, below, None),
+            )) implies worth(
+            w,
+            r,
+            s,
+            capture_coded(q, call, meant(q, of, below, None), text, unknown),
+        ) by {
+            let v = capture_coded(q, call, meant(q, of, below, None), text, unknown);
+            assert(worth(w, made, s, v));
+            lemma_placed_worth(w, r, made, s, v);
+        }
+        assert(captures_as(was, is, r, call, of, text, ctx, below));
+    }
+}
+
+/// The box of a part in a lowering that has grown is the box of the part.
+proof fn lemma_part_boxed(was: Lowering, mid: Lowering, is: Lowering, r: Term, part: Part, ctx: Ctx)
+    requires
+        grows(was, mid),
+        grows(mid, is),
+        plainly(r.formal()),
+        forall|q: Asked, w: World, s: Scope|
+            #![trigger fits(is, ctx, q, w, s), box_value(q, "yaral"@, part, false)]
+            fits(is, ctx, q, w, s) && simple(part) && readable(mid, ctx, q, part, false) ==> worth(
+                w,
+                r,
+                s,
+                box_value(q, "yaral"@, part, false),
+            ),
+    ensures
+        is_part_box(was, is, r, part, ctx),
+{
+    lemma_grows_on(was, mid, is);
+    lemma_same_readable_part(was, mid, ctx, part);
+}
+
+/// No function of a regular expression is an aggregate.
+proof fn lemma_no_aggregate_regex(call: Call)
+    ensures
+        is_aggregate(call) ==> !is_regex(call.name@),
+{
+    if !is_aggregate(call) {
+        return;
+    }
+    let k = choose|k: int| 0 <= k < AGGREGATES@.len() && (#[trigger] AGGREGATES@[k])@ == call.name@;
+    reveal_strlit("re.capture");
+    reveal_strlit("re.capture_all");
+    reveal_strlit("re.replace");
+    reveal_strlit("array");
+    reveal_strlit("array_distinct");
+    reveal_strlit("avg");
+    reveal_strlit("count");
+    reveal_strlit("count_distinct");
+    reveal_strlit("earliest");
+    reveal_strlit("latest");
+    reveal_strlit("max");
+    reveal_strlit("min");
+    reveal_strlit("stddev");
+    reveal_strlit("sum");
+    reveal_strlit("window.avg");
+    reveal_strlit("window.first");
+    reveal_strlit("window.last");
+    reveal_strlit("window.median");
+    reveal_strlit("window.range");
+    reveal_strlit("window.stddev");
+    reveal_strlit("window.variance");
+    assert(AGGREGATES@[k]@.len() > 0 && AGGREGATES@[k]@[0] != 'r');
+    assert("re.capture"@[0] == 'r' && "re.capture_all"@[0] == 'r' && "re.replace"@[0] == 'r');
+}
+
+/// Whether a call is one of an aggregate: a metrics function of the same name has names.
+pub(super) open spec fn is_aggregate(call: Call) -> bool {
+    &&& exists|k: int| 0 <= k < AGGREGATES@.len() && (#[trigger] AGGREGATES@[k])@ == call.name@
+    &&& forall|i: int| 0 <= i < call.args@.len() ==> (#[trigger] call.args@[i]).name is None
+}
+
+/// Whether a call is one that only the vendor answers, of arguments whose lowering is proved.
+pub(super) open spec fn asks_vendor(call: Call, depth: nat) -> bool
+    decreases call, 1nat,
+{
+    &&& defined(call.name@) == Some(Defined::Vendor)
+    &&& !is_aggregate(call)
+    &&& !call.nocase
+    &&& arguments_covered(call, depth + 1)
+}
+
+/// Whether the term of such a call is worth the vendor's answer for what the meaning tells it.
+pub(super) open spec fn answered_by_vendor(
+    was: Lowering,
+    is: Lowering,
+    r: Term,
+    call: Call,
+    ctx: Ctx,
+    depth: nat,
+) -> bool {
+    &&& grows(was, is)
+    &&& plainly(r.formal())
+    &&& forall|q: Asked, w: World, s: Scope|
+        #![trigger fits(is, ctx, q, w, s), argument_values(q, call, depth + 1)]
+        fits(is, ctx, q, w, s) && (forall|i: int|
+            0 <= i < call.args@.len() ==> argument_ready(
+                was,
+                ctx,
+                q,
+                #[trigger] call.args@[i],
+                depth + 1,
+            )) ==> worth(
+            w,
+            r,
+            s,
+            (q.said)(call.name@, vendor_told(q, call, argument_values(q, call, depth + 1))),
+        )
+}
+
+/// Whether a term is the box of a part that has no meaning here.
+pub(super) open spec fn is_part_box(
+    was: Lowering,
+    is: Lowering,
+    r: Term,
+    part: Part,
+    ctx: Ctx,
+) -> bool {
+    &&& grows(was, is)
+    &&& plainly(r.formal())
+    &&& forall|q: Asked, w: World, s: Scope|
+        #![trigger fits(is, ctx, q, w, s), box_value(q, "yaral"@, part, false)]
+        fits(is, ctx, q, w, s) && simple(part) && readable(was, ctx, q, part, false) ==> worth(
+            w,
+            r,
+            s,
+            box_value(q, "yaral"@, part, false),
+        )
+}
+
+/// Whether a call is `re.capture`, `re.capture_all` or `re.replace` of a covered part, by one
+/// pattern whose groups the module has, in a rule.
+pub(super) open spec fn codes_covered(l: Lowering, part: Part, call: Call, depth: nat) -> bool {
+    &&& proved_in(l) && !l.search
+    &&& defined(call.name@) == Some(Defined::Here)
+    &&& !call.nocase && !has_metric_argument(call)
+    &&& children(part).len() > 1 && value_covered(children(part)[0], depth + 1)
+    &&& one_text(children(part)[1]) matches Some(text) && mir_groups(
+        text,
+        call.name@ != "re.capture"@,
+    ) is Some
+    &&& {
+        ||| (call.name@ == "re.capture"@ || call.name@ == "re.capture_all"@) && call.args@.len()
+            == 2
+        ||| call.name@ == "re.replace"@ && call.args@.len() == 3 && string_text(
+            children(part)[2],
+        ) is Some
+    }
+}
+
+/// Whether the term of such a call is worth what the meaning gives for it, or the code made the
+/// box of the part: a pattern that the module's own reading does not take.
+pub(super) open spec fn coded_as(
+    was: Lowering,
+    is: Lowering,
+    r: Term,
+    part: Part,
+    call: Call,
+    ctx: Ctx,
+    depth: nat,
+) -> bool {
+    let of = children(part)[0];
+    let text = one_text(children(part)[1])->0;
+    ||| is_part_box(was, is, r, part, ctx)
+    ||| call.name@ != "re.replace"@ && captures_as(was, is, r, call, of, text, ctx, depth + 1)
+    ||| call.name@ == "re.replace"@ && swaps_as(
+        was,
+        is,
+        r,
+        call,
+        of,
+        text,
+        string_text(children(part)[2])->0,
+        ctx,
+        depth + 1,
+    )
+}
+
+/// What the term of `re.capture` or `re.capture_all` of `of` by the pattern `text` is worth:
+/// the meaning's [`coded_of`], on every row that fits, where the value is a text.
+pub(super) open spec fn captures_as(
+    was: Lowering,
+    is: Lowering,
+    r: Term,
+    call: Call,
+    of: Part,
+    text: Seq<char>,
+    ctx: Ctx,
+    depth: nat,
+) -> bool {
+    &&& grows(was, is)
+    &&& plainly(r.formal())
+    &&& forall|q: Asked, w: World, s: Scope, unknown: Has|
+        #![trigger fits(is, ctx, q, w, s), capture_coded(q, call, meant(q, of, depth, None), text, unknown)]
+        fits(is, ctx, q, w, s) && ready(was, ctx, q, of, depth) && meant(q, of, depth, None) is Str
+            && (call.name@ == "re.capture_all"@ ==> each_holds(text, meant(q, of, depth, None)))
+            ==> worth(w, r, s, capture_coded(q, call, meant(q, of, depth, None), text, unknown))
+}
+
+/// The same of `re.replace` of `of`, with the replacement `new`.
+pub(super) open spec fn swaps_as(
+    was: Lowering,
+    is: Lowering,
+    r: Term,
+    call: Call,
+    of: Part,
+    text: Seq<char>,
+    new: Seq<char>,
+    ctx: Ctx,
+    depth: nat,
+) -> bool {
+    &&& grows(was, is)
+    &&& plainly(r.formal())
+    &&& forall|q: Asked, w: World, s: Scope, unknown: Has|
+        #![trigger fits(is, ctx, q, w, s), replace_coded(q, call, meant(q, of, depth, None), text, new, unknown)]
+        fits(is, ctx, q, w, s) && ready(was, ctx, q, of, depth) && meant(q, of, depth, None) is Str
+            ==> worth(
+            w,
+            r,
+            s,
+            replace_coded(q, call, meant(q, of, depth, None), text, new, unknown),
+        )
+}
+
+/// What [`coded_of`] says of a text and a pattern.
+proof fn lemma_capture_of(q: Asked, call: Call, v: Has, text: Seq<char>, unknown: Has)
+    requires
+        v is Str,
+        call.name@ == "re.capture"@ || call.name@ == "re.capture_all"@,
+    ensures
+        coded_of(q, call, seq![v, Has::Str(text)], unknown) == capture(
+            v,
+            text,
+            call.name@ == "re.capture_all"@,
+            unknown,
+        ),
+{
+    let args = seq![v, Has::Str(text)];
+    assert(one(v) == v);
+    assert(argument(args, 0) == v);
+    assert(argument(args, 1) == Has::Str(text));
+}
+
+proof fn lemma_replace_of(
+    q: Asked,
+    call: Call,
+    v: Has,
+    text: Seq<char>,
+    new: Seq<char>,
+    unknown: Has,
+)
+    requires
+        v is Str,
+        call.name@ == "re.replace"@,
+    ensures
+        coded_of(q, call, seq![v, Has::Str(text), Has::Str(new)], unknown) == replace(
+            v,
+            text,
+            new,
+            unknown,
+        ),
+{
+    name_letters!();
+    let args = seq![v, Has::Str(text), Has::Str(new)];
+    assert(one(v) == v);
+    assert(argument(args, 0) == v);
+    assert(argument(args, 1) == Has::Str(text));
+    assert(argument(args, 2) == Has::Str(new));
+}
+
+} // verus!
+#[verus_verify]
 impl Lowering<'_, '_> {
-    /// The arguments of a function that only the vendor answers, each told as
-    /// the meaning says (`vendor_told`): the list of its name, where it has
-    /// one, and its value. A word is its own text, and `*` a list of nothing.
-    // unproved(pending #5246)
-    fn box_arguments(&mut self, call: &Call, ctx: Ctx, depth: u32) -> Vec<Argument> {
-        call.args
-            .iter()
-            .map(|argument| {
-                let place = self.session.place(argument.at);
-                let value = match &argument.value {
-                    None => Term::call("list", Vec::new()).at(place, self.session.via()),
-                    Some(of) if is_filter(argument.name.as_deref(), of) => {
-                        self.filter_told(of, ctx)
-                    }
-                    Some(Part {
-                        is: Kind::Word(word),
-                        at,
-                        ..
-                    }) => Term::text(word).at(self.session.place(*at), self.session.via()),
-                    Some(of) => self.value(of, ctx, depth + 1),
-                };
-                let mut told = Vec::new();
-                if let Some(name) = &argument.name {
-                    told.push(Term::text(name).at(place, self.session.via()));
-                }
-                told.push(value);
-                Argument::Of(Term::call("list", told).at(place, self.session.via()))
-            })
-            .collect()
-    }
-
-    /// What a metrics function is told of a filter: what the filter reads, and
-    /// its text, which are what a box of it is asked of. It tests each value of
-    /// the metric, so whether it holds of this event is not told.
-    // unproved(pending #5246)
-    fn filter_told(&mut self, of: &Part, ctx: Ctx) -> Term {
-        let boxed = self.boxed_deep(of, ctx);
-        let told = match under(boxed.draft(), "args").map(|args| &args.kind) {
-            Some(opentide_mir::Kind::List(args)) => {
-                args.iter().map(|arg| Term::from_json(copy(arg))).collect()
-            }
-            _ => Vec::new(),
-        };
-        Term::call("list", told).at(self.session.place(of.at), self.session.via())
-    }
-
     /// A call that the meaning has no value for: the box of the part, named
     /// `yaral`, which is told what the part reads and then its text.
+    #[verus_spec(r =>
+        ensures
+            plainly(r.formal()),
+            grows(*old(self), *final(self)),
+            forall|q: Asked, w: World, s: Scope|
+                #![trigger fits(*final(self), ctx, q, w, s), box_value(q, "yaral"@, *expr, false)]
+                fits(*final(self), ctx, q, w, s) && simple(*expr) && readable(
+                    *old(self),
+                    ctx,
+                    q,
+                    *expr,
+                    false,
+                ) ==> worth(w, r, s, box_value(q, "yaral"@, *expr, false)),
+        decreases *expr, 2nat,
+    )]
     pub(super) fn boxed_call(&mut self, expr: &Part, why: Why, ctx: Ctx) -> Term {
         self.boxed_term(expr, "yaral", why, ctx)
     }
 
-    /// The functions that are not one expression with holes.
-    // unproved(pending #5246)
-    #[expect(clippy::too_many_lines, reason = "one arm for each function")]
+    /// The functions that are not one expression with holes. Nothing where the function is
+    /// none of these or is not written as it takes its arguments. A function of a regular
+    /// expression of one text is worth the meaning's [`coded_of`] ([`captures_as`],
+    /// [`swaps_as`]).
+    #[verus_spec(r =>
+        requires
+            depth < NEST,
+            expr.is matches Kind::Call(of) && of == *call,
+            name@ == call.name@,
+            !has_metric_argument(*call),
+        ensures
+            r matches Some(made) ==> ((name@ == "re.capture"@ || name@ == "re.capture_all"@) && !call.nocase
+                ==> call.args@.len() == 2 && (value_covered(children(*expr)[0], depth as nat + 1) && proved_in(
+                *old(self),
+            ) && !old(self).search ==> (one_text(children(*expr)[1]) matches Some(text) ==> (mir_groups(
+                text,
+                name@ == "re.capture_all"@,
+            ) is Some ==> captures_as(
+                *old(self),
+                *final(self),
+                made,
+                *call,
+                children(*expr)[0],
+                text,
+                ctx,
+                depth as nat + 1,
+            ))))),
+            r matches Some(made) ==> (name@ == "re.replace"@ && !call.nocase ==> call.args@.len() == 3 && (
+            value_covered(children(*expr)[0], depth as nat + 1) && proved_in(*old(self)) && !old(self).search
+                ==> (one_text(children(*expr)[1]) matches Some(text) ==> (string_text(children(*expr)[2]) matches Some(
+                new,
+            ) ==> (mir_groups(text, true) is Some ==> swaps_as(
+                *old(self),
+                *final(self),
+                made,
+                *call,
+                children(*expr)[0],
+                text,
+                new,
+                ctx,
+                depth as nat + 1,
+            )))))),
+            r is None && codes_covered(*old(self), *expr, *call, depth as nat) ==> grows(*old(self), *final(self)),
+        decreases *expr, 3nat, 0nat,
+    )]
     fn coded(
         &mut self,
         expr: &Part,
@@ -4578,123 +5736,302 @@ impl Lowering<'_, '_> {
         depth: u32,
     ) -> Option<Term> {
         let args = arguments(call);
-        let at = expr.at;
-        let place = self.session.place(at);
-        let text = |t: &str| Term::text(t).at(place, &[]);
+        let place = self.session.place(expr.at);
+        proof! {
+            lemma_still(*self);
+            lemma_arguments(*call);
+            name_letters!();
+            assert forall|i: int| 0 <= i < args@.len() implies *(#[trigger] args@[i]).1 == children(*expr)[i]
+                && is_smaller_than(children(*expr)[i], *expr) by {
+                lemma_child_below(*expr, i);
+            }
+        }
+        if name == "re.capture" || name == "re.capture_all" {
+            if args.len() != 2 {
+                return None;
+            }
+            self.coded_capture(call, (args[0].1, args[1].1), ctx, depth, place)
+        } else if name == "re.replace" {
+            if args.len() != 3 {
+                return None;
+            }
+            self.coded_replace(call, (args[0].1, args[1].1, args[2].1), ctx, depth, place)
+        } else if name == "arrays.length" {
+            if args.len() != 1 {
+                return None;
+            }
+            self.coded_length(args[0].1, ctx, place)
+        } else if name == "arrays.min" {
+            if args.len() == 1 {
+                Some(self.coded_min(args[0].1, false, ctx, depth, place))
+            } else if args.len() == 2 {
+                let flag = args[1].1;
+                if !is_literal(flag) {
+                    return None;
+                }
+                let ignore = matches!(flag.is, Kind::Bool(true));
+                Some(self.coded_min(args[0].1, ignore, ctx, depth, place))
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    }
+
+    /// `re.capture`, or `re.capture_all`, of a value by one pattern with at most one group.
+    #[verus_spec(r =>
+        requires
+            depth < NEST,
+        ensures
+            r matches Some(made) ==> (!call.nocase ==> (value_covered(*of, depth as nat + 1) && proved_in(*old(self))
+                && !old(self).search ==> (one_text(*pattern) matches Some(text) ==> (mir_groups(
+                text,
+                call.name@ == "re.capture_all"@,
+            ) is Some && (call.name@ == "re.capture"@ || call.name@ == "re.capture_all"@) ==> captures_as(
+                *old(self),
+                *final(self),
+                made,
+                *call,
+                *of,
+                text,
+                ctx,
+                depth as nat + 1,
+            ))))),
+            r is None ==> *final(self) == *old(self),
+        decreases *of, value_measure(*of) + 1,
+    )]
+    fn coded_capture(
+        &mut self,
+        call: &Call,
+        (of, pattern): (&Part, &Part),
+        ctx: Ctx,
+        depth: u32,
+        place: ByteSpan,
+    ) -> Option<Term> {
+        proof_decl! { let ghost was = *self; }
+        proof! { name_letters!(); }
+        let every = call.name.as_str() == "re.capture_all";
+        let patterns = patterns_of(pattern)?;
+        // One with two readings is made before ([`Self::two_code`]).
+        if patterns.len() != 1 {
+            return None;
+        }
+        let reading = patterns[0].as_str();
+        let count = groups_of(reading, every);
+        // `capture` has no empty pattern.
+        if reading.is_empty() || count > 1 {
+            return None;
+        }
+        let value = self.value(of, ctx, depth + 1);
+        proof_decl! { let ghost read = value; }
+        let open = self.case_of_letters(reading, call.nocase);
+        // Verus says nothing of `u32::from` of a `bool`.
+        let group = match count {
+            0 => 0,
+            _ => 1,
+        };
+        let r = found_by(&value, reading, group, every, open, place);
+        proof! {
+            if value_covered(*of, depth as nat + 1) && proved_in(was) && !was.search && !call.nocase {
+                if one_text(*pattern) is Some && mir_groups(one_text(*pattern)->0, every) is Some && (call.name@
+                    == "re.capture"@ || call.name@ == "re.capture_all"@) {
+                    let text = one_text(*pattern)->0;
+                    assert(reading@ == text);
+                    assert(gives_value(was, *self, read, *of, ctx, depth as nat + 1));
+                    assert forall|q: Asked, w: World, s: Scope, unknown: Has|
+                        #![trigger fits(*self, ctx, q, w, s), capture_coded(q, *call, meant(q, *of, depth as nat + 1, None), text, unknown)]
+                        fits(*self, ctx, q, w, s) && ready(was, ctx, q, *of, depth as nat + 1) && meant(q, *of, depth as nat + 1, None) is Str
+                            && (every ==> each_holds(text, meant(q, *of, depth as nat + 1, None))) implies worth(
+                        w,
+                        r,
+                        s,
+                        capture_coded(q, *call, meant(q, *of, depth as nat + 1, None), text, unknown),
+                    ) by {
+                        let v = meant(q, *of, depth as nat + 1, None);
+                        lemma_capture_of(q, *call, v, text, unknown);
+                        assert(worth(w, read, s, v));
+                        assert(worth(w, r, s, capture(v, text, every, unknown)));
+                    }
+                }
+            }
+        }
+        Some(r)
+    }
+
+    /// `re.replace` of a value by one pattern, with a replacement that says only what the
+    /// pattern has.
+    #[verus_spec(r =>
+        requires
+            depth < NEST,
+        ensures
+            r matches Some(made) ==> (!call.nocase ==> (value_covered(*of, depth as nat + 1) && proved_in(*old(self))
+                && !old(self).search ==> (one_text(*pattern) matches Some(text) ==> (string_text(*by) matches Some(new)
+                ==> (mir_groups(text, true) is Some && call.name@ == "re.replace"@ ==> swaps_as(
+                *old(self),
+                *final(self),
+                made,
+                *call,
+                *of,
+                text,
+                new,
+                ctx,
+                depth as nat + 1,
+            )))))),
+            r is None && value_covered(*of, depth as nat + 1) && proved_in(*old(self)) ==> grows(*old(self), *final(self)),
+        decreases *of, value_measure(*of) + 1,
+    )]
+    fn coded_replace(
+        &mut self,
+        call: &Call,
+        (of, pattern, by): (&Part, &Part, &Part),
+        ctx: Ctx,
+        depth: u32,
+        place: ByteSpan,
+    ) -> Option<Term> {
+        proof_decl! { let ghost was = *self; }
+        proof! {
+            lemma_still(was);
+            name_letters!();
+        }
+        let patterns = patterns_of(pattern)?;
+        if patterns.len() != 1 {
+            return None;
+        }
+        let reading = patterns[0].as_str();
+        let new = string_of(by)?;
+        let groups = groups_of(reading, true);
+        if !is_said(&new, groups) {
+            return None;
+        }
+        let value = self.value(of, ctx, depth + 1);
+        proof_decl! { let ghost read = value; }
+        let flagged = behind_flag(reading).is_some();
+        let open = if flagged {
+            None
+        } else {
+            self.case_of_letters(reading, call.nocase)
+        };
+        // Where the argument is written, its parentheses too.
+        if call.args.len() < 2 {
+            return None;
+        }
+        let from = call.args[1].value_at?;
+        let texts = vec![unflagged_text(reading)];
+        let what = self.text_of(&texts, from);
+        proof_decl! { let ghost sought = what; }
+        let r = swapped_by(&value, what, flagged, new.as_str(), open, place);
+        proof! {
+            if value_covered(*of, depth as nat + 1) && proved_in(was) && !was.search && !call.nocase {
+                if one_text(*pattern) is Some && string_text(*by) is Some && mir_groups(one_text(*pattern)->0, true)
+                    is Some && call.name@ == "re.replace"@ {
+                    let text = one_text(*pattern)->0;
+                    let said = string_text(*by)->0;
+                    assert(reading@ == text && new@ == said);
+                    assert(gives_value(was, *self, read, *of, ctx, depth as nat + 1));
+                    assert(replaces(text, said));
+                    assert forall|q: Asked, w: World, s: Scope, unknown: Has|
+                        #![trigger fits(*self, ctx, q, w, s), replace_coded(q, *call, meant(q, *of, depth as nat + 1, None), text, said, unknown)]
+                        fits(*self, ctx, q, w, s) && ready(was, ctx, q, *of, depth as nat + 1) && meant(q, *of, depth as nat + 1, None) is Str
+                            implies worth(
+                        w,
+                        r,
+                        s,
+                        replace_coded(q, *call, meant(q, *of, depth as nat + 1, None), text, said, unknown),
+                    ) by {
+                        let v = meant(q, *of, depth as nat + 1, None);
+                        lemma_replace_of(q, *call, v, text, said, unknown);
+                        assert(worth(w, read, s, v));
+                        assert(texts@[0]@ == unflagged(text).0);
+                        assert(worth(w, sought, s, Has::Str(unflagged(text).0)));
+                        assert(worth(w, r, s, replace(v, text, said, unknown)));
+                    }
+                }
+            }
+        }
+        Some(r)
+    }
+
+    /// `arrays.length` of a path through repeated fields: the size of the innermost list,
+    /// added up over each level above it. The page: the elements of all the levels of the
+    /// path.
+    #[verus_spec(r =>
+        ensures
+            grows(*old(self), *final(self)),
+    )]
+    fn coded_length(&mut self, of: &Part, ctx: Ctx, place: ByteSpan) -> Option<Term> {
+        // Of a path through one repeated field, its last: `array_code`.
+        let (input, path) = self.locate(of)?;
+        if !path.list {
+            return None;
+        }
+        let mut levels = self.levels(input, &path, place, ctx)?.levels;
+        let (innermost, _) = levels.pop()?;
+        let mut count = Term::call("size", vec![innermost]).at(place, &[]);
+        #[cfg_attr(verus_keep_ghost, verus_spec(decreases levels.len()))]
+        while let Some((list, element)) = levels.pop() {
+            count = Term::call("list_map", vec![list])
+                .at(place, &[])
+                .with("as", element.as_str())
+                .with("do", count);
+            count = Term::call("list_sum", vec![count]).at(place, &[]);
+        }
+        Some(count)
+    }
+
+    /// `arrays.min`: the first of the sorted list, as a number, and 0 where there is none.
+    /// `ignore` leaves the zeros out.
+    #[verus_spec(r =>
+        requires
+            depth < NEST,
+        decreases *arg, value_measure(*arg) + 2,
+    )]
+    fn coded_min(
+        &mut self,
+        arg: &Part,
+        ignore: bool,
+        ctx: Ctx,
+        depth: u32,
+        place: ByteSpan,
+    ) -> Term {
         let number = |n: i64| Term::constant(Constant::Int(n)).at(place, &[]);
         let call_of = |name: &str, args: Vec<Term>| Term::call(name, args).at(place, &[]);
-        Some(match name {
-            "re.capture" | "re.capture_all" => {
-                let [(_, of), (_, pattern)] = args.as_slice() else {
-                    return None;
-                };
-                let patterns = patterns_of(pattern)?;
-                // One with two readings is made before ([`Self::two_code`]).
-                let [pattern] = patterns.as_slice() else {
-                    return None;
-                };
-                let count = groups_of(pattern, name == "re.capture_all");
-                // `capture` has no empty pattern.
-                if pattern.is_empty() || count > 1 {
-                    return None;
-                }
-                let of = self.value(of, ctx, depth + 1);
-                let (pattern, case) = self.case_of_pattern(pattern, call.nocase);
-                let found = call_of("capture", vec![of])
-                    .with("pattern", pattern)
-                    .with("dialect", "re2")
-                    .with("case", case)
-                    .with("group", u32::try_from(count).unwrap_or(0))
-                    .with("no_match", "empty");
-                if name == "re.capture_all" {
-                    found.with("all", true)
-                } else {
-                    found
-                }
-            }
-            "re.replace" => {
-                let [(_, of), (_, pattern), (_, with)] = args.as_slice() else {
-                    return None;
-                };
-                let patterns = patterns_of(pattern)?;
-                let [pattern] = patterns.as_slice() else {
-                    return None;
-                };
-                let with = string_of(with)?;
-                if !is_said(&with, groups_of(pattern, true)) {
-                    return None;
-                }
-                let with = replacement(&with);
-                let of = self.value(of, ctx, depth + 1);
-                let (pattern, case) = self.case_of_pattern(pattern, call.nocase);
-                // Where the argument is written, its parentheses too.
-                let pattern = self.text_of(&[pattern.to_owned()], call.args.get(1)?.value_at?);
-                call_of("replace", vec![of, pattern, text(&with)])
-                    .with("dialect", "re2")
-                    .with("case", case)
-            }
-            "arrays.length" => {
-                let [(_, of)] = args.as_slice() else {
-                    return None;
-                };
-                // Of a path through several repeated fields: the others are made by
-                // `array_code`. The page: the elements of all the levels of the path.
-                let levels = self
-                    .locate(of)
-                    .filter(|(_, path)| path.list)
-                    .and_then(|(input, path)| self.levels(input, &path, place, ctx))
-                    .map(|made| made.levels);
-                let mut levels = levels?;
-                let mut count = call_of("size", vec![levels.pop()?.0]);
-                while let Some((list, element)) = levels.pop() {
-                    count = call_of("list_map", vec![list])
-                        .with("as", element.as_str())
-                        .with("do", count);
-                    count = call_of("list_sum", vec![count]);
-                }
-                count
-            }
-            "arrays.min" => {
-                let (of, ignore) = match args.as_slice() {
-                    [(_, of)] => (of, false),
-                    [(_, of), (_, flag)] => {
-                        if !is_literal(flag) {
-                            return None;
-                        }
-                        (of, flag.is == Kind::Bool(true))
-                    }
-                    _ => return None,
-                };
-                let mut of = self.listed(of, ctx, depth);
-                if ignore {
-                    let element = Term::element("$x").at(place, &[]);
-                    let keep = Predicate::test(
-                        element,
-                        crate::form::Op::Eq(None),
-                        vec![number(0)],
-                        Truth::False,
-                    )
-                    .negated()
-                    .at(place, &[]);
-                    of = call_of("list_filter", vec![of])
-                        .with("as", "$x")
-                        .with("where", keep);
-                }
-                let first = call_of("get", vec![call_of("list_sort", vec![of]), number(0)]);
-                let first = crate::cast::number(first).at(place, &[]);
-                let zero = Term::constant(Constant::Real(0.0)).at(place, &[]);
-                call_of("coalesce", vec![first, zero])
-            }
-            _ => return None,
-        })
+        let mut of = self.listed(arg, ctx, depth);
+        if ignore {
+            let element = Term::element("$x").at(place, &[]);
+            let keep = Predicate::test(
+                element,
+                crate::form::Op::Eq(None),
+                vec![number(0)],
+                Truth::False,
+            )
+            .negated()
+            .at(place, &[]);
+            of = call_of("list_filter", vec![of])
+                .with("as", "$x")
+                .with("where", keep);
+        }
+        let first = call_of("get", vec![call_of("list_sort", vec![of]), number(0)]);
+        let first = crate::cast::number(first).at(place, &[]);
+        let zero = Term::constant(Constant::Real(0.0)).at(place, &[]);
+        call_of("coalesce", vec![first, zero])
     }
 }
 
 /// Whether an argument of a metrics function is a filter of the metric: its
 /// name is `filter`, or it is a test.
-// unproved(pending #5246)
+#[verus_spec(r =>
+    ensures
+        r == (text_in(name) == Some("filter"@) || is_boolean(of.is)),
+        forall|written: Written| written.value == Some(*of) && name_of(written) == text_in(name)
+            ==> r == #[trigger] meaning_filter(written),
+)]
 fn is_filter(name: Option<&str>, of: &Part) -> bool {
-    name == Some("filter")
+    let named = match name {
+        Some(name) => name == "filter",
+        None => false,
+    };
+    named
         || matches!(
             of.is,
             Kind::And(_)
@@ -4719,6 +6056,7 @@ pub(super) fn duration(seconds: i64) -> Duration {
 mod tests {
     use super::*;
     use crate::fill::fill;
+    use crate::form::{copy, under};
     use crate::told::filled::single::{has_lists, some_has_lists};
     use crate::told::filled::{is_tidy, is_tidy_test};
     use crate::yaral::profile;
