@@ -573,14 +573,16 @@ pub open spec fn ignoring_case(q: Asked) -> Case {
 }
 
 /// A pattern of `mode=glob`: "You must add the * to the beginning and end of the
-/// string" (functions-match); `*` "cannot be escaped" (syntax-operators).
-pub open spec fn stars(pattern: Text) -> Seq<Piece> {
+/// string" (functions-match); `*` "cannot be escaped" (syntax-operators), so each one of
+/// the cell is a run and every other character is itself, a backslash too. With
+/// `ignoreCase` the characters are folded one by one.
+pub open spec fn stars(case: Case, pattern: Text) -> Seq<Piece> {
     pattern.map_values(
         |c: char|
             if c == '*' {
                 Piece::Run
             } else {
-                Piece::Is(seq![c])
+                Piece::Is(fold(case, seq![c]))
             },
     )
 }
@@ -593,7 +595,7 @@ pub open spec fn meets_cell(mode: Mode, case: Case, v: Value, cell: Value) -> bo
         Mode::Exact => fold(case, text_of(v)) == fold(case, text_of(cell)),
         // As `cidr()` reads an address and a subnet: of texts, and of addresses.
         Mode::Cidr => in_network(v, cell) == Truth::True,
-        Mode::Glob => glob(fold(case, text_of(v)), stars(fold(case, text_of(cell)))),
+        Mode::Glob => glob(fold(case, text_of(v)), stars(case, text_of(cell))),
     }
 }
 

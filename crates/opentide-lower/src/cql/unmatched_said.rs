@@ -65,7 +65,6 @@ pub open spec fn unmatched(
 proof fn lemma_row_met(h: How, q: Asked, file: Seq<Record>, t: Lookup, e: Event, j: int)
     requires
         t.fields.len() == t.columns.len(),
-        !(h.mode is Glob),
         t.mode == h.mode,
         t.ignore_case == h.ignore,
         forall|k: int| 0 <= k < t.columns.len() ==> (#[trigger] t.columns[k]).len() > 0,
@@ -203,7 +202,6 @@ pub proof fn lemma_unmatched_said(
         t.fields == fields,
         t.columns == columns,
         fields.len() == columns.len(),
-        !(h.mode is Glob),
         t.mode == h.mode,
         t.ignore_case == h.ignore,
         forall|k: int| 0 <= k < columns.len() ==> (#[trigger] columns[k]).len() > 0,
@@ -285,7 +283,6 @@ pub proof fn lemma_unmatched_stage(
         t.fields == fields,
         t.columns == columns,
         fields.len() == columns.len(),
-        !(h.mode is Glob),
         t.mode == h.mode,
         t.ignore_case == h.ignore,
         forall|k: int| 0 <= k < columns.len() ==> (#[trigger] columns[k]).len() > 0,

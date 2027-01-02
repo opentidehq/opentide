@@ -677,7 +677,7 @@ proof fn lemma_lookup(
             ),
         keeps_unmet(r),
         keys_all(h, cond, columns),
-        !(h.mode is Glob),
+        h.mode is Glob ==> fields.len() == 1,
         keyed(fields, columns),
         all_worth(names, s.query, s.cols, keys, fields),
     ensures
@@ -765,6 +765,7 @@ proof fn lemma_says_unmatched(
     after: Layout,
 )
     requires
+        h.mode is Glob ==> fields.len() == 1,
         call.name@ == "match"@,
         !call.stray,
         of_parameters(args_of(call), unmatched_parameters()),
@@ -803,6 +804,13 @@ proof fn lemma_says_unmatched(
     reveal_strlit("mode");
     reveal_strlit("string");
     reveal_strlit("cidr");
+    reveal_strlit("glob");
+    assert("glob"@ != "string"@) by {
+        assert("glob"@.len() != "string"@.len());
+    }
+    assert("glob"@ != "cidr"@) by {
+        assert("glob"@[0] != "cidr"@[0]);
+    }
     assert("cidr"@ != "string"@) by {
         assert("cidr"@.len() != "string"@.len());
     }
@@ -1248,7 +1256,7 @@ impl Lowerer<'_> {
         {
             return false;
         }
-        let Some((cidr, ignore)) = super::usual_words::mode_written(call) else {
+        let Some((cidr, glob, ignore)) = super::usual_words::mode_written(call) else {
             return false;
         };
         // `!match()` keeps the events without a row whatever `strict` says.
@@ -1276,7 +1284,8 @@ impl Lowerer<'_> {
         let Some(columns) = columns else {
             return false;
         };
-        if fields.is_empty() || columns.len() != fields.len() {
+        // "mode=glob does not support multi-column matching" (functions-match).
+        if fields.is_empty() || columns.len() != fields.len() || (glob && fields.len() != 1) {
             return false;
         }
         if file.as_str().unicode_len() == 0
@@ -1294,12 +1303,12 @@ impl Lowerer<'_> {
         let main = self.without_mark(main, at);
         proof_decl! { let ghost input = main.formal(); }
 
-        let (params, tests) = self.keys_of(&fields, &columns, &flow.cols, cidr, ignore, at);
+        let (params, tests) = self.keys_of(&fields, &columns, &flow.cols, (cidr, glob), ignore, at);
         proof_decl! {
             let ghost keys = Seq::new(params@.len(), |i: int| params@[i].1);
             let ghost params_said = params@;
         }
-        proof_decl! { let ghost h = How { mode: mode_of(cidr), ignore: ignore }; }
+        proof_decl! { let ghost h = How { mode: mode_of(cidr, glob), ignore: ignore }; }
         proof_with! { Ghost(h), Ghost(texts_of(columns@)) }
         let test = self.all_keys(tests, at);
         proof_decl! { let ghost cond = test; }

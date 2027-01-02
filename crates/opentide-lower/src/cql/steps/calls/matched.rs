@@ -534,6 +534,7 @@ spec fn is_matched(
     &&& keyed(fields, columns)
     &&& file.len() > 0
     &&& defined_table(query, file) is None
+    &&& !(h.mode is Glob)
     &&& super::usual_words::mode_said(args_of(call), h.mode)
     &&& switch(args_of(call), "ignoreCase"@, false) == Some(h.ignore)
     &&& switch(args_of(call), "strict"@, true) == Some(true)
@@ -659,7 +660,7 @@ impl Lowerer<'_> {
             r matches Some((file, fields, columns, cidr, ignore)) ==> fields@.len() == columns@.len() > 0
                 && cols.kept().1 =~= Seq::empty()
                 && keyed(texts_of(fields@), texts_of(columns@))
-                && is_matched(How { mode: mode_of(cidr), ignore: ignore }, self.query@, *call, file@, texts_of(fields@), texts_of(columns@), Seq::empty()),
+                && is_matched(How { mode: mode_of(cidr, false), ignore: ignore }, self.query@, *call, file@, texts_of(fields@), texts_of(columns@), Seq::empty()),
     )]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
     fn matched_asked<'a>(
@@ -686,7 +687,10 @@ impl Lowerer<'_> {
         if !switched(call, "strict", true)? {
             return None;
         }
-        let (cidr, ignore) = super::usual_words::mode_written(call)?;
+        let (cidr, glob, ignore) = super::usual_words::mode_written(call)?;
+        if glob {
+            return None;
+        }
         let file_arg = given(call, "file")?;
         let file = text_written(file_arg)?;
         if given(call, "field").is_none() || given(call, "include").is_none() {
@@ -755,12 +759,12 @@ impl Lowerer<'_> {
         proof_decl! { let ghost input = flow.plan.formal(); }
         let main = std::mem::replace(&mut flow.plan, Plan::named(""));
 
-        let (params, tests) = self.keys_of(&fields, &columns, &flow.cols, cidr, ignore, at);
+        let (params, tests) = self.keys_of(&fields, &columns, &flow.cols, (cidr, false), ignore, at);
         proof_decl! {
             let ghost keys = Seq::new(params@.len(), |i: int| params@[i].1);
             let ghost params_said = params@;
         }
-        proof_decl! { let ghost h = How { mode: mode_of(cidr), ignore: ignore }; }
+        proof_decl! { let ghost h = How { mode: mode_of(cidr, false), ignore: ignore }; }
         proof_with! { Ghost(h), Ghost(texts_of(columns@)) }
         let test = self.all_keys(tests, at);
         proof_decl! { let ghost cond = test; }

@@ -5,11 +5,10 @@ use opentide_core::ByteSpan;
 use vstd::prelude::*;
 
 use crate::form::{
-    Agg, Aggregate, Constant, Frame, From, Keys, Limit, Op, Order, Plan, Predicate, Term,
+    Agg, Aggregate, Constant, Frame, From, Keys, Limit, Order, Plan, Predicate, Term,
 };
-use crate::words::{Dir, JoinKind, MissingKey, Place, Truth, Wildcards};
+use crate::words::{Dir, JoinKind, MissingKey, Place};
 
-use super::filter::text_test;
 use super::names::Names;
 use super::stats::Folds;
 use super::{Columns, Event, Flow, Lowerer, wide};
@@ -351,22 +350,7 @@ impl Lowerer<'_> {
                 self.exact_key(param, column, at)
             };
         }
-        let given = self.at(Term::param(param), at);
-        let held = self.at(Term::field(column, None), at);
-        // A glob of a plan reads `\*` as a star, and `\\` as one backslash. To
-        // LogScale a `*` cannot be escaped (syntax-operators) and a backslash of a
-        // cell is itself, so each one is doubled.
-        let one = self.at(Term::text("\\"), at);
-        let two = self.at(Term::text("\\\\"), at);
-        let doubled = Term::call("replace", vec![held, one, two]).with("case", "exact");
-        let pattern = self.at(doubled, at);
-        let test = text_test(
-            given,
-            Op::Glob(self.case(ignore, "ignore_case"), Wildcards::Star),
-            vec![pattern],
-            Truth::False,
-        );
-        self.at(test, at)
+        self.glob_key(param, column, ignore, at)
     }
 
     /// Which matching rows come first: the most specific subnet, the first
