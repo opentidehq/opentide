@@ -43,7 +43,8 @@ use super::meaning::stages::reads::{
     Use, all_uses, crossed, parts_of, reached_by, reading_parts, table_var,
 };
 use super::meaning::{
-    atom, eaches, eaches_of, exists_named, holds as test_holds, ordered, tested, value, value_in,
+    atom, eaches, eaches_of, exists_named, holds as test_holds, ordered, tested, value,
+    value_in,
 };
 use super::members::stands;
 use super::ordinary::lemma_in_flat;
@@ -80,6 +81,7 @@ use super::fields::Source as Of;
 use super::fits::answers_boxes;
 use super::laid_fits::of_held;
 use super::laid_lines::{has_field, lines_valued};
+use super::sourced::named_root;
 use super::lone_answers::{has_time, host_is_text, is_lone_run};
 use super::lone_fed::{event_read, events_read, own_given, run_read, shaped_at, starts_fit};
 use super::lone_grouped::{row_told, rows_told};
@@ -231,7 +233,7 @@ fn both(at: ByteSpan, off: Ghost<ByteSpan>) -> (r: Part)
 }
 
 /// The names of the example are ones that the reader makes.
-proof fn lemma_reader_names()
+pub(super) proof fn lemma_reader_names()
     ensures
         reader_name("principal"@),
         reader_name("hostname"@),
@@ -247,7 +249,7 @@ proof fn lemma_reader_names()
 }
 
 /// The lengths and first letters that tell the names of the example apart.
-proof fn lemma_words()
+pub(super) proof fn lemma_words()
     ensures
         "e"@.len() == 1,
         "principal"@.len() == 9,
@@ -286,20 +288,21 @@ proof fn lemma_words()
     reveal_strlit("metadata.event_timestamp.seconds");
 }
 
-/// A field `a.b` of `$e` is a plain field where the two are names of the example.
+/// A field `a.b` is a plain field where the two are names of the example.
 #[verifier::spinoff_prover]
-proof fn lemma_plain_field(path: Path, a: Text, b: Text)
+pub(super) proof fn lemma_plain_field(path: Path, a: Text, b: Text)
     requires
         path.known,
-        path.of@ == "e"@,
         path.steps@.len() == 2,
         path.steps@[0] matches Raw::Name(x) && x@ == a,
         path.steps@[1] matches Raw::Name(y) && y@ == b,
         a == "principal"@ || a == "metadata"@,
         b == "hostname"@ || b == "product_name"@ || b == "product_log_id"@,
+        path.of@.len() > 0,
     ensures
-        is_field(path),
-        is_named(path, a, b),
+        has_names(path, a, b),
+        path_plain(path),
+        named_root(path) is None,
 {
     lemma_words();
     lemma_reader_names();
@@ -349,6 +352,7 @@ fn lone() -> (r: Query)
     let third = field("e", "metadata", "product_log_id", at);
     let ghost (host, kind, id) = (path_of(first), path_of(second), path_of(third));
     proof {
+        lemma_words();
         lemma_plain_field(host, "principal"@, "hostname"@);
         lemma_plain_field(kind, "metadata"@, "product_name"@);
         lemma_plain_field(id, "metadata"@, "product_log_id"@);
@@ -404,24 +408,24 @@ fn lone() -> (r: Query)
 
 // ---- The run
 /// The name of the column of a field `a.b`.
-spec fn column_of(a: Text, b: Text) -> Text {
+pub(super) open spec fn column_of(a: Text, b: Text) -> Text {
     a + seq!['.'] + b
 }
 
-spec fn host_column() -> Text {
+pub(super) open spec fn host_column() -> Text {
     column_of("principal"@, "hostname"@)
 }
 
-spec fn kind_column() -> Text {
+pub(super) open spec fn kind_column() -> Text {
     column_of("metadata"@, "product_name"@)
 }
 
-spec fn id_column() -> Text {
+pub(super) open spec fn id_column() -> Text {
     column_of("metadata"@, "product_log_id"@)
 }
 
 /// Whether each column of a record is a text or a time.
-spec fn is_flat(r: Record) -> bool {
+pub(super) open spec fn is_flat(r: Record) -> bool {
     forall|i: int| 0 <= i < r.len() ==> (#[trigger] r[i]).1 is Str || r[i].1 is Time
 }
 
@@ -443,7 +447,7 @@ spec fn product(query: Query) -> Text {
 }
 
 /// The three fields of an event, whose product's name is `t`.
-spec fn stored_fields(t: Text) -> Record {
+pub(super) open spec fn stored_fields(t: Text) -> Record {
     seq![
         (host_column(), Value::Str(seq!['h'])),
         (kind_column(), Value::Str(t)),
@@ -451,15 +455,15 @@ spec fn stored_fields(t: Text) -> Record {
     ]
 }
 
-spec fn the_event(t: Text) -> Event {
+pub(super) open spec fn the_event(t: Text) -> Event {
     Event { id: seq!['1'], source: "events"@, time: 0, arrived: 0, fields: stored_fields(t) }
 }
 
-spec fn the_row(t: Text) -> Record {
+pub(super) open spec fn the_row(t: Text) -> Record {
     event_row(the_event(t))
 }
 
-spec fn the_env(m: means::Module) -> Env {
+pub(super) open spec fn the_env(m: means::Module) -> Env {
     Env {
         opened: |name: Text|
             if name == step_name(300) {
@@ -475,7 +479,7 @@ spec fn the_env(m: means::Module) -> Env {
 }
 
 /// The run: the same stored row four times.
-spec fn the_run(t: Text) -> Run {
+pub(super) open spec fn the_run(t: Text) -> Run {
     Run {
         id: RunId::Nth(0),
         now: 0,
@@ -487,11 +491,16 @@ spec fn the_run(t: Text) -> Run {
     }
 }
 
-spec fn the_world(m: means::Module, t: Text) -> World {
+pub(super) open spec fn the_world(m: means::Module, t: Text) -> World {
     World { module: m, env: the_env(m), run: the_run(t), left: 0 }
 }
 
-spec fn the_pages(m: means::Module, source: Text, query: Query) -> Pages {
+pub(super) open spec fn the_pages(
+    m: means::Module,
+    source: Text,
+    query: Query,
+    t: Text,
+) -> Pages {
     Pages {
         base: Asked {
             env: the_env(m),
@@ -509,12 +518,12 @@ spec fn the_pages(m: means::Module, source: Text, query: Query) -> Pages {
             fields: Map::empty(),
             bounds: None,
         },
-        data: data_of(the_env(m), the_run(product(query))),
+        data: data_of(the_env(m), the_run(t)),
         query,
     }
 }
 
-spec fn the_lie() -> Lie {
+pub(super) open spec fn the_lie() -> Lie {
     Lie { hop: true, size: nanos(300), step: nanos(300), origin: 0 }
 }
 
@@ -592,7 +601,7 @@ proof fn lemma_fields(t: Text)
 
 /// What the row of the event has.
 #[verifier::spinoff_prover]
-proof fn lemma_row(t: Text)
+pub(super) proof fn lemma_row(t: Text)
     ensures
         is_flat(the_row(t)),
         value_at(the_row(t), host_column()) == Value::Str(seq!['h']),
@@ -842,7 +851,7 @@ proof fn lemma_last_open(of: Typing, steps: Seq<Step>, n: int)
 
 /// The event is one that the theorem takes.
 #[verifier::spinoff_prover]
-proof fn lemma_event_read(t: Text)
+pub(super) proof fn lemma_event_read(t: Text)
     ensures
         event_read(the_row(t)),
 {
@@ -886,7 +895,7 @@ proof fn lemma_event_read(t: Text)
 
 /// The run has that row four times, each at the time 0.
 #[verifier::spinoff_prover]
-proof fn lemma_data(m: means::Module, t: Text)
+pub(super) proof fn lemma_data(m: means::Module, t: Text)
     ensures
         data_of(the_env(m), the_run(t)).events.len() == 4,
         forall|k: int|
@@ -929,7 +938,7 @@ proof fn lemma_data(m: means::Module, t: Text)
 
 // ---- What is read of the event
 /// Whether a variable is the event of the run.
-spec fn is_there(of: Seen, t: Text) -> bool {
+pub(super) open spec fn is_there(of: Seen, t: Text) -> bool {
     of.from is Events && of.event == the_row(t) && of.there
 }
 
@@ -937,13 +946,12 @@ spec fn is_there(of: Seen, t: Text) -> bool {
 #[verifier::spinoff_prover]
 proof fn lemma_value(q: Asked, path: Path, a: Text, b: Text, text: Text, t: Text)
     requires
-        is_field(path),
-        is_named(path, a, b),
+        has_names(path, a, b),
         a == "principal"@ || a == "metadata"@,
         b == "hostname"@ || b == "product_name"@ || b == "product_log_id"@,
         typed_after(start(Root::Udm), steps_of(path)) is Text,
         !repeats(start(Root::Udm), steps_of(path)),
-        is_there(seen_by(q, "e"@), t),
+        is_there(seen_by(q, path.of@), t),
         value_at(the_row(t), column_of(a, b)) == Value::Str(text),
         holds(the_row(t), column_of(a, b)),
     ensures
@@ -977,55 +985,54 @@ proof fn lemma_value(q: Asked, path: Path, a: Text, b: Text, text: Text, t: Text
     }
 }
 
-/// A choice that has `$e` has the event of the run for it.
+/// A choice that has a variable of events has the event of the run for it.
 #[verifier::spinoff_prover]
-proof fn lemma_choice(ctx: Pages, p: Picks, t: Text)
+pub(super) proof fn lemma_choice(ctx: Pages, p: Picks, v: Text, t: Text)
     requires
         is_choice(ctx, p),
-        p.contains_key("e"@),
-        source_of(ctx, "e"@) is Events,
+        p.contains_key(v),
+        source_of(ctx, v) is Events,
         forall|k: int|
             0 <= k < ctx.data.events.len() ==> (#[trigger] ctx.data.events[k]).record == the_row(t),
     ensures
-        is_there(meant_seen(ctx, "e"@, p), t),
+        is_there(meant_seen(ctx, v, p), t),
 {
     hide(the_row);
-    let b = p["e"@];
-    assert(p.dom().contains("e"@));
-    assert(options_of(ctx, any_row())("e"@).contains(b));
-    super::by_pivot::lemma_option_row(ctx, "e"@, any_row(), b);
+    let b = p[v];
+    assert(p.dom().contains(v));
+    assert(options_of(ctx, any_row())(v).contains(b));
+    super::by_pivot::lemma_option_row(ctx, v, any_row(), b);
     assert(ctx.data.events[b.row as int].record == the_row(t));
 }
 
 /// What such a choice is asked with has that event.
-proof fn lemma_asked(ctx: Pages, p: Picks, groups: Copy, held: Held, t: Text)
+proof fn lemma_asked(ctx: Pages, p: Picks, groups: Copy, held: Held, v: Text, t: Text)
     requires
-        is_there(meant_seen(ctx, "e"@, p), t),
-        forall|v: Text| #[trigger] variables(ctx.query).contains(v) <==> v == "e"@,
+        is_there(meant_seen(ctx, v, p), t),
+        variables(ctx.query).contains(v),
         groups == Map::<Seq<Text>, nat>::empty(),
     ensures
-        is_there(seen_by(asked_at(ctx, p, groups, held), "e"@), t),
+        is_there(seen_by(asked_at(ctx, p, groups, held), v), t),
 {
     let vars = variables(ctx.query);
-    assert(vars.contains("e"@));
-    assert(vars.contains(vars.last()));
+    super::counts::lemma_event_of(ctx, vars, p, v);
 }
 
 // ---- The windows
 /// The window from 0, which has the events.
-spec fn first_window() -> Span {
+pub(super) open spec fn first_window() -> Span {
     Span { start: 0, end: nanos(300), with_start: true, with_end: false }
 }
 
 /// The window up to 0, which has not its end and so none of them.
-spec fn before_window() -> Span {
+pub(super) open spec fn before_window() -> Span {
     Span { start: -nanos(300), end: 0, with_start: true, with_end: false }
 }
 
 // ---- The conjuncts
 /// What the rule's lines of `events` and the values of its placeholder read.
 #[verifier::spinoff_prover]
-proof fn lemma_field_read(
+pub(super) proof fn lemma_field_read(
     ctx: Pages,
     p: Picks,
     held: Held,
@@ -1036,14 +1043,13 @@ proof fn lemma_field_read(
     t: Text,
 )
     requires
-        is_field(path),
-        is_named(path, a, b),
+        has_names(path, a, b),
         a == "principal"@ || a == "metadata"@,
         b == "hostname"@ || b == "product_name"@ || b == "product_log_id"@,
         typed_after(start(Root::Udm), steps_of(path)) is Text,
         !repeats(start(Root::Udm), steps_of(path)),
-        is_there(meant_seen(ctx, "e"@, p), t),
-        forall|v: Text| #[trigger] variables(ctx.query).contains(v) <==> v == "e"@,
+        is_there(meant_seen(ctx, path.of@, p), t),
+        variables(ctx.query).contains(path.of@),
         value_at(the_row(t), column_of(a, b)) == Value::Str(text),
         holds(the_row(t), column_of(a, b)),
     ensures
@@ -1052,17 +1058,17 @@ proof fn lemma_field_read(
             &&& field_value(q, path) == Value::Str(text)
             &&& path_type(q, path) is Text
             &&& own_column(From::Events, steps_of(path)) is None
-            &&& is_there(seen_by(q, "e"@), t)
+            &&& is_there(seen_by(q, path.of@), t)
         }),
 {
     hide(the_row);
     hide(asked_at);
-    lemma_asked(ctx, p, Map::empty(), held, t);
+    lemma_asked(ctx, p, Map::empty(), held, path.of@, t);
     lemma_value(asked_at(ctx, p, Map::empty(), held), path, a, b, text, t);
 }
 
 /// Whether the pages have four events, each at the time 0.
-spec fn all_at_zero(ctx: Pages) -> bool {
+pub(super) open spec fn all_at_zero(ctx: Pages) -> bool {
     &&& ctx.data.events.len() == 4
     &&& forall|k: int|
         0 <= k < ctx.data.events.len() ==> (#[trigger] ctx.data.events[k]).time == Some(0int)
@@ -1106,7 +1112,8 @@ proof fn lemma_given(ctx: Pages, p: Picks, host: Path, kind: Path, id: Path)
     let t = product(ctx.query);
     lemma_row(t);
     super::lone_rule::lemma_lone_rule(ctx.query, host, kind, id);
-    lemma_choice(ctx, p, t);
+    assert(variables(ctx.query).contains("e"@));
+    lemma_choice(ctx, p, "e"@, t);
     lemma_field_read(ctx, p, none_held(), host, "principal"@, "hostname"@, seq!['h'], t);
 }
 
@@ -1189,7 +1196,8 @@ proof fn lemma_lines_valued(ctx: Pages, b: Bound, host: Path, kind: Path, id: Pa
     let p = only("e"@, b);
     let t = product(ctx.query);
     lemma_row(t);
-    lemma_choice(ctx, p, t);
+    lemma_choice(ctx, p, "e"@, t);
+    assert(variables(ctx.query).contains("e"@));
     assert forall|e: int, path: Path|
         #![trigger has_field(line_at(ctx.query, e), path)]
         is_line(ctx.query, e) && has_field(line_at(ctx.query, e), path) && path.of@
@@ -1210,18 +1218,17 @@ proof fn lemma_lines_valued(ctx: Pages, b: Bound, host: Path, kind: Path, id: Pa
     }
 }
 
-/// The lines of `events` read the address and the field that is compared.
+/// A field that a comparison of two parts with nothing under them reads is one of the two.
 #[verifier::spinoff_prover]
-proof fn lemma_line_field(query: Query, e: int, path: Path, host: Path, kind: Path, id: Path)
+pub(super) proof fn lemma_sides_field(part: Part, path: Path)
     requires
-        is_lone_rule(query, host, kind, id),
-        is_line(query, e),
-        has_field(line_at(query, e), path),
+        part.is matches Kind::Compare(x, _, y, _) && children(*x).len() == 0 && children(*y).len()
+            == 0,
+        has_field(part, path),
     ensures
-        path == host || path == kind,
+        part.is matches Kind::Compare(x, _, y, _) && (x.is == Kind::Field(path) || y.is
+            == Kind::Field(path)),
 {
-    assert(e == 0 || e == 1);
-    let part = line_at(query, e);
     let k = choose|k: int|
         0 <= k < preorder(part).len() && (#[trigger] preorder(part)[k]).is == Kind::Field(path);
     if let Kind::Compare(x, _, y, _) = part.is {
@@ -1239,6 +1246,25 @@ proof fn lemma_line_field(query: Query, e: int, path: Path, host: Path, kind: Pa
         reveal_with_fuel(preorders, 3);
         assert(preorders(seq![*x, *y]) =~= seq![*x, *y]);
         assert(preorder(part) =~= seq![part, *x, *y]);
+    }
+}
+
+/// The lines of `events` read the address and the field that is compared.
+#[verifier::spinoff_prover]
+proof fn lemma_line_field(query: Query, e: int, path: Path, host: Path, kind: Path, id: Path)
+    requires
+        is_lone_rule(query, host, kind, id),
+        is_line(query, e),
+        has_field(line_at(query, e), path),
+    ensures
+        path == host || path == kind,
+{
+    assert(e == 0 || e == 1);
+    let part = line_at(query, e);
+    if let Kind::Compare(x, _, y, _) = part.is {
+        assert(children(*x) =~= Seq::empty());
+        assert(children(*y) =~= Seq::empty());
+        lemma_sides_field(part, path);
     }
 }
 
@@ -1284,7 +1310,8 @@ proof fn lemma_bound(ctx: Pages, p: Picks, host: Path, kind: Path, id: Path)
     let none = Map::<Seq<Text>, nat>::empty();
     let t = product(ctx.query);
     lemma_row(t);
-    lemma_choice(ctx, p, t);
+    assert(variables(ctx.query).contains("e"@));
+    lemma_choice(ctx, p, "e"@, t);
     lemma_field_read(ctx, p, none_held(), host, "principal"@, "hostname"@, seq!['h'], t);
     let first = line_at(ctx.query, 0);
     let second = line_at(ctx.query, 1);
@@ -1345,7 +1372,8 @@ proof fn lemma_row_told(ctx: Pages, b: Bound, host: Path, kind: Path, id: Path)
     let p = only("e"@, b);
     let t = product(ctx.query);
     lemma_row(t);
-    lemma_choice(ctx, p, t);
+    assert(variables(ctx.query).contains("e"@));
+    lemma_choice(ctx, p, "e"@, t);
     lemma_bound(ctx, p, host, kind, id);
     let held = bindings(ctx, p, Map::empty());
     lemma_field_read(ctx, p, held, id, "metadata"@, "product_log_id"@, seq!['i'], t);
@@ -1408,14 +1436,14 @@ proof fn lemma_line_typed(ctx: Pages, p: Picks, a: int, y: Text, host: Path, kin
 
 /// The windows of the run start and end at times that fit.
 #[verifier::spinoff_prover]
-proof fn lemma_windows(ctx: Pages, m: means::Module, asked: Matched)
+pub(super) proof fn lemma_windows(ctx: Pages, m: means::Module, asked: Matched)
     requires
         window_of(ctx.query) == Some(asked),
         asked.kind is Hop,
         asked.seconds == Some(300i64),
         ctx.base.env == the_env(m),
-        forall|v: Text| #[trigger] variables(ctx.query).contains(v) <==> v == "e"@,
-        source_of(ctx, "e"@) is Events,
+        forall|v: Text| #[trigger]
+            variables(ctx.query).contains(v) ==> source_of(ctx, v) is Events,
         all_at_zero(ctx),
     ensures
         lies(ctx.base.env, asked, the_lie()),
@@ -1468,8 +1496,8 @@ proof fn lemma_lies(m: means::Module, asked: Matched)
 #[verifier::spinoff_prover]
 proof fn lemma_when(ctx: Pages, at: (int, int))
     requires
-        forall|v: Text| #[trigger] variables(ctx.query).contains(v) <==> v == "e"@,
-        source_of(ctx, "e"@) is Events,
+        forall|v: Text| #[trigger]
+            variables(ctx.query).contains(v) ==> source_of(ctx, v) is Events,
         all_at_zero(ctx),
         all_intervals(ctx).contains(at),
     ensures
@@ -1482,20 +1510,23 @@ proof fn lemma_when(ctx: Pages, at: (int, int))
     let i = choose|i: int| 0 <= i < vars.len() && f(#[trigger] vars[i]).contains(at);
     assert(vars.contains(vars[i]));
     let rows = ctx.data.events;
-    assert(f(vars[i]) == intervals(ctx, "e"@, rows));
-    lemma_all_zero(ctx, rows);
+    assert(source_of(ctx, vars[i]) is Events);
+    assert(f(vars[i]) == intervals(ctx, vars[i], rows));
+    lemma_all_zero(ctx, vars[i], rows);
     let k = choose|k: int| 0 <= k < f(vars[i]).len() && #[trigger] f(vars[i])[k] == at;
 }
 
 /// Rows of events at the time 0 are at no other.
-proof fn lemma_all_zero(ctx: Pages, rows: Seq<Source>)
+proof fn lemma_all_zero(ctx: Pages, v: Text, rows: Seq<Source>)
     requires
-        source_of(ctx, "e"@) is Events,
+        source_of(ctx, v) is Events,
         forall|k: int| 0 <= k < rows.len() ==> (#[trigger] rows[k]).time == Some(0int),
     ensures
         forall|k: int|
-            0 <= k < intervals(ctx, "e"@, rows).len() ==> #[trigger] intervals(ctx, "e"@, rows)[k]
-                == (0int, 0int),
+            0 <= k < intervals(ctx, v, rows).len() ==> #[trigger] intervals(ctx, v, rows)[k] == (
+            0int,
+            0int,
+        ),
     decreases rows.len(),
 {
     if rows.len() > 0 {
@@ -1505,12 +1536,12 @@ proof fn lemma_all_zero(ctx: Pages, rows: Seq<Source>)
         ) by {
             assert(less[k] == rows[k]);
         }
-        lemma_all_zero(ctx, less);
+        lemma_all_zero(ctx, v, less);
         let last = rows.last();
         assert(last == rows[rows.len() - 1]);
-        assert(during(ctx, "e"@, last) == Some((0int, 0int)));
-        let before = intervals(ctx, "e"@, less);
-        assert(intervals(ctx, "e"@, rows) == before.push((0int, 0int)));
+        assert(during(ctx, v, last) == Some((0int, 0int)));
+        let before = intervals(ctx, v, less);
+        assert(intervals(ctx, v, rows) == before.push((0int, 0int)));
     }
 }
 
@@ -1521,8 +1552,8 @@ proof fn lemma_span_two(ctx: Pages, m: means::Module, asked: Matched, s: Span)
         asked.kind is Hop,
         asked.seconds == Some(300i64),
         ctx.base.env == the_env(m),
-        forall|v: Text| #[trigger] variables(ctx.query).contains(v) <==> v == "e"@,
-        source_of(ctx, "e"@) is Events,
+        forall|v: Text| #[trigger]
+            variables(ctx.query).contains(v) ==> source_of(ctx, v) is Events,
         all_at_zero(ctx),
         spans_of(ctx, asked).contains(s),
     ensures
@@ -1555,16 +1586,16 @@ proof fn lemma_span_two(ctx: Pages, m: means::Module, asked: Matched, s: Span)
 
 /// The environment is admitted, and answers each box and each open value.
 #[verifier::spinoff_prover]
-proof fn lemma_run_read(m: means::Module, source: Text, query: Query)
+pub(super) proof fn lemma_run_read(m: means::Module, source: Text, query: Query, t: Text)
     requires
-        data_of(the_env(m), the_run(product(query))).stages == Map::<Text, Seq<Source>>::empty(),
+        data_of(the_env(m), the_run(t)).stages == Map::<Text, Seq<Source>>::empty(),
     ensures
-        run_read(the_pages(m, source, query), the_world(m, product(query))),
+        run_read(the_pages(m, source, query, t), the_world(m, t)),
         !second(the_env(m), "yaral:same_event"@),
 {
     lemma_admitted(m);
-    let q = the_pages(m, source, query).base;
-    let w = the_world(m, product(query));
+    let q = the_pages(m, source, query, t).base;
+    let w = the_world(m, t);
     assert(answers_boxes(q, w));
     assert forall|name: Text|
         one(#[trigger] zero(q, Typing::Unknown(name))) == zero(q, Typing::Unknown(name)) by {}
@@ -1610,12 +1641,12 @@ proof fn lemma_is_example(
         is_named(id, "metadata"@, "product_log_id"@),
         schema_told(host, kind, id),
     ensures
-        is_example(the_pages(m, source, query), host, kind, id),
+        is_example(the_pages(m, source, query, product(query)), host, kind, id),
 {
     hide(is_lone_rule);
     hide(the_row);
     hide(the_env);
-    let ctx = the_pages(m, source, query);
+    let ctx = the_pages(m, source, query, product(query));
     lemma_data(m, product(query));
     super::lone_rule::lemma_lone_rule(query, host, kind, id);
     super::lone_rule::lemma_rule_of_events(query, host, kind, id);
@@ -1636,13 +1667,19 @@ proof fn lemma_gives(
 )
     requires
         window_of(query) == Some(asked),
-        is_example(the_pages(m, source, query), host, kind, id),
-        events_read(the_pages(m, source, query), "e"@),
-        rows_told(the_pages(m, source, query), id),
-        values_typed(the_pages(m, source, query)),
+        is_example(the_pages(m, source, query, product(query)), host, kind, id),
+        events_read(the_pages(m, source, query, product(query)), "e"@),
+        rows_told(the_pages(m, source, query, product(query)), id),
+        values_typed(the_pages(m, source, query, product(query))),
     ensures
-        run_gives(the_pages(m, source, query), asked, the_world(m, product(query)), the_lie(), id),
-        has_time(the_pages(m, source, query)),
+        run_gives(
+            the_pages(m, source, query, product(query)),
+            asked,
+            the_world(m, product(query)),
+            the_lie(),
+            id,
+        ),
+        has_time(the_pages(m, source, query, product(query))),
         !second(the_env(m), "yaral:same_event"@),
 {
     hide(is_lone_rule);
@@ -1655,11 +1692,15 @@ proof fn lemma_gives(
     hide(ends_fit);
     hide(starts_fit);
     hide(lies);
-    let ctx = the_pages(m, source, query);
+    let ctx = the_pages(m, source, query, product(query));
     super::lone_rule::lemma_lone_rule(query, host, kind, id);
     lemma_data(m, product(query));
+    assert forall|v: Text| #[trigger] variables(ctx.query).contains(v) implies source_of(ctx, v)
+        is Events by {
+        reveal(is_example);
+    }
     lemma_windows(ctx, m, asked);
-    lemma_run_read(m, source, query);
+    lemma_run_read(m, source, query, product(query));
     assert(has_time(ctx)) by {
         assert(ctx.data.events[0].time is Some);
     }
@@ -1678,14 +1719,14 @@ pub(super) open spec fn gives_some(ctx: Pages) -> bool {
 
 /// What the pages are besides their events: a rule's, with no stage, by an environment that takes
 /// the first reading of everything that is open.
-spec fn is_first(ctx: Pages) -> bool {
+pub(super) open spec fn is_first(ctx: Pages) -> bool {
     &&& !ctx.base.search
     &&& ctx.data.stages == Map::<Text, Seq<Source>>::empty()
     &&& forall|name: Text| !#[trigger] second(ctx.base.env, name)
 }
 
 /// The key of the group of the window from 0: the address.
-spec fn the_key(span: Span) -> GroupKey {
+pub(super) open spec fn the_key(span: Span) -> GroupKey {
     GroupKey {
         span: Some(span),
         values: as_keys(seq![Value::Str(seq!['h'])]),
@@ -1695,7 +1736,7 @@ spec fn the_key(span: Span) -> GroupKey {
 }
 
 /// The group of some members with the address.
-spec fn the_group(span: Span, members: Seq<Member>) -> Group {
+pub(super) open spec fn the_group(span: Span, members: Seq<Member>) -> Group {
     Group { key: the_key(span), values: seq![Value::Str(seq!['h'])], members }
 }
 
@@ -1893,7 +1934,7 @@ proof fn lemma_stands(ctx: Pages, b: Bound, host: Path, kind: Path, id: Path)
     let t = product(query);
     super::lone_rule::lemma_lone_rule(query, host, kind, id);
     lemma_row(t);
-    lemma_choice(ctx, p, t);
+    lemma_choice(ctx, p, "e"@, t);
     lemma_bound(ctx, p, host, kind, id);
     let member = member_of(ctx, p);
     assert(p.contains_key("e"@));
@@ -1963,7 +2004,7 @@ proof fn lemma_kind_holds(ctx: Pages, b: Bound, host: Path, kind: Path, id: Path
     let p = only("e"@, b);
     let t = product(query);
     lemma_row(t);
-    lemma_choice(ctx, p, t);
+    lemma_choice(ctx, p, "e"@, t);
     let held = bindings(ctx, p, Map::empty());
     lemma_field_read(ctx, p, held, kind, "metadata"@, "product_name"@, t, t);
     let q = asked_of(ctx, member_of(ctx, p));
@@ -1975,49 +2016,42 @@ proof fn lemma_kind_holds(ctx: Pages, b: Bound, host: Path, kind: Path, id: Path
     let part = line_at(query, 1);
     if let Kind::Compare(left, _, right, _) = part.is {
         assert(eaches(*left) =~= Seq::empty() && eaches(*right) =~= Seq::empty());
-        assert(eaches_of(part) =~= Seq::empty());
         assert(value_in(q, *left, 1, None) == Value::Str(t)) by {
             lemma_words();
         }
         assert(value_in(q, *right, 1, None) == Value::Str(t));
+        assert(eaches_of(part) =~= Seq::empty());
         assert(atom(q, part, 0, None));
         assert(tested(q, part, 0));
     }
 }
 
-/// The window from 0 joins a row of each of the four events.
+/// The window from 0 leaves a variable of events a row of each of the four events.
 #[verifier::spinoff_prover]
-proof fn lemma_member_there(ctx: Pages, n: int, host: Path, kind: Path, id: Path) -> (m: Member)
+pub(super) proof fn lemma_option_there(ctx: Pages, v: Text, n: int) -> (b: Bound)
     requires
-        is_example(ctx, host, kind, id),
-        is_first(ctx),
+        source_of(ctx, v) is Events,
+        all_at_zero(ctx),
+        ctx.query.setup@.len() == 0,
         0 <= n < 4,
     ensures
-        joined(ctx, keeps(ctx, Some(first_window()))).contains(m),
-        m.picks.contains_key("e"@),
-        m.picks["e"@].row == n,
+        options(ctx, v, keeps(ctx, Some(first_window()))).contains(b),
+        b.row == n,
 {
-    hide(is_lone_rule);
-    hide(the_row);
-    hide(stands);
-    hide(member_of);
     let query = ctx.query;
     let span = first_window();
     let keep = keeps(ctx, Some(span));
-    super::lone_rule::lemma_lone_rule(query, host, kind, id);
-    lemma_one_variable(ctx);
-    let e = "e"@;
-    let rows = rows_of(ctx, e);
+    let rows = rows_of(ctx, v);
     assert(rows == ctx.data.events);
     assert(rows[n].time == Some(0int));
     assert(meets(span, 0, 0));
-    assert(keep(e, rows[n]));
-    let read = unnested(query, e);
+    assert(keep(v, rows[n]));
+    let read = unnested(query, v);
     let copies = copies_of(From::Events, rows[n].record, read);
     lemma_copies_some(From::Events, rows[n].record, read);
     let c = copies[0];
     let bound = Bound { row: n as nat, copy: c };
-    let fits_setup = |c: Copy| !excluded(ctx, e, rows[n].record, c);
+    let fits_setup = |c: Copy| !excluded(ctx, v, rows[n].record, c);
     assert(fits_setup(c));
     assert(copies.contains(c));
     copies.lemma_filter_contains(fits_setup, 0);
@@ -2026,51 +2060,129 @@ proof fn lemma_member_there(ctx: Pages, n: int, host: Path, kind: Path, id: Path
     let each = Seq::new(
         rows.len(),
         |i: int|
-            if keep(e, rows[i]) {
-                copies_of(source_of(ctx, e), rows[i].record, unnested(query, e)).filter(
-                    |c: Copy| !excluded(ctx, e, rows[i].record, c),
+            if keep(v, rows[i]) {
+                copies_of(source_of(ctx, v), rows[i].record, unnested(query, v)).filter(
+                    |c: Copy| !excluded(ctx, v, rows[i].record, c),
                 ).map_values(|c: Copy| Bound { row: i as nat, copy: c })
             } else {
                 Seq::empty()
             },
     );
-    assert(options(ctx, e, keep) == each.flatten());
+    assert(options(ctx, v, keep) == each.flatten());
     assert(each[n][k] == bound);
     assert(each[n].contains(bound));
     lemma_in_flat(each, bound);
-    assert(options(ctx, e, keep).contains(bound));
-    let p = only(e, bound);
-    assert(is_choice(ctx, p)) by {
-        super::windowed::lemma_options_kept(ctx, e, keep);
-        let every = options(ctx, e, any_row());
-        let kept = |b: Bound| keep(e, rows_of(ctx, e)[b.row as int]);
-        every.lemma_filter_contains_rev(kept, bound);
-        assert forall|v: Text| #[trigger] p.dom().contains(v) implies options_of(ctx, any_row())(
-            v,
-        ).contains(p[v]) by {
-            assert(v == e);
-        }
+    bound
+}
+
+/// Picks of rows that a window keeps are picks of rows of the query.
+pub(super) proof fn lemma_kept_choice(
+    ctx: Pages,
+    keep: spec_fn(Text, Source) -> bool,
+    p: Picks,
+)
+    requires
+        forall|v: Text| #[trigger] p.dom().contains(v) ==> options(ctx, v, keep).contains(p[v]),
+    ensures
+        is_choice(ctx, p),
+{
+    assert forall|v: Text| #[trigger] p.dom().contains(v) implies options_of(ctx, any_row())(
+        v,
+    ).contains(p[v]) by {
+        super::windowed::lemma_options_kept(ctx, v, keep);
+        let every = options(ctx, v, any_row());
+        let kept = |b: Bound| keep(v, rows_of(ctx, v)[b.row as int]);
+        every.lemma_filter_contains_rev(kept, p[v]);
     }
-    lemma_stands(ctx, bound, host, kind, id);
+}
+
+/// Picks that give each variable one of its options are among all picks.
+pub(super) proof fn lemma_picks_there(vars: Seq<Text>, of: spec_fn(Text) -> Seq<Bound>, p: Picks)
+    requires
+        vars.no_duplicates(),
+        p.dom() == vars.to_set(),
+        forall|v: Text| #[trigger] vars.contains(v) ==> of(v).contains(p[v]),
+    ensures
+        super::chosen::all_picks(vars, of).contains(p),
+    decreases vars.len(),
+{
+    if vars.len() == 0 {
+        assert(p =~= Map::empty()) by {
+            assert forall|v: Text| !p.dom().contains(v) by {
+                assert(!vars.contains(v));
+            }
+        }
+        assert(super::chosen::all_picks(vars, of)[0] == p);
+    } else {
+        let (less, var) = (vars.drop_last(), vars.last());
+        assert(less.push(var) =~= vars);
+        let q = p.remove(var);
+        assert(q.dom() =~= less.to_set()) by {
+            assert forall|v: Text| q.dom().contains(v) == less.to_set().contains(v) by {
+                if less.contains(v) {
+                    let i = choose|i: int| 0 <= i < less.len() && less[i] == v;
+                    assert(vars[i] == v && vars[vars.len() - 1] == var);
+                    assert(vars.contains(v));
+                }
+                if vars.contains(v) && v != var {
+                    let i = choose|i: int| 0 <= i < vars.len() && vars[i] == v;
+                    assert(less[i] == v);
+                }
+            }
+        }
+        assert forall|v: Text| #[trigger] less.contains(v) implies of(v).contains(q[v]) by {
+            let i = choose|i: int| 0 <= i < less.len() && less[i] == v;
+            assert(vars[i] == v && vars[vars.len() - 1] == var);
+            assert(vars.contains(v));
+        }
+        lemma_picks_there(less, of, q);
+        super::chosen::lemma_picks_push(less, var, of);
+        let before = super::chosen::all_picks(less, of);
+        let f = super::chosen::with_each(var, of(var));
+        assert(vars[vars.len() - 1] == var);
+        assert(vars.contains(var));
+        let j = choose|j: int| 0 <= j < of(var).len() && #[trigger] of(var)[j] == p[var];
+        assert(p.dom().contains(var));
+        assert(q.insert(var, p[var]) =~= p);
+        assert(f(q)[j] == p);
+        assert(f(q).contains(p));
+        let n = choose|n: int| 0 <= n < before.len() && before[n] == q;
+        assert(f(before[n]).contains(p));
+        lemma_spread_has(before, f, p);
+    }
+}
+
+/// A window joins the row of picks that give each variable one of its options there and that meet
+/// the section.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_joined_there(ctx: Pages, span: Span, p: Picks)
+    requires
+        groups_read(ctx.query).len() == 0,
+        may_lack(ctx.query) == Set::<Text>::empty(),
+        p.dom() == variables(ctx.query).to_set(),
+        forall|v: Text| #[trigger]
+            variables(ctx.query).contains(v) ==> options(ctx, v, keeps(ctx, Some(span))).contains(
+                p[v],
+            ),
+        stands(ctx, member_of(ctx, p)),
+    ensures
+        joined(ctx, keeps(ctx, Some(span))).contains(member_of(ctx, p)),
+        member_of(ctx, p).picks == p,
+{
+    hide(stands);
+    hide(member_of);
+    let query = ctx.query;
+    let keep = keeps(ctx, Some(span));
     let m = member_of(ctx, p);
     assert(m.picks == p) by {
         reveal(member_of);
     }
+    let vars = variables(query);
+    super::members::lemma_variables_once(ctx);
     let of = |v: Text| options(ctx, v, keep);
-    let all = picks_of(variables(query), of, may_lack(query));
-    let vars = seq![e];
+    let all = picks_of(vars, of, may_lack(query));
     assert(all == super::chosen::all_picks(vars, of));
-    let none = Seq::<Text>::empty();
-    assert(none.push(e) =~= vars);
-    super::chosen::lemma_picks_push(none, e, of);
-    let before = super::chosen::all_picks(none, of);
-    let f = super::chosen::with_each(e, of(e));
-    assert(before =~= seq![Map::empty()]);
-    let j = choose|j: int| 0 <= j < of(e).len() && #[trigger] of(e)[j] == bound;
-    assert(f(before[0])[j] == p);
-    assert(f(before[0]).contains(p));
-    lemma_spread_has(before, f, p);
-    assert(all.contains(p));
+    lemma_picks_there(vars, of, p);
     let met = meeting(ctx, all);
     super::members::lemma_meeting(ctx, all);
     let hold = |q: Picks| stands(ctx, member_of(ctx, q));
@@ -2099,13 +2211,57 @@ proof fn lemma_member_there(ctx: Pages, n: int, host: Path, kind: Path, id: Path
                         && met[i].picks.remove(v) == m.picks;
                 assert(q.dom().contains(v));
                 assert(vars.to_set().contains(v));
-                assert(v == e);
+                assert(m.picks.dom().contains(v));
             }
         }
     }
     met.lemma_filter_contains(unbeaten, i);
     assert(joined(ctx, keep) == met.filter(unbeaten));
-    m
+}
+
+/// The window from 0 joins a row of each of the four events.
+#[verifier::spinoff_prover]
+proof fn lemma_member_there(ctx: Pages, n: int, host: Path, kind: Path, id: Path) -> (m: Member)
+    requires
+        is_example(ctx, host, kind, id),
+        is_first(ctx),
+        0 <= n < 4,
+    ensures
+        joined(ctx, keeps(ctx, Some(first_window()))).contains(m),
+        m.picks.contains_key("e"@),
+        m.picks["e"@].row == n,
+{
+    hide(is_lone_rule);
+    hide(the_row);
+    hide(stands);
+    hide(member_of);
+    let query = ctx.query;
+    let keep = keeps(ctx, Some(first_window()));
+    super::lone_rule::lemma_lone_rule(query, host, kind, id);
+    lemma_one_variable(ctx);
+    let e = "e"@;
+    let bound = lemma_option_there(ctx, e, n);
+    let p = only(e, bound);
+    assert forall|v: Text| #[trigger] p.dom().contains(v) implies options(ctx, v, keep).contains(
+        p[v],
+    ) by {
+        assert(v == e);
+    }
+    lemma_kept_choice(ctx, keep, p);
+    lemma_stands(ctx, bound, host, kind, id);
+    let vars = variables(query);
+    assert(p.dom() =~= vars.to_set()) by {
+        assert forall|v: Text| p.dom().contains(v) == vars.to_set().contains(v) by {
+            assert(vars.contains(v) == (v == e));
+        }
+    }
+    assert forall|v: Text| #[trigger] vars.contains(v) implies options(ctx, v, keep).contains(
+        p[v],
+    ) by {
+        assert(v == e);
+    }
+    lemma_joined_there(ctx, first_window(), p);
+    member_of(ctx, p)
 }
 
 /// The window from 0 joins four rows at least.
@@ -2131,15 +2287,15 @@ proof fn lemma_four(ctx: Pages, host: Path, kind: Path, id: Path)
 }
 
 /// Rows with the address are one group.
-proof fn lemma_one_group(ctx: Pages, span: Span, members: Seq<Member>)
+pub(super) proof fn lemma_one_group(ctx: Pages, span: Span, members: Seq<Member>, ip: Text)
     requires
         !ctx.base.search,
         match_by(ctx.query).len() == 1,
-        is_variable(match_by(ctx.query)[0], "ip"@),
+        is_variable(match_by(ctx.query)[0], ip),
         members.len() > 0,
         forall|i: int|
-            0 <= i < members.len() ==> (#[trigger] members[i]).held.values.contains_key("ip"@)
-                && members[i].held.values["ip"@] == Value::Str(seq!['h']),
+            0 <= i < members.len() ==> (#[trigger] members[i]).held.values.contains_key(ip)
+                && members[i].held.values[ip] == Value::Str(seq!['h']),
     ensures
         grouped(ctx, Some(span), members) == seq![the_group(span, members)],
     decreases members.len(),
@@ -2160,11 +2316,11 @@ proof fn lemma_one_group(ctx: Pages, span: Span, members: Seq<Member>)
         assert(seq![m] =~= members);
     } else {
         assert forall|i: int| 0 <= i < less.len() implies (
-        #[trigger] less[i]).held.values.contains_key("ip"@) && less[i].held.values["ip"@]
+        #[trigger] less[i]).held.values.contains_key(ip) && less[i].held.values[ip]
             == Value::Str(seq!['h']) by {
             assert(less[i] == members[i]);
         }
-        lemma_one_group(ctx, span, less);
+        lemma_one_group(ctx, span, less, ip);
         let before = seq![the_group(span, less)];
         assert(less.push(m) =~= members);
         assert(before.drop_last().push(the_group(span, members)) =~= seq![
@@ -2173,40 +2329,28 @@ proof fn lemma_one_group(ctx: Pages, span: Span, members: Seq<Member>)
     }
 }
 
-/// The window from 0 is one of the run's, and the other has no row.
+/// The window from 0 is one of the run's, and each other is the one that ends there.
 #[verifier::spinoff_prover]
-proof fn lemma_spans_there(
-    ctx: Pages,
-    m: means::Module,
-    asked: Matched,
-    host: Path,
-    kind: Path,
-    id: Path,
-)
+pub(super) proof fn lemma_spans_two(ctx: Pages, m: means::Module, asked: Matched, v: Text)
     requires
-        is_example(ctx, host, kind, id),
-        is_first(ctx),
         window_of(ctx.query) == Some(asked),
         asked.kind is Hop,
         asked.seconds == Some(300i64),
         ctx.base.env == the_env(m),
+        variables(ctx.query).contains(v),
+        forall|u: Text| #[trigger]
+            variables(ctx.query).contains(u) ==> source_of(ctx, u) is Events,
+        all_at_zero(ctx),
     ensures
         spans(ctx).contains(Some(first_window())),
         forall|s: Option<Span>| #[trigger]
-            spans(ctx).contains(s) ==> s == Some(first_window()) || (s == Some(before_window())
-                && joined(ctx, keeps(ctx, s)).len() == 0),
+            spans(ctx).contains(s) ==> s == Some(first_window()) || s == Some(before_window()),
 {
-    hide(is_lone_rule);
-    hide(the_row);
     hide(the_env);
-    hide(joined);
-    let query = ctx.query;
-    super::lone_rule::lemma_lone_rule(query, host, kind, id);
     let env = the_env(m);
     let size = nanos(300);
     lemma_lies(m, asked);
-    assert(variables(query).contains("e"@));
-    super::spans::lemma_event_time(ctx, "e"@, 0, 0);
+    super::spans::lemma_event_time(ctx, v, 0, 0);
     let all = all_intervals(ctx);
     let f = |at: (int, int)| hops(env, at.0, at.1, size, hop_step(env, 300), hop_origin(env));
     assert(spans_of(ctx, asked) == once(spread(all, f)));
@@ -2224,18 +2368,11 @@ proof fn lemma_spans_there(
     assert(spans(ctx)[k] == Some(first_window()));
     assert forall|s: Option<Span>| #[trigger] spans(ctx).contains(s) implies s == Some(
         first_window(),
-    ) || (s == Some(before_window()) && joined(ctx, keeps(ctx, s)).len() == 0) by {
+    ) || s == Some(before_window()) by {
         let j = choose|j: int| 0 <= j < spans(ctx).len() && spans(ctx)[j] == s;
         assert(s == Some(found[j]));
         assert(found.contains(found[j]));
         lemma_span_two(ctx, m, asked, found[j]);
-        if found[j] == before_window() {
-            lemma_joined_are(ctx, before_window(), host, kind, id);
-            if joined(ctx, keeps(ctx, s)).len() > 0 {
-                assert(joined(ctx, keeps(ctx, s)).contains(joined(ctx, keeps(ctx, s))[0]));
-                assert(!meets(before_window(), 0, 0));
-            }
-        }
     }
 }
 
@@ -2258,15 +2395,20 @@ proof fn lemma_count_named(ctx: Pages, members: Seq<Member>, names: Seq<Text>, n
     }
 }
 
-/// Each row of a group with the event is counted by `count($e.metadata.product_log_id)`.
+/// Each row of a group with the event of a variable is counted by a `count` of a field of it.
 #[verifier::spinoff_prover]
-proof fn lemma_count_all(ctx: Pages, members: Seq<Member>, call: Call, id: Path, v: Value)
+pub(super) proof fn lemma_count_all(
+    ctx: Pages,
+    members: Seq<Member>,
+    call: Call,
+    id: Path,
+    v: Value,
+)
     requires
         call.name@ == "count"@,
         call.args@.len() == 1,
         call.args@[0].value matches Some(arg) && arg.is == Kind::Field(id),
-        id.of@ == "e"@,
-        forall|i: int| 0 <= i < members.len() ==> (#[trigger] members[i]).picks.contains_key("e"@),
+        forall|i: int| 0 <= i < members.len() ==> (#[trigger] members[i]).picks.contains_key(id.of@),
         is_total(ctx, members, call, v),
     ensures
         v == Value::Int(members.len() as int),
@@ -2281,9 +2423,9 @@ proof fn lemma_count_all(ctx: Pages, members: Seq<Member>, call: Call, id: Path,
     assert forall|i: int| 0 <= i < members.len() implies p(#[trigger] members[i]) by {
         assert(uses(arg, false) =~= seq![Use { var: id.of@, path: Some(id), listed: false }]);
         let read = uses(arg, false).map_values(|u: Use| u.var);
-        assert(read[0] == "e"@);
-        assert(read.to_set().contains("e"@));
-        assert(reached_by(ctx.query, arg).contains("e"@));
+        assert(read[0] == id.of@);
+        assert(read.to_set().contains(id.of@));
+        assert(reached_by(ctx.query, arg).contains(id.of@));
     }
     opentide_semantics::algebra::seqs::lemma_filter_all(members, p);
     assert(agg_column(ctx, members, Some(arg)).len() == members.len());
@@ -2331,27 +2473,24 @@ proof fn lemma_held_n(q: Asked, query: Query, host: Path, kind: Path, id: Path)
 
 /// `$e` holds of a group with a row that has the event.
 #[verifier::spinoff_prover]
-proof fn lemma_e_there(ctx: Pages, q: Asked, members: Seq<Member>)
+pub(super) proof fn lemma_e_there(ctx: Pages, q: Asked, members: Seq<Member>, v: Text)
     requires
-        variables(ctx.query) =~= seq!["e"@],
-        countable(ctx.query).contains("e"@),
+        variables(ctx.query).contains(v),
+        forall|u: Text| #[trigger] variables(ctx.query).contains(u) ==> !is_table(u),
+        countable(ctx.query).contains(v),
         members.len() > 0,
-        members.last().picks.contains_key("e"@),
+        members.last().picks.contains_key(v),
         q.counts == counts_of(ctx, members, countable(ctx.query)),
     ensures
-        exists_named(q, "e"@),
+        exists_named(q, v),
 {
     hide(countable);
-    let e = "e"@;
-    lemma_count_named(ctx, members, countable(ctx.query), e);
-    assert(variables(ctx.query).contains(variables(ctx.query)[0]));
-    if variables(ctx.query).contains(table_var(e)) {
-        assert(table_var(e) == e);
-    }
-    assert(count_of(ctx, members, e) == rows_met(members, e).len());
-    assert(rows_met(members, e).contains(members.last().picks[e].row));
-    if rows_met(members, e).len() == 0 {
-        rows_met(members, e).lemma_len0_is_empty();
+    lemma_count_named(ctx, members, countable(ctx.query), v);
+    assert(is_table(table_var(v)));
+    assert(count_of(ctx, members, v) == rows_met(members, v).len());
+    assert(rows_met(members, v).contains(members.last().picks[v].row));
+    if rows_met(members, v).len() == 0 {
+        rows_met(members, v).lemma_len0_is_empty();
     }
 }
 
@@ -2368,7 +2507,7 @@ pub(super) proof fn lemma_two_to_positive(n: nat)
 
 /// `$n > 3` holds where `$n` is 4 or more, and no total stands at its places.
 #[verifier::spinoff_prover]
-proof fn lemma_over_three(q: Asked, part: Part, at: ByteSpan, n: int)
+pub(super) proof fn lemma_over_three(q: Asked, part: Part, at: ByteSpan, n: int)
     requires
         is_over(part, 3),
         stands_off(part, at),
@@ -2459,7 +2598,11 @@ proof fn lemma_group_met(
     let asked = found_of(ctx, g, totals).asked;
     assert(asked == (Asked { held: assign_all(q, query.outcome@), ..q }));
     assert(members.last() == members[members.len() - 1]);
-    lemma_e_there(ctx, asked, members);
+    assert(variables(query).contains("e"@));
+    assert forall|u: Text| #[trigger] variables(query).contains(u) implies !is_table(u) by {
+        reveal_strlit("e");
+    }
+    lemma_e_there(ctx, asked, members, "e"@);
     assert(!asked.typed.dom().contains("n"@)) by {
         assert(first_of(g) == members[0]);
     }
@@ -2498,6 +2641,56 @@ proof fn lemma_group_met(
     }
 }
 
+/// Whether a joined row has an event of each variable and the address, and no type of `$n`.
+pub(super) open spec fn is_row(ctx: Pages, m: Member, ip: Text) -> bool {
+    &&& forall|v: Text| #[trigger] variables(ctx.query).contains(v) ==> m.picks.contains_key(v)
+    &&& m.held.values.contains_key(ip)
+    &&& m.held.values[ip] == Value::Str(seq!['h'])
+    &&& !m.held.typed.dom().contains("n"@)
+}
+
+/// Whether the condition holds of every group of four such rows or more, whatever value its count
+/// has.
+pub(super) open spec fn meets_all(ctx: Pages, ip: Text) -> bool {
+    forall|g: Group, totals: Map<ByteSpan, Value>|
+        #![trigger totals_fit(ctx, g.members, totals)]
+        g.members.len() >= 4 && (forall|i: int|
+            0 <= i < g.members.len() ==> is_row(ctx, #[trigger] g.members[i], ip)) && totals_fit(
+            ctx,
+            g.members,
+            totals,
+        ) && (forall|at: ByteSpan| #[trigger]
+            totals.contains_key(at) ==> at == part_in(ctx.query.outcome@[0]).at) ==> condition_met(
+            found_of(ctx, g, totals).asked,
+            ctx.query.condition@,
+        )
+}
+
+/// Whether the pages of the run are those of a rule that counts four rows of the window from 0 and
+/// meets its condition.
+pub(super) open spec fn detects(
+    ctx: Pages,
+    m: means::Module,
+    asked: Matched,
+    ip: Text,
+    v: Text,
+) -> bool {
+    let query = ctx.query;
+    &&& is_first(ctx)
+    &&& match_by(query).len() == 1 && is_variable(match_by(query)[0], ip)
+    &&& counts_once(query) && calls_of(query)[0].1.name@ == "count"@
+    &&& window_of(query) == Some(asked) && asked.kind is Hop && asked.seconds == Some(300i64)
+    &&& ctx.base.env == the_env(m)
+    &&& variables(query).contains(v)
+    &&& forall|u: Text| #[trigger] variables(query).contains(u) ==> source_of(ctx, u) is Events
+    &&& all_at_zero(ctx)
+    &&& joined(ctx, keeps(ctx, Some(first_window()))).len() >= 4
+    &&& forall|x: Member| #[trigger]
+        joined(ctx, keeps(ctx, Some(first_window()))).contains(x) ==> is_row(ctx, x, ip)
+    &&& joined(ctx, keeps(ctx, Some(before_window()))).len() == 0
+    &&& meets_all(ctx, ip)
+}
+
 /// Whatever groups and values the pages take, the group of the window from 0 is one of them and
 /// meets the condition.
 #[verifier::spinoff_prover]
@@ -2505,24 +2698,17 @@ proof fn lemma_each_gives(
     ctx: Pages,
     m: means::Module,
     asked: Matched,
-    host: Path,
-    kind: Path,
-    id: Path,
+    ip: Text,
+    v: Text,
     groups: Seq<Group>,
     totals: Seq<Map<ByteSpan, Value>>,
 )
     requires
-        is_example(ctx, host, kind, id),
-        is_first(ctx),
-        window_of(ctx.query) == Some(asked),
-        asked.kind is Hop,
-        asked.seconds == Some(300i64),
-        ctx.base.env == the_env(m),
+        detects(ctx, m, asked, ip, v),
         are_met(ctx, groups, totals),
     ensures
         met_by(ctx, groups, totals).len() > 0,
 {
-    hide(is_example);
     hide(is_first);
     hide(the_env);
     hide(joined);
@@ -2530,41 +2716,34 @@ proof fn lemma_each_gives(
     hide(condition_met);
     hide(found_of);
     hide(totals_fit);
+    hide(is_row);
+    hide(all_at_zero);
     let query = ctx.query;
     assert(!ctx.base.search) by {
         reveal(is_first);
     }
-    assert(is_lone_rule(query, host, kind, id)) by {
-        reveal(is_example);
-    }
-    assert(match_by(query).len() == 1 && is_variable(match_by(query)[0], "ip"@) && counts_once(
-        query,
-    )) by {
-        super::lone_rule::lemma_lone_rule(query, host, kind, id);
-    }
     let span = first_window();
     let of = choose|of: spec_fn(Option<Span>) -> Seq<Member>| #[trigger]
         orders(ctx, of) && are_groups_in(ctx, of, groups);
-    lemma_spans_there(ctx, m, asked, host, kind, id);
+    lemma_spans_two(ctx, m, asked, v);
     let all = joined(ctx, keeps(ctx, Some(span)));
     let members = of(Some(span));
     assert(members.to_multiset() == all.to_multiset());
-    lemma_four(ctx, host, kind, id);
-    lemma_joined_are(ctx, span, host, kind, id);
     members.to_multiset_ensures();
     all.to_multiset_ensures();
     assert(members.len() == all.len());
-    assert forall|i: int| 0 <= i < members.len() implies {
-        &&& (#[trigger] members[i]).picks.contains_key("e"@)
-        &&& members[i].held.values.contains_key("ip"@)
-        &&& members[i].held.values["ip"@] == Value::Str(seq!['h'])
-        &&& !members[i].held.typed.dom().contains("n"@)
-    } by {
+    assert forall|i: int| 0 <= i < members.len() implies is_row(ctx, #[trigger] members[i], ip) by {
         assert(members.contains(members[i]));
         assert(members.to_multiset().count(members[i]) > 0);
         assert(all.contains(members[i]));
     }
-    lemma_one_group(ctx, span, members);
+    assert forall|i: int| 0 <= i < members.len() implies (#[trigger] members[i]).held.values.contains_key(
+        ip,
+    ) && members[i].held.values[ip] == Value::Str(seq!['h']) by {
+        assert(is_row(ctx, members[i], ip));
+        reveal(is_row);
+    }
+    lemma_one_group(ctx, span, members, ip);
     let g = the_group(span, members);
     assert(grouped(ctx, Some(span), of(Some(span)))[0] == g);
     assert(groups.contains(g));
@@ -2579,7 +2758,8 @@ proof fn lemma_each_gives(
             0 <= i < calls_of(query).len() && (#[trigger] calls_of(query)[i]).0 == at;
         assert(i == 0);
     }
-    lemma_group_met(ctx, g, totals[n], host, kind, id);
+    assert(totals_fit(ctx, g.members, totals[n]));
+    assert(condition_met(found_of(ctx, g, totals[n]).asked, query.condition@));
     let found = found_by(ctx, groups, totals);
     let met = |f: Found| condition_met(f.asked, query.condition@);
     assert(found[n] == found_of(ctx, g, totals[n]));
@@ -2587,27 +2767,14 @@ proof fn lemma_each_gives(
     assert(met_by(ctx, groups, totals) == found.filter(met));
 }
 
-/// The pages give a detection.
+/// The pages of such a run give a detection.
 #[verifier::spinoff_prover]
-proof fn lemma_gives_some(
-    ctx: Pages,
-    m: means::Module,
-    asked: Matched,
-    host: Path,
-    kind: Path,
-    id: Path,
-)
+pub(super) proof fn lemma_detects(ctx: Pages, m: means::Module, asked: Matched, ip: Text, v: Text)
     requires
-        is_example(ctx, host, kind, id),
-        is_first(ctx),
-        window_of(ctx.query) == Some(asked),
-        asked.kind is Hop,
-        asked.seconds == Some(300i64),
-        ctx.base.env == the_env(m),
+        detects(ctx, m, asked, ip, v),
     ensures
         gives_some(ctx),
 {
-    hide(is_example);
     hide(is_first);
     hide(the_env);
     hide(joined);
@@ -2615,30 +2782,24 @@ proof fn lemma_gives_some(
     hide(condition_met);
     hide(found_of);
     hide(totals_fit);
+    hide(is_row);
+    hide(all_at_zero);
+    hide(meets_all);
     let query = ctx.query;
     assert(!ctx.base.search) by {
         reveal(is_first);
     }
-    assert(match_by(query).len() == 1 && is_variable(match_by(query)[0], "ip"@) && counts_once(
-        query,
-    )) by {
-        reveal(is_example);
-        super::lone_rule::lemma_lone_rule(query, host, kind, id);
-    }
     let span = first_window();
     let members = joined(ctx, keeps(ctx, Some(span)));
-    lemma_four(ctx, host, kind, id);
-    lemma_joined_are(ctx, span, host, kind, id);
-    assert forall|i: int| 0 <= i < members.len() implies {
-        &&& (#[trigger] members[i]).picks.contains_key("e"@)
-        &&& members[i].held.values.contains_key("ip"@)
-        &&& members[i].held.values["ip"@] == Value::Str(seq!['h'])
-        &&& !members[i].held.typed.dom().contains("n"@)
-    } by {
+    assert forall|i: int| 0 <= i < members.len() implies (#[trigger] members[i]).held.values.contains_key(
+        ip,
+    ) && members[i].held.values[ip] == Value::Str(seq!['h']) by {
         assert(members.contains(members[i]));
+        assert(is_row(ctx, members[i], ip));
+        reveal(is_row);
     }
-    lemma_one_group(ctx, span, members);
-    lemma_spans_there(ctx, m, asked, host, kind, id);
+    lemma_one_group(ctx, span, members, ip);
+    lemma_spans_two(ctx, m, asked, v);
     let g = the_group(span, members);
     let groups = seq![g];
     let of = |s: Option<Span>| joined(ctx, keeps(ctx, s));
@@ -2657,6 +2818,7 @@ proof fn lemma_gives_some(
             if s == Some(span) {
                 assert(groups[0] == g);
             } else {
+                assert(s == Some(before_window()));
                 assert(of(s) =~= Seq::empty());
                 assert(grouped(ctx, s, of(s)) =~= Seq::empty()) by {
                     reveal(grouped);
@@ -2677,9 +2839,6 @@ proof fn lemma_gives_some(
         reveal_strlit("window.last");
         assert("count"@.len() == 5 && "window.first"@.len() == 12 && "window.last"@.len() == 11);
         assert(count.is == Kind::Call(call));
-        assert(call.name@ == "count"@) by {
-            reveal(is_example);
-        }
         assert forall|i: int| 0 <= i < calls_of(query).len() implies one_total.contains_key(
             (#[trigger] calls_of(query)[i]).0,
         ) && is_total(ctx, members, calls_of(query)[i].1, one_total[calls_of(query)[i].0]) by {
@@ -2703,16 +2862,97 @@ proof fn lemma_gives_some(
     }
     assert forall|some: Seq<Group>, values: Seq<Map<ByteSpan, Value>>| #[trigger]
         are_met(ctx, some, values) implies met_by(ctx, some, values).len() > 0 by {
-        lemma_each_gives(ctx, m, asked, host, kind, id, some, values);
+        lemma_each_gives(ctx, m, asked, ip, v, some, values);
     }
+}
+
+/// The pages give a detection.
+#[verifier::spinoff_prover]
+proof fn lemma_gives_some(
+    ctx: Pages,
+    m: means::Module,
+    asked: Matched,
+    host: Path,
+    kind: Path,
+    id: Path,
+)
+    requires
+        is_example(ctx, host, kind, id),
+        is_first(ctx),
+        window_of(ctx.query) == Some(asked),
+        asked.kind is Hop,
+        asked.seconds == Some(300i64),
+        ctx.base.env == the_env(m),
+    ensures
+        gives_some(ctx),
+{
+    hide(is_lone_rule);
+    hide(the_row);
+    hide(the_env);
+    hide(joined);
+    hide(grouped);
+    hide(condition_met);
+    hide(found_of);
+    hide(totals_fit);
+    let query = ctx.query;
+    let ip = "ip"@;
+    let v = "e"@;
+    super::lone_rule::lemma_lone_rule(query, host, kind, id);
+    assert(counts_once(query) && calls_of(query)[0].1.name@ == "count"@) by {
+        reveal(is_lone_rule);
+    }
+    assert(variables(query).contains(v));
+    assert forall|u: Text| #[trigger] variables(query).contains(u) implies source_of(ctx, u)
+        is Events by {}
+    let first = Some(first_window());
+    lemma_four(ctx, host, kind, id);
+    lemma_joined_are(ctx, first_window(), host, kind, id);
+    assert forall|x: Member| #[trigger] joined(ctx, keeps(ctx, first)).contains(x) implies is_row(
+        ctx,
+        x,
+        ip,
+    ) by {
+        assert forall|u: Text| #[trigger] variables(query).contains(u) implies x.picks.contains_key(
+            u,
+        ) by {
+            assert(u == v);
+        }
+    }
+    let before = joined(ctx, keeps(ctx, Some(before_window())));
+    assert(before.len() == 0) by {
+        lemma_joined_are(ctx, before_window(), host, kind, id);
+        if before.len() > 0 {
+            assert(before.contains(before[0]));
+            assert(!meets(before_window(), 0, 0));
+        }
+    }
+    assert(meets_all(ctx, ip)) by {
+        assert forall|g: Group, totals: Map<ByteSpan, Value>|
+            #![trigger totals_fit(ctx, g.members, totals)]
+            g.members.len() >= 4 && (forall|i: int|
+                0 <= i < g.members.len() ==> is_row(ctx, #[trigger] g.members[i], ip))
+                && totals_fit(ctx, g.members, totals) && (forall|at: ByteSpan| #[trigger]
+                totals.contains_key(at) ==> at == part_in(
+                query.outcome@[0],
+            ).at) implies condition_met(found_of(ctx, g, totals).asked, query.condition@) by {
+            assert forall|i: int| 0 <= i < g.members.len() implies (
+            #[trigger] g.members[i]).picks.contains_key(v) && !g.members[i].held.typed.dom().contains(
+                "n"@,
+            ) by {
+                assert(is_row(ctx, g.members[i], ip));
+            }
+            lemma_group_met(ctx, g, totals, host, kind, id);
+        }
+    }
+    lemma_detects(ctx, m, asked, ip, v);
 }
 
 // ---- The theorem of the run
 /// The pages of that run are a rule's, with no stage, by the first reading of all that is open.
 proof fn lemma_first_pages(m: means::Module, source: Text, query: Query)
     ensures
-        is_first(the_pages(m, source, query)),
-        the_pages(m, source, query).base.env == the_env(m),
+        is_first(the_pages(m, source, query, product(query))),
+        the_pages(m, source, query, product(query)).base.env == the_env(m),
 {
     hide(the_row);
     lemma_data(m, product(query));
@@ -2756,7 +2996,7 @@ pub(super) proof fn lemma_some_run(
     hide(the_env);
     hide(the_row);
     hide(is_lone_rule);
-    let ctx = the_pages(m, source, query);
+    let ctx = the_pages(m, source, query, product(query));
     let w = the_world(m, product(query));
     let lie = the_lie();
     lemma_is_example(m, source, query, host, kind, id);

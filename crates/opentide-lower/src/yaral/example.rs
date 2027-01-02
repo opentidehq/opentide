@@ -1,8 +1,8 @@
-//! There is a query that is the rule of `yaral::rule_asked`.
+//! What is asked of a query of `yaral::rule_asked`'s rule holds of one all at once.
 //!
-//! What is proved ([`example`]): a query with the lines of that rule can be made, as the reader
-//! makes one, and is it (`rule_asked::is_rule_of_two`). So what the theorems ask of a query alone,
-//! which `rule_asked::lemma_rule_asked` has of such a rule, holds of one all at once.
+//! Such a query is made in `yaral::joined_example` with the parts of it that are made here.
+//! So what the theorems ask of a query alone, which `rule_asked::lemma_rule_asked` has of the rule,
+//! holds of one all at once.
 //!
 //! Of everything that `ruled::lemma_rule_gives` asks at once of such a rule (`ruled::is_asked`),
 //! [`lemma_mostly_asked`] shows what is asked of the query, and `is_left_asked` is the rest: of the
@@ -100,90 +100,6 @@ pub(super) fn line(at: ByteSpan, part: Part) -> (r: Line)
         r.says == Says::Part(part),
 {
     Line { at, says: Says::Part(part) }
-}
-
-/// The field that a part is.
-spec fn path_of(part: Part) -> Path {
-    match part.is {
-        Kind::Field(path) => path,
-        _ => arbitrary(),
-    }
-}
-
-/// The rule of two events that share `$ip`, with the count at a place of its own.
-fn example(at: ByteSpan, count_at: ByteSpan) -> (r: Query)
-    requires
-        at != count_at,
-    ensures
-        exists|a: Path, b: Path, login: Path, id: Path| #[trigger]
-            is_rule_of_two(r, a, b, login, id, "ip"@) && names_told(a, b, "ip"@),
-{
-    let first = field("e1", "principal", "ip", at);
-    let second = field("e2", "principal", "ip", at);
-    let kind = field("e1", "metadata", "event_type", at);
-    let id = field("e1", "metadata", "id", at);
-    let ghost (a, b, login, of) = (path_of(first), path_of(second), path_of(kind), path_of(id));
-    let text = Part { at, is: Kind::Text(vec!["USER_LOGIN".to_owned()]) };
-    let events =
-        vec![
-        line(at, compared(first, Sign::Eq, variable("ip", at), at)),
-        line(at, compared(second, Sign::Eq, variable("ip", at), at)),
-        line(at, compared(kind, Sign::Eq, text, at)),
-    ];
-    let window = Window { at, seconds: Some(300), kind: WindowKind::Hop };
-    let matched = vec![Matched { at, by: vec![variable("ip", at)], window: Some(window) }];
-    let id = Argument { at, name: None, value: Some(id), value_at: Some(at) };
-    let count = Call { name: "count".to_owned(), args: vec![id], nocase: false };
-    let count = Part { at: count_at, is: Kind::Call(count) };
-    let outcome = vec![line(at, compared(variable("n", at), Sign::Eq, count, at))];
-    let three = Part { at, is: Kind::Int(3) };
-    let n = variable("n", at);
-    let ghost (left, right) = (n, three);
-    let more = compared(n, Sign::Gt, three, at);
-    let (one, two) = (variable("e1", at), variable("e2", at));
-    let ghost (x, y, z) = (one, two, more);
-    let both = Part { at, is: Kind::And(vec![one, two, more]) };
-    let ghost whole = both;
-    proof {
-        lemma_leaf_off(left, count_at);
-        lemma_leaf_off(right, count_at);
-        assert(children(z) =~= seq![left, right]);
-        lemma_off(z, count_at);
-        lemma_leaf_off(x, count_at);
-        lemma_leaf_off(y, count_at);
-        assert(children(whole) =~= seq![x, y, z]);
-        lemma_off(whole, count_at);
-    }
-    let condition = vec![line(at, both)];
-    let r = Query {
-        at,
-        events,
-        matched,
-        outcome,
-        condition,
-        options: Vec::new(),
-        export: Vec::new(),
-        dedup: Vec::new(),
-        order: Vec::new(),
-        limit: Vec::new(),
-        limit_unsaid: false,
-        select: Vec::new(),
-        unselect: Vec::new(),
-        setup: Vec::new(),
-    };
-    proof {
-        reveal_strlit("e1");
-        reveal_strlit("e2");
-        assert("e1"@[1] != "e2"@[1]);
-        reveal_strlit("n");
-        reveal_strlit("ip");
-        assert(a.of@ != b.of@);
-        assert("ip"@[0] != "e1"@[0] && "ip"@[0] != "e2"@[0]);
-        assert("n"@.len() == 1 && "ip"@.len() == 2);
-        assert(names_told(a, b, "ip"@));
-        assert(is_rule_of_two(r, a, b, login, of, "ip"@));
-    }
-    r
 }
 
 /// The names of the rule stand apart, and its one aggregate stands alone.
@@ -374,7 +290,7 @@ proof fn lemma_compare_plain(part: Part, w: Want)
 
 /// The rule reads events alone.
 #[verifier::spinoff_prover]
-proof fn lemma_rule_read(query: Query, a: Path, b: Path, login: Path, id: Path, ip: Text, w: Want)
+pub(super) proof fn lemma_rule_read(query: Query, a: Path, b: Path, login: Path, id: Path, ip: Text, w: Want)
     requires
         is_rule_of_two(query, a, b, login, id, ip),
         of_events(a) && of_events(b) && of_events(login) && of_events(id),
