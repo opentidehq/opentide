@@ -38,9 +38,9 @@ use super::paired::covers_beside;
 use super::sourced::{
     covers_source, knows, lemma_gives_outside, lemma_knows_on, makes, same_columns, walks_source,
 };
-use super::staged::{stood, 
+use super::staged::{
     after_stage, all_apart, all_fit, at_work, bare, bare_rows, carries, covers_stage, fits_row,
-    gives, gives_so, lemma_more_named, moves_on, runs, sees, stands, walks_stage, works,
+    gives, gives_so, lemma_more_named, moves_on, runs, sees, stands, stood, walks_stage, works,
 };
 use super::tree::{Does, Expr, Join, Says, Source, Stage};
 use super::types::{Table, Type};
@@ -102,7 +102,7 @@ pub(in crate::kql) open spec fn all_compare(
     }
 }
 
-/// Whether the proof covers a pair: a name that begins with `$` is another in a module, and a
+/// Whether the proof covers a pair: neither name begins with `$`, and a
 /// `string` that the query does not name may be absent there.
 pub(in crate::kql) open spec fn covers_pair(
     q: Asked,

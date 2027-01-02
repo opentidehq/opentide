@@ -41,9 +41,9 @@ use super::meaning::{Asked, Tabled, found, kept_as, loose, type_of, value};
 use super::narrowed::lemma_one_each;
 use super::projected::{lemma_apart, lemma_filled};
 use super::sorted::{lemma_blends_itself, lemma_stop_orders};
-use super::staged::{stood, 
+use super::staged::{
     after_stage, all_fit, at_work, bare, bare_rows, carries, covers_stage, fits_row, gives,
-    gives_so, runs, sees, stands, walks_stage,
+    gives_so, runs, sees, stands, stood, walks_stage,
 };
 use super::tree::{Does, Gives, Item, Says, Stage};
 use super::types::{Table, Type};
@@ -707,6 +707,15 @@ proof fn lemma_out_fits(q: Asked, t: Tabled, star: bool, of: Seq<Item>, u: Table
 pub(in crate::kql) proof fn lemma_field_here(w: World, name: Text, at: Scope)
     ensures
         term_gives(w, means_as::Term::Field(name, None), at, one(column(Value::Map(at.row), name))),
+{
+    reveal(term);
+    reveal(term_gives);
+}
+
+/// The same of the column as the row has it.
+pub(in crate::kql) proof fn lemma_held_here(w: World, name: Text, at: Scope)
+    ensures
+        term_gives(w, means_as::Term::Held(name, None), at, column(Value::Map(at.row), name)),
 {
     reveal(term);
     reveal(term_gives);

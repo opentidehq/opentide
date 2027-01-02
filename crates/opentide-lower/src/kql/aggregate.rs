@@ -6,7 +6,7 @@ use opentide_mir::Kind;
 use vstd::prelude::*;
 
 use super::Kql;
-use super::convert::{converted, whole_of};
+use super::convert::{converted, shown, whole_of};
 use super::scalar::{Expressed, Row};
 use super::tabular::asks::{Which, gives_type, most_of, plainly_made, rest_term};
 use super::tabular::field_of;
@@ -35,18 +35,19 @@ pub(super) struct Found {
 /// The name Kusto gives the column of an aggregate, from its argument's.
 pub(super) fn aggregate_title(name: &str, first: Option<String>) -> Option<String> {
     let first = first.unwrap_or_default();
+    let of = shown(&first);
     Some(match name {
-        "count" | "countif" => format!("{name}_{first}"),
-        "make_bag" | "make_bag_if" => format!("bag_{first}"),
-        "make_set" | "make_set_if" | "makeset" => format!("set_{first}"),
-        "make_list" | "make_list_if" | "makelist" => format!("list_{first}"),
+        "count" | "countif" => format!("{name}_{of}"),
+        "make_bag" | "make_bag_if" => format!("bag_{of}"),
+        "make_set" | "make_set_if" | "makeset" => format!("set_{of}"),
+        "make_list" | "make_list_if" | "makelist" => format!("list_{of}"),
         "take_any" | "take_anyif" | "arg_max" | "arg_min" => {
             return Some(first).filter(|n| !n.is_empty());
         }
         "any" | "anyif" | "dcount" | "dcountif" | "count_distinct" | "count_distinctif" | "sum"
         | "sumif" | "min" | "minif" | "max" | "maxif" | "avg" | "avgif" | "stdev" | "stdevif"
         | "stdevp" | "variance" | "varianceif" | "variancep" | "variancepif" => {
-            format!("{name}_{first}")
+            format!("{name}_{of}")
         }
         _ => return None,
     })
@@ -419,7 +420,7 @@ impl Kql<'_> {
         } else {
             (of, ty)
         };
-        let title = said.or_else(|| self.title(first, row)).unwrap_or_default();
+        let title = shown(&said.or_else(|| self.title(first, row)).unwrap_or_default());
         let ty = gives_type(Which::Percentile, ty);
         let mut made = Vec::new();
         for (arg, place) in percents.iter().zip(1..) {
@@ -487,14 +488,15 @@ fn title_of(call: &str, own: Option<&str>, first: &str, place: usize) -> String 
     if which == "take_any" {
         return match own {
             Some(own) if !older => own.to_owned(),
-            _ => format!("any_{}", own.unwrap_or(&numbered)),
+            _ => format!("any_{}", shown(own.unwrap_or(&numbered))),
         };
     }
+    let of = shown(first);
     let most = which.trim_start_matches("arg_");
     match own {
         Some(own) if !older => own.to_owned(),
-        _ if place == 0 => format!("{most}_{first}"),
-        _ => format!("{most}_{first}_{}", own.unwrap_or(&numbered)),
+        _ if place == 0 => format!("{most}_{of}"),
+        _ => format!("{most}_{of}_{}", shown(own.unwrap_or(&numbered))),
     }
 }
 

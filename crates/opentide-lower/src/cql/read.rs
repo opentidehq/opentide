@@ -39,22 +39,71 @@ use super::columns::{
 #[cfg(verus_keep_ghost)]
 use super::meaning::{
     Asked, Layout, column_of, field, index_of, is_number, item, last_open, list_column, millis,
-    read,
+    numbered, read,
 };
-use super::names::{before_open, index_of as element_index, listed};
+use super::names::{before_open, element_written, index_of as element_index, listed};
 #[cfg(verus_keep_ghost)]
 use super::seen::{flat, lemma_element, lemma_seen};
 use super::{Columns, Lowerer};
 #[cfg(verus_keep_ghost)]
-use super::{lemma_columns_of, lemma_list_columns_of, lemma_no_field_of_a_list};
+use super::{lemma_columns_of, lemma_list_array, lemma_list_columns_of, lemma_no_field_of_a_list};
 
 verus! {
+
+/// Where a name has a last `[`, that is what stands there.
+proof fn lemma_open_at(name: Text)
+    ensures
+        last_open(name) >= 0 ==> last_open(name) < name.len() && name[last_open(name)] == '[',
+    decreases name.len(),
+{
+    if name.len() > 0 && name.last() != '[' {
+        lemma_open_at(name.drop_last());
+    }
+}
+
+/// An array's name with `[]` behind it is the column of the array, which no field reads.
+proof fn lemma_empty_brackets(cols: Layout, name: Text, base: Text)
+    requires
+        last_open(name) >= 0,
+        name.len() > 0 && name.last() == ']',
+        base == name.take(last_open(name)),
+        name.len() - 2 == base.len(),
+        cols.lists.contains(list_column(base)),
+        !numbered(name),
+    ensures
+        cols.lists.contains(column_of(name)),
+        of_a_list(cols, name),
+        forall|q: Asked|
+            q.cols == cols && !q.cols.elements.contains_key(name) ==> #[trigger] field(q, name)
+                == Value::Missing,
+{
+    lemma_open_at(name);
+    assert(name =~= base + seq!['[', ']']);
+    assert(column_of(name) =~= list_column(base));
+}
+
+/// The name of an array with nothing between brackets behind it.
+proof fn lemma_name_of_column(name: Text, array: Text)
+    requires
+        column_of(name) == list_column(array),
+    ensures
+        name == array + seq!['[', ']'],
+        name.len() > 0 && name.last() == ']',
+        last_open(name) == array.len(),
+        name.take(last_open(name)) =~= array,
+        !numbered(name),
+{
+    super::columns::lemma_list_columns(name, array);
+    assert(name.drop_last() =~= array.push('['));
+    assert(last_open(name.drop_last()) == array.len());
+}
 
 /// Whether a name is that of a list or of one of its elements.
 pub closed spec fn of_a_list(cols: Layout, name: Text) -> bool {
     let at = last_open(name);
-    (0 <= at && name.last() == ']' && cols.lists.contains(list_column(name.take(at))))
-        || cols.lists.contains(column_of(name))
+    (0 <= at && name.last() == ']' && cols.lists.contains(list_column(name.take(at))) && numbered(
+        name,
+    )) || cols.lists.contains(column_of(name))
 }
 
 /// Whether a field is known to hold a number, from the layout and its name: the
@@ -87,7 +136,12 @@ proof fn lemma_get_of_one(v: Value, n: int)
 }
 
 /// `get` of a value and a number gives that element of it.
-proof fn lemma_get_at(e: Env, v: Value, n: int, inner: spec_fn(int, Value) -> Fate<Value>)
+pub(in crate::cql) proof fn lemma_get_at(
+    e: Env,
+    v: Value,
+    n: int,
+    inner: spec_fn(int, Value) -> Fate<Value>,
+)
     ensures
         call(e, means::Function::Get, seq![v, Value::Int(n)], false, inner) == Ok::<Value, Stop>(
             if v is Missing {
@@ -281,8 +335,24 @@ impl Lowerer<'_> {
         // An array's name is what stands before the last `[`: it may have one in it.
         if let Some(base) = before_open(name) {
             proof! { lemma_list_columns_of(cols.lists.of(), base@); }
+            // Only a number as an element's is written names one: `a[01]` is a field of
+            // its own. `a[]` is the column of the array, which no field reads.
             if cols.lists.contains(&base) {
-                return Some(self.element_of(name, &base, cols, at));
+                if element_written(name) {
+                    return Some(self.element_of(name, &base, cols, at));
+                }
+                // Nothing between the brackets: the name has two characters more.
+                if name.unicode_len() >= 2 && name.unicode_len() - 2 == base.unicode_len() {
+                    proof! { lemma_empty_brackets(cols.layout(), name@, base@); }
+                    return Some(self.no_value(name, cols, at));
+                }
+            }
+        }
+        proof! {
+            if cols.layout().lists.contains(column_of(name@)) {
+                let a = lemma_list_array(*cols, column_of(name@));
+                lemma_name_of_column(name@, a);
+                lemma_list_columns_of(cols.lists.of(), a);
             }
         }
         None
@@ -435,6 +505,7 @@ impl Lowerer<'_> {
             base@ == name@.take(last_open(name@)),
             cols.layout().lists.contains(list_column(base@)),
             !cols.layout().elements.contains_key(name@),
+            numbered(name@),
         ensures
             forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s) ==> worth(w, r, s, field(q, name@)),
     )]

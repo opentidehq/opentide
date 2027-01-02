@@ -330,7 +330,7 @@ pub open spec fn is_ended(a: means::Aggregate) -> bool {
 }
 
 /// The item of a row.
-spec fn item_at(
+pub(crate) open spec fn item_at(
     table: Table,
     spot: spec_fn(Record) -> Seq<Key>,
     value: spec_fn(Record) -> Value,
@@ -340,7 +340,7 @@ spec fn item_at(
 }
 
 /// The items of the rows.
-spec fn ended_items(
+pub(crate) open spec fn ended_items(
     table: Table,
     spot: spec_fn(Record) -> Seq<Key>,
     value: spec_fn(Record) -> Value,
@@ -351,7 +351,7 @@ spec fn ended_items(
 
 /// The aggregate reads them.
 #[verifier::spinoff_prover]
-proof fn lemma_ended_items(
+pub(crate) proof fn lemma_ended_items(
     w: World,
     a: means::Aggregate,
     table: Table,
@@ -362,8 +362,12 @@ proof fn lemma_ended_items(
     good: spec_fn(Record) -> bool,
 )
     requires
-        is_ended(a),
-        orders_on(w, opentide_semantics::meaning::ordering(w, a.order->Some_0), spot, good),
+        a.order is Some && !a.each,
+        forall|there: Scope, v: Value|
+            within(there, here) && good(there.row) ==> #[trigger] place_of(
+                opentide_semantics::meaning::ordering(w, a.order->Some_0),
+                there.element(0, "value"@, v),
+            ) == Ok::<Seq<Key>, Stop>(spot(there.row)),
         a.of matches Some(x) && forall|there: Scope|
             #![trigger within(there, here)]
             within(there, here) && good(there.row) ==> gives(w, x, there, value(there.row)),
@@ -588,7 +592,7 @@ pub proof fn lemma_line(e: Env, turn: Site, n: nat)
 }
 
 /// How places stand is an order.
-pub(super) proof fn lemma_by_places(order: Seq<By>)
+pub(crate) proof fn lemma_by_places(order: Seq<By>)
     ensures
         ({
             let by = |x: Item, y: Item| places(order, x.place, y.place, order.len());

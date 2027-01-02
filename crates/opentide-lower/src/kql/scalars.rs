@@ -400,6 +400,7 @@ proof fn lemma_hand_unmade(before: Kql, after: Kql)
         extends(before.s.named(), after.s.named()),
         after.s.follows() == before.s.follows(),
         after.names == before.names,
+        after.told == before.told,
         after.ordered == before.ordered,
         after.catalog == before.catalog,
     ensures
@@ -420,6 +421,7 @@ pub(in crate::kql) proof fn lemma_read_back(before: Kql, after: Kql)
         after.s.large().len() >= before.s.large().len(),
         after.work >= before.work,
         after.names == before.names,
+        after.told == before.told,
         after.ordered == before.ordered,
         after.catalog == before.catalog,
         after.given@ == before.given@,
@@ -446,6 +448,16 @@ pub(in crate::kql) proof fn lemma_goes_then(a: Kql, b: Kql, c: Kql)
     }
 }
 
+/// The same, with what is at hand for one query.
+proof fn lemma_goes_with_then(u: Asked, a: Kql, b: Kql, c: Kql)
+    requires
+        goes_with(u, a, b),
+        goes_with(u, b, c),
+    ensures
+        goes_with(u, a, c),
+{
+}
+
 /// A plan named apart from the others is what [`names_it`] says.
 pub(in crate::kql) proof fn lemma_read_once(
     before: Kql,
@@ -467,6 +479,7 @@ pub(in crate::kql) proof fn lemma_read_once(
         after.work == before.work,
         after.made@ == before.made@,
         after.names == before.names,
+        after.told == before.told,
         after.ordered == before.ordered,
         after.catalog == before.catalog,
         after.given@ == before.given@,
@@ -566,6 +579,7 @@ pub(in crate::kql) proof fn lemma_table_walked(
         clean.s.large().len() == 0,
         clean.made@ == before.made@,
         clean.names == before.names,
+        clean.told == before.told,
         clean.ordered == before.ordered,
         clean.catalog == before.catalog,
         clean.work == before.work,
@@ -578,6 +592,7 @@ pub(in crate::kql) proof fn lemma_table_walked(
         after.s.large().len() == before.s.large().len(),
         after.work == done.work,
         after.names == before.names,
+        after.told == before.told,
         after.ordered == before.ordered,
         after.catalog == before.catalog,
         done.given@ == clean.given@ ==> after.given@ == before.given@,
@@ -593,6 +608,7 @@ pub(in crate::kql) proof fn lemma_table_walked(
         &&& goes_with(unbound(q), before, after)
         &&& u.columns == known(table.columns@)
         &&& u.stored == Map::<Text, Text>::empty()
+        &&& table.order@.len() == 0
         &&& gives(table.plan.formal(), after.s.named(), outside(q), u)
     } by {
         lemma_table_works(before, clean, done, table, of, q, w);
@@ -619,6 +635,7 @@ proof fn lemma_table_works(
         clean.s.large().len() == 0,
         clean.made@ == before.made@,
         clean.names == before.names,
+        clean.told == before.told,
         clean.ordered == before.ordered,
         clean.catalog == before.catalog,
         done.s.large().len() == 0,
@@ -633,6 +650,7 @@ proof fn lemma_table_works(
         all_apart(done.s.named()),
         piped(outside(q), of).columns == known(table.columns@),
         piped(outside(q), of).stored == Map::<Text, Text>::empty(),
+        table.order@.len() == 0,
         gives(table.plan.formal(), done.s.named(), outside(q), piped(outside(q), of)),
         knows(done, outside(q)),
 {
@@ -678,7 +696,7 @@ pub(in crate::kql) proof fn lemma_toscalar_stageless(
     r: Expressed,
 )
     requires
-        of.says matches Says::Scalar(body) && !is_rows(known(row0.columns@), *body),
+        of.says matches Says::Scalar(body) && !is_rows(Seq::empty(), *body),
     ensures
         walks(k, row0, after, row1, of, r),
 {
@@ -799,6 +817,7 @@ proof fn lemma_body_walked(k: Kql, mid: Kql, table: Table, t: Tabular, row: Row,
         goes_with(unbound(q), k, mid),
         piped(outside(q), t).columns == known(table.columns@),
         piped(outside(q), t).stored == Map::<Text, Text>::empty(),
+        table.order@.len() == 0,
         gives(table.plan.formal(), mid.s.named(), outside(q), piped(outside(q), t)),
 {
     assert(gives_no_value(q.given));
@@ -836,6 +855,41 @@ proof fn lemma_first_read(
 {
 }
 
+/// The value read of the table that the body gives is what the `toscalar` means.
+proof fn lemma_toscalar_read(
+    mid: Kql,
+    after: Kql,
+    of: Expr,
+    t: Tabular,
+    table: Table,
+    x: Term,
+    ty: Type,
+    q: Asked,
+    w: World,
+    at: Scope,
+)
+    requires
+        of.says matches Says::Scalar(body) && *body == t,
+        reads_well(outside(q), t),
+        reads_first(mid, after, table, Expressed::Value(x, ty)),
+        piped(outside(q), t).columns == known(table.columns@),
+        piped(outside(q), t).stored == Map::<Text, Text>::empty(),
+        gives(table.plan.formal(), mid.s.named(), outside(q), piped(outside(q), t)),
+        asks(q, w, at),
+        plans_said(after.s.named(), w),
+    ensures
+        means(Expressed::Value(x, ty), q, w, at, of),
+{
+    let there = outside(q);
+    let u = piped(there, t);
+    assert(sees(there, w));
+    assert(bare(at));
+    lemma_first_read(mid, after, table, x, ty, there, u, w, at);
+    lemma_body_tabled(there, t);
+    lemma_scalar_says(q, of, t);
+    lemma_value_means(q, w, at, of, x, ty, scalar_of(u));
+}
+
 /// The walk of a `toscalar`, asked of one query.
 proof fn lemma_toscalar_at(
     k: Kql,
@@ -855,7 +909,7 @@ proof fn lemma_toscalar_at(
         walks_body(k, mid, table, t),
         goes_with(unbound(q), mid, after),
         table.columns@.len() > 0,
-        reads_first(mid, after, table, r),
+        table.order@.len() == 0 ==> reads_first(mid, after, table, r),
         asked(k, row, q),
         asks(q, w, at),
         covered(q, of),
@@ -866,16 +920,10 @@ proof fn lemma_toscalar_at(
     lemma_body_read(k, row, q, of, t);
     assert(sees(q, w));
     lemma_body_walked(k, mid, table, t, row, q, w);
+    lemma_goes_with_then(unbound(q), k, mid, after);
     if ready(q, w, k, after) {
         if let Expressed::Value(x, ty) = r {
-            let there = outside(q);
-            let u = piped(there, t);
-            assert(sees(there, w));
-            assert(bare(at));
-            lemma_first_read(mid, after, table, x, ty, there, u, w, at);
-            lemma_body_tabled(there, t);
-            lemma_scalar_says(q, of, t);
-            lemma_value_means(q, w, at, of, x, ty, scalar_of(u));
+            lemma_toscalar_read(mid, after, of, t, table, x, ty, q, w, at);
         }
     }
 }
@@ -894,7 +942,7 @@ pub(in crate::kql) proof fn lemma_toscalar(
         of.says matches Says::Scalar(body) && walks_body(k, mid, table, *body),
         goes_on(mid, after),
         table.columns@.len() > 0,
-        reads_first(mid, after, table, r),
+        table.order@.len() == 0 ==> reads_first(mid, after, table, r),
     ensures
         walks(k, row, after, row, of, r),
 {
@@ -923,15 +971,13 @@ pub(in crate::kql) proof fn lemma_scalar_arm(
     requires
         of.says is Scalar,
         walks(k, row0, after, row1, of, made),
-        of.says matches Says::Scalar(body) && is_rows(known(row0.columns@), *body) ==> is_part(
-            made,
-        ),
+        of.says matches Says::Scalar(body) && is_rows(Seq::empty(), *body) ==> is_part(made),
         is_part(made) ==> r == made,
     ensures
         walks(k, row0, after, row1, of, r),
 {
     if let Says::Scalar(body) = of.says {
-        if !is_rows(known(row0.columns@), *body) {
+        if !is_rows(Seq::empty(), *body) {
             lemma_toscalar_stageless(k, row0, after, row1, of, r);
         }
     }

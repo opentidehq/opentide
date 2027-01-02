@@ -30,9 +30,9 @@ use super::meaning::values::asks;
 use super::meaning::{self, Asked, Tabled, found, kept_as, type_of};
 use super::scalar::Row;
 use super::sourced::lemma_map_read;
-use super::staged::{stood, 
+use super::staged::{
     after_stage, all_apart, all_fit, at_work, bare, bare_rows, carries, fits_row, gives, gives_so,
-    lemma_asked_at, reads_table, runs, sees, stands, walks_stage,
+    lemma_asked_at, reads_table, runs, sees, stands, stood, walks_stage,
 };
 use super::tree::{Argument, Does, Expr, Gives, Item, Says, Stage, Stands};
 use super::types::{Table, Type};

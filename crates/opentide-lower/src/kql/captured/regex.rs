@@ -60,9 +60,9 @@ use crate::kql::patterned::{
 use crate::kql::renamed::lemma_all_there;
 use crate::kql::scalar::Row;
 use crate::kql::sourced::lemma_map_read;
-use crate::kql::staged::{stood, 
+use crate::kql::staged::{
     all_fit, at_work, bare, bare_rows, carries, fits_row, gives, gives_so, reads_table, runs, sees,
-    stands,
+    stands, stood,
 };
 use crate::kql::sure::{lemma_name_there, lemma_picked_over, picked_row};
 use crate::kql::tabular::parse_regex::{
@@ -2777,6 +2777,7 @@ proof fn lemma_regex_carries(
 {
     let parts = p.parts@;
     let u = regex_made(q, t, p, e);
+    crate::kql::sourced::lemma_at_hand(k, q);
     assert(reads_table(k, row0, q, t));
     let some = choose|row: Record| fits_row(q, t, row) && #[trigger] regex_sure(q, t, row, e, p);
     assert(reads_text(q, t, some, e));
@@ -2790,10 +2791,11 @@ proof fn lemma_regex_carries(
         lemma_types_named(parts);
         lemma_piece_columns(t.columns, parts, known(columns), parts.len());
         assert(parts.take(parts.len() as int) =~= parts);
-        crate::kql::sourced::lemma_knows_on(k, after, q);
+        crate::kql::staged::lemma_at_work_on(k, after, from, q, t);
         assert(at_work(after, to, q, u));
         if stands(k, from, q, t) {
-            let plans = k.s.named();
+            let plans = after.s.named();
+            crate::kql::staged::lemma_more_named(from.plan.formal(), k.s.named(), plans, q, t);
             let (j, r) = (from.plan.formal(), to.plan.formal());
             assert forall|w: World, last: means_as::Plan, at: Scope|
                 says_plan(r, last) && runs(q, w, plans) && stood(u, at) implies #[trigger] gives_so(
@@ -2803,6 +2805,7 @@ proof fn lemma_regex_carries(
                 last,
                 at,
             ) by {
+                crate::kql::frame::lemma_fewer_plans(k.s.named(), plans, w);
                 lemma_tells_text(k, row0, after, row1, e, made, text, q, t, w);
                 lemma_regex_here(q, t, e, p, w, plans, j, r, fits, set, columns, text, last, at);
             }

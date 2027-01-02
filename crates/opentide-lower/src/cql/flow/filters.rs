@@ -551,4 +551,82 @@ pub proof fn lemma_filtered(
     assert(a =~= b);
 }
 
+/// The same, where the condition need tell so only of the rows that also have what else is
+/// known of them: a column of the module's own that an earlier node filled.
+pub proof fn lemma_filtered_fit(
+    j: formal::Json,
+    input: formal::Json,
+    names: Names,
+    s: Shape,
+    may: May,
+    test: Predicate,
+    said: spec_fn(Asked) -> bool,
+)
+    requires
+        flows(input, names, s, may),
+        an_order(s.by),
+        forall|w: World, here: Scope|
+            has_plans(w, names) && #[trigger] fit(ground(w), s, here.row) ==> true_when(
+                w,
+                test,
+                here,
+                said(asked(ground(w), s.query, s.cols, here.row)),
+            ),
+        forall|p: means::Plan| #[trigger]
+            says_plan(j, p) ==> (p matches means::Plan::Filter { input: q, condition } && says_plan(
+                input,
+                *q,
+            ) && says(test.formal(), condition)),
+    ensures
+        flows(j, names, s, behind(may, passing(s.query, s.cols, said))),
+{
+    let holds = |g: Ground, e: Event| said(asked(g, s.query, s.cols, row_of(e)));
+    let less = of_rows(may, s.query, s.cols);
+    lemma_of_rows(input, names, s, may);
+    assert forall|w: World, p: means::Plan| #[trigger]
+        says_plan(j, p) && #[trigger] has_plans(w, names) implies filters_by(
+        w,
+        p,
+        input,
+        s,
+        holds,
+    ) by {
+        let g = ground(w);
+        if let means::Plan::Filter { input: q, condition } = p {
+            assert forall|here: Scope| fit(g, s, here.row) implies #[trigger] tells(
+                w,
+                condition,
+                here,
+                holds(g, event_of(g, s.query, s.cols, here.row)),
+            ) by {
+                assert(sound(g, s.query, s.cols, here.row));
+                lemma_genuine(g, s.query, s.cols, here.row);
+                assert(true_when(w, test, here, said(asked(g, s.query, s.cols, here.row))));
+            }
+        }
+    }
+    lemma_filter_flows(j, input, names, s, less, holds);
+    let (a, b) = (behind(less, only(holds)), behind(may, passing(s.query, s.cols, said)));
+    assert forall|g: Ground, after: Events| #[trigger] a(g, after) == b(g, after) by {
+        let is = |e: Event| holds(g, e);
+        let meant = |e: Event| said(asked(g, s.query, s.cols, row_of(e)));
+        assert(is =~= meant);
+        if a(g, after) {
+            let (before, made) = choose|before: Events, made: Events| #[trigger]
+                less(g, before) && #[trigger] only(holds)(g, before, made) && all_alike(
+                    made,
+                    after,
+                );
+            assert(may(g, before) && passing(s.query, s.cols, said)(g, before, made));
+        }
+        if b(g, after) {
+            let (before, made) = choose|before: Events, made: Events| #[trigger]
+                may(g, before) && #[trigger] passing(s.query, s.cols, said)(g, before, made)
+                    && all_alike(made, after);
+            assert(less(g, before) && only(holds)(g, before, made));
+        }
+    }
+    assert(a =~= b);
+}
+
 } // verus!

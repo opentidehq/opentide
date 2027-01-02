@@ -34,7 +34,7 @@ use super::paired::{
     sound_rows, word_beside,
 };
 use super::sourced::{lemma_map_read, names_of_query, sets_kept};
-use super::staged::{stood, all_fit, bare, bare_rows, fits_row, gives, gives_so, runs};
+use super::staged::{all_fit, bare, bare_rows, fits_row, gives, gives_so, runs, stood};
 use super::types::Type;
 use super::united::{lemma_kept_over, lemma_texts_fit, plain_names, puts_texts, set_in, set_of};
 use crate::cql::flow::maps::{lemma_drops, lemma_sets, says_map};

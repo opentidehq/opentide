@@ -15,7 +15,7 @@ use opentide_semantics::canonical::get;
 use opentide_semantics::env::{Env, Event, Fate, Scope, Stop};
 use opentide_semantics::form;
 use opentide_semantics::json as formal;
-use opentide_semantics::meaning::World;
+use opentide_semantics::meaning::{World, term};
 use opentide_semantics::module as means_as;
 use opentide_semantics::truth::Truth;
 use opentide_semantics::value::{Record, Text, Value, column, one};
@@ -87,8 +87,9 @@ use super::tree::{
 };
 use super::types::Type;
 use super::worded::{
-    constants_said, fits_word, is_worded, lemma_is_worded, lemma_word_means, lemma_worded_apart,
-    walks_word, word_named, word_type, word_value,
+    constants_said, fits_word, is_worded, lemma_is_worded, lemma_slice_named, lemma_word_means,
+    lemma_worded_apart, typed_value, typed_word, walks_typed, walks_word, word_named, word_type,
+    word_value,
 };
 use super::wording::Wording;
 use super::{Held, Kql};
@@ -639,12 +640,11 @@ pub(in crate::kql) open spec fn literal_of(a: Argument, ty: Type) -> bool {
 }
 
 /// Whether a call is `extract` with a literal pattern and number, and a type to give.
-/// Not `dynamic`, for which Kusto reads the text as JSON, nor a name that is not read here:
-/// Kusto takes `LONG` too (#6145).
+/// Not a name that `super::meaning::type_named` does not know.
 pub(in crate::kql) open spec fn asks_type(c: Call) -> bool {
     &&& c.name@ == "extract"@
     &&& c.args@.len() == 4
-    &&& bare_typeof(c.args@[3]) matches Some(to) && to != Type::Dyn && to != Type::Unknown
+    &&& bare_typeof(c.args@[3]) matches Some(to) && to != Type::Unknown
     &&& literal_of(c.args@[0], Type::Str)
     &&& literal_of(c.args@[1], Type::Long) || literal_of(c.args@[1], Type::Int)
 }
@@ -724,7 +724,7 @@ pub(in crate::kql) open spec fn covered(q: Asked, e: Expr) -> bool
                 == "has_any"@ || op@ == "has_all"@) && finds_texts(q, *left, ss))))
         },
         Says::Dynamic(c) => is_json(c),
-        Says::Scalar(t) => (q.reads)(q.given, *t) && is_rows(q.columns, *t),
+        Says::Scalar(t) => (q.reads)(q.given, *t) && is_rows(Seq::empty(), *t),
         Says::Chain(first, rest) => {
             &&& 0 < rest@.len() <= super::DEEPEST
             &&& covered(q, *first)
@@ -759,7 +759,7 @@ pub(in crate::kql) open spec fn covered(q: Asked, e: Expr) -> bool
                     meaning::constants(q, c),
                 )
                 ||| is_chosen(q, c.name@, values_of(c.args@))
-                ||| typed_by(c.args@) is None && is_worded(
+                ||| typed_by(c.args@) is None && settles_its_list(q, c) && is_worded(
                     q,
                     c.name@,
                     values_said(q, values_of(c.args@)),
@@ -1014,6 +1014,7 @@ pub(in crate::kql) open spec fn keeps_hand(before: Kql, after: Kql) -> bool {
 /// is what its `let` says.
 pub(in crate::kql) open spec fn reads_alike(before: Kql, after: Kql) -> bool {
     &&& after.names == before.names
+    &&& after.told == before.told
     &&& after.ordered == before.ordered
     &&& after.catalog == before.catalog
     &&& keeps_hand(before, after)
@@ -1046,6 +1047,7 @@ pub(in crate::kql) open spec fn goes_with(u: Asked, before: Kql, after: Kql) -> 
     &&& after.s.large().len() >= before.s.large().len()
     &&& after.work >= before.work
     &&& after.names == before.names
+    &&& after.told == before.told
     &&& after.ordered == before.ordered
     &&& after.catalog == before.catalog
     &&& hand_goes(u, before, after)
@@ -2002,6 +2004,68 @@ pub(in crate::kql) open spec fn is_constant(t: Term, c: Constant) -> bool {
             c.says(),
             v,
         ))
+}
+
+/// Whether a term is a column of the row, or of a side of it, as the row has it.
+pub(in crate::kql) open spec fn is_held(t: Term, name: Text, side: Option<&'static str>) -> bool {
+    &&& get(t.formal(), "const"@) is None
+    &&& get(t.formal(), "row"@) is None
+    &&& side is None ==> forall|x: means_as::Term| #[trigger]
+        says_term(t.formal(), x) ==> x == means_as::Term::Held(name, None)
+}
+
+/// A name of a column of a loose type may be read as the row has it: what it holds is one of
+/// the things that it may come to.
+pub(in crate::kql) proof fn lemma_named_held(k: Kql, row: Row, of: Expr, r: Expressed)
+    requires
+        of.says matches Says::Name(name) && (found(known(row.columns@), name.text@) matches Some(ty)
+            && loose(ty) && (r matches Expressed::Value(t, got) && got == ty && is_held(
+            t,
+            name.text@,
+            row.side,
+        ))),
+    ensures
+        walks(k, row, k, row, of, r),
+{
+    let name = match of.says {
+        Says::Name(name) => name,
+        _ => arbitrary(),
+    };
+    assert forall|q: Asked, w: World, at: Scope|
+        #![trigger asked(k, row, q), asks(q, w, at)]
+        asked(k, row, q) && asks(q, w, at) && covered(q, of) implies goes_on(k, k) && means(
+        r,
+        q,
+        w,
+        at,
+        of,
+    ) by {
+        let ty = found(q.columns, name.text@)->0;
+        let t = term_in(r);
+        let held = column(Value::Map(q.row), name.text@);
+        assert(kept_as(q.stored, name.text@) == name.text@);
+        assert(meaning::value(q, of) == meaning::read(q, name.text@, ty));
+        let may = meaning::value(q, of);
+        assert forall|x: means_as::Term| #[trigger] says_term(t.formal(), x) implies comes(
+            w,
+            x,
+            at,
+            may,
+        ) by {
+            assert(x == means_as::Term::Held(name.text@, None));
+            assert(may(Ok::<Value, Stop>(held))) by {
+                assert(just(held)(Ok::<Value, Stop>(held)));
+                assert(reading(held, false, held));
+            }
+            reveal(comes);
+            assert forall|here: Scope| #[trigger] crate::told::alike(here, at) implies may(
+                term(w, x, here),
+            ) by {
+                broadcast use opentide_semantics::spelled::lemma_held;
+
+            }
+        }
+    }
 }
 
 /// A name of a column is what the row has there.
@@ -3776,11 +3840,7 @@ pub(in crate::kql) proof fn lemma_a_typed_extract(
         all_values(c.args@),
         asks_type(c),
         bare_typeof(c.args@[3]) == Some(to),
-        walks_word(k, row0, after, row1, Wording::Extract, values_of(c.args@).take(3), inner),
-        inner matches Expressed::Value(t, _) ==> {
-            &&& no_constant(t.formal()) ==> no_constant(term.formal())
-            &&& is_converted(k.s.follows().says().rows, t, Type::Str, to, term)
-        },
+        walks_typed(k, row0, after, row1, values_of(c.args@).take(3), to, inner, term),
     ensures
         walks(k, row0, after, row1, of, Expressed::Value(term, to)),
 {
@@ -3809,13 +3869,13 @@ pub(in crate::kql) proof fn lemma_a_typed_extract(
                 types_said(q, three),
                 constants_said(q, three),
             );
-            let found = word_value(q, Wording::Extract, vs, ts, cs);
+            assert(fits_word(q, typed_word(to), vs, ts, cs));
             if let Expressed::Value(t, _) = inner {
                 lemma_wider_worth_any(
                     w,
                     term,
                     at,
-                    meaning::values::converted(q, found, Type::Str, to),
+                    typed_value(q, to, vs, ts, cs),
                     meaning::value(q, of),
                 );
             }
@@ -3987,17 +4047,12 @@ proof fn lemma_typed_covered(q: Asked, of: Expr, c: Call, to: Type)
         type_of(q, of) == to,
         constant(q, of) is None,
         forall|f: Fate<Value>| #[trigger]
-            meaning::values::converted(
+            typed_value(
                 q,
-                word_value(
-                    q,
-                    Wording::Extract,
-                    values_said(q, values_of(c.args@).take(3)),
-                    types_said(q, values_of(c.args@).take(3)),
-                    constants_said(q, values_of(c.args@).take(3)),
-                ),
-                Type::Str,
                 to,
+                values_said(q, values_of(c.args@).take(3)),
+                types_said(q, values_of(c.args@).take(3)),
+                constants_said(q, values_of(c.args@).take(3)),
             )(f) ==> meaning::value(q, of)(f),
 {
     lemma_extract_apart(q, of, c);
@@ -4025,17 +4080,12 @@ proof fn lemma_typed_means(q: Asked, of: Expr, c: Call, to: Type)
         type_of(q, of) == to,
         constant(q, of) is None,
         forall|f: Fate<Value>| #[trigger]
-            meaning::values::converted(
+            typed_value(
                 q,
-                word_value(
-                    q,
-                    Wording::Extract,
-                    values_said(q, values_of(c.args@).take(3)),
-                    types_said(q, values_of(c.args@).take(3)),
-                    constants_said(q, values_of(c.args@).take(3)),
-                ),
-                Type::Str,
                 to,
+                values_said(q, values_of(c.args@).take(3)),
+                types_said(q, values_of(c.args@).take(3)),
+                constants_said(q, values_of(c.args@).take(3)),
             )(f) ==> meaning::value(q, of)(f),
 {
     let three = values_of(c.args@).take(3);
@@ -4086,12 +4136,8 @@ proof fn lemma_extract_of_a_type(
         meaning::calls::builtin_type(q.rows, "extract"@, types, consts[0], Some(to), q.columns)
             == to,
         forall|f: Fate<Value>| #[trigger]
-            meaning::values::converted(
-                q,
-                word_value(q, Wording::Extract, args.take(3), types.take(3), consts.take(3)),
-                Type::Str,
-                to,
-            )(f) ==> meaning::calls::builtin(q, "extract"@, args, types, consts, written, Some(to))(
+            typed_value(q, to, args.take(3), types.take(3), consts.take(3))(f)
+                ==> meaning::calls::builtin(q, "extract"@, args, types, consts, written, Some(to))(
                 f,
             ),
 {
@@ -4209,8 +4255,13 @@ proof fn lemma_call_means(q: Asked, of: Expr, c: Call)
         type_of(q, of) == told_type(q.rows, c.name@, meaning::argument_types(q, of)),
         constant(q, of) is None,
         forall|f: Fate<Value>| #[trigger]
-            told(q, c.name@, meaning::arguments(q, of), meaning::argument_types(q, of))(f)
-                ==> meaning::value(q, of)(f),
+            told(
+                q,
+                c.name@,
+                meaning::arguments(q, of),
+                meaning::argument_types(q, of),
+                meaning::constants(q, c),
+            )(f) ==> meaning::value(q, of)(f),
 {
     lemma_arguments(q, of, c);
     let consts = meaning::constants(q, c);
@@ -4320,7 +4371,7 @@ pub(in crate::kql) proof fn lemma_a_call(
             assert(consts_in(made) =~= cs);
             assert(all_worth(w, at, made, vs));
             lemma_call_means(q, of, c);
-            lemma_wider_worth_any(w, r.0, at, told(q, c.name@, vs, ts), meaning::value(q, of));
+            lemma_wider_worth_any(w, r.0, at, told(q, c.name@, vs, ts, cs), meaning::value(q, of));
         }
     }
 }
@@ -4443,6 +4494,13 @@ proof fn lemma_json_covered(q: Asked, of: Expr, c: Call)
     );
 }
 
+/// Whether the list of an `array_slice` is one that the query settles, where the query itself
+/// writes it: an element of a `dynamic(…)` is not, and a module may read it as a list of one.
+pub(in crate::kql) open spec fn settles_its_list(q: Asked, c: Call) -> bool {
+    c.name@ == "array_slice"@ ==> (meaning::written_argument(q, c, 0)
+        ==> meaning::constant_argument(q, c, 0) is Some)
+}
+
 /// A call that is worded comes to what KQL means by it.
 pub(in crate::kql) proof fn lemma_a_word(
     k: Kql,
@@ -4538,6 +4596,10 @@ proof fn lemma_word_covered(q: Asked, of: Expr, c: Call, word: Wording)
             lemma_settled_value(q, parts[i]);
         }
     }
+    assert(settles_its_list(q, c));
+    lemma_slice_named(c.name@, c.args@.len());
+    assert(meaning::writtens(q, c)[0] == meaning::written_argument(q, c, 0));
+    assert(cs[0] == meaning::constant_argument(q, c, 0));
     lemma_word_means(q, c.name@, word, vs, ts, cs, meaning::writtens(q, c), typed_by(c.args@));
     lemma_builtin_type(q, of, c);
     lemma_builtin(q, of, c);

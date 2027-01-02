@@ -26,6 +26,21 @@ where
     d as string has the word "word"
     d as string contains "4624" (any case of a to z)
 
+## search 'word'
+rows of *
+set $table = $source
+where
+  some column of the row's columns where (if type_of(column) is any of ["string", "list", "map"] then column as string has the word "word" (any case of a to z), else false)
+set $$table = $table
+
+## T | where * !startswith 'svc-' and * has '4624'
+rows of T
+where
+  all of
+    not
+      some column of the row's columns where (if type_of(column) is any of ["string", "list", "map"] then column as string starts with "svc-" (any case of a to z), else false)
+    some column of the row's columns where (if type_of(column) is any of ["string", "list", "map"] then column as string has the word "4624" (any case of a to z), if type_of(column) is any of ["int", "real"] then column = 4624, else false)
+
 ## T | where s in~ ('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', 'cccccccccccccccccccccccccccccc')
 rows of T
 where

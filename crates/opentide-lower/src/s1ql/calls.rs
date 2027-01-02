@@ -782,6 +782,7 @@ impl Lower<'_, '_> {
             Function::Bool => self.truthy_bool(of, at),
             Function::IsEmpty => self.empty(of, at),
             Function::IsBlank => self.blank(of, at),
+            Function::IsText => self.typed_text(of, at),
             Function::InSubnet => {
                 let network = terms[1].again();
                 proof! {
@@ -1575,6 +1576,7 @@ pub(super) open spec fn closed_off(f: means::Function) -> bool {
         | means::Function::Trim { .. }
         | means::Function::Substring { .. }
         | means::Function::Replace { .. }
+        | means::Function::Add
         | means::Function::Subtract
         | means::Function::Multiply
         | means::Function::Divide { .. }
@@ -1892,7 +1894,7 @@ proof fn lemma_replace_made(
 }
 
 /// A cast to a type.
-proof fn lemma_cast_made(
+pub(super) proof fn lemma_cast_made(
     first: formal::Json,
     r: formal::Json,
     args: formal::Json,

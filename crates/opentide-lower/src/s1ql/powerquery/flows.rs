@@ -18,7 +18,10 @@
 //! change: nothing.
 //!
 //! Only ghost code: a normal build has none of it.
-use opentide_s1ql::hunt::{self, Does, Stage, Window};
+pub use opentide_s1ql::hunt::seen_to::{
+    each_reads_written, read_name, reads_written, starts, windows_read,
+};
+use opentide_s1ql::hunt::{self, Does, Stage, Top, Window};
 use opentide_s1ql::reading::{Against, Part, Says};
 use opentide_semantics::demand::read_from;
 use opentide_semantics::env::{
@@ -37,11 +40,12 @@ use vstd::prelude::*;
 use super::super::kind::Kind;
 use super::super::meaning::{self, column_of, steady};
 use super::super::place;
+use super::meaning::groups::may_be_nan;
 use super::meaning::rows::{
-    column_names, filtered, is_window, made_in, one_step, rank_value, reads_window, set_in,
-    set_names, stepped, widened,
+    column_names, filtered, is_window, made_in, null_place, one_step, rank_value, reads_window,
+    set_in, set_names, stepped, widened,
 };
-use super::meaning::{Flow, Hunted, Row, a_table, boxed, cell, does, is_box, on, second, seen};
+use super::meaning::{Flow, Hunted, Row, a_table, boxed, cell, does, is_box, on, seen};
 use super::{Keys, Known, Making};
 use crate::form::{Order, Predicate, Term, Value as _};
 use crate::made::nodes::{lemma_ref_says, says_order};
@@ -94,13 +98,19 @@ pub(in crate::s1ql) open spec fn knows(of: Known) -> Knows {
 
 /// How each key is ordered: where a `sort` puts a null is open, and a `group` has it first.
 pub open spec fn ways_of(s: Hunted, of: Knows) -> Seq<(Dir, Place)> {
-    let place = if of.sorted && second(s, "null-order"@) {
-        Place::Last
-    } else {
-        Place::First
-    };
     match of.keys {
-        Ordering::By(keys) => Seq::new(keys.len(), |k: int| (keys[k].1, place)),
+        Ordering::By(keys) => Seq::new(
+            keys.len(),
+            |k: int|
+                (
+                    keys[k].1,
+                    if of.sorted {
+                        null_place(s, keys[k].1)
+                    } else {
+                        Place::First
+                    },
+                ),
+        ),
         Ordering::Grouped(keys) => Seq::new(keys.len(), |k: int| (Dir::Asc, Place::First)),
     }
 }
@@ -196,7 +206,16 @@ pub open spec fn once_table(w: World, left: nat, name: Text, run: RunId) -> Fate
 /// Whether a module has the plans that a session has names for, and is read for one run of which
 /// something is said.
 pub open spec fn carries(w: World, of: Names) -> bool {
-    has_plans(w, of) && one_run(w)
+    &&& has_plans(w, of)
+    &&& one_run(w)
+    &&& forall|i: int| 0 <= i < of.once.len() ==> w.module.once.contains(#[trigger] of.once[i])
+}
+
+/// Whether a session has the names of another, and more.
+pub open spec fn has_all(more: Names, of: Names) -> bool {
+    &&& has_most(more, of)
+    &&& of.once.len() <= more.once.len()
+    &&& forall|i: int| 0 <= i < of.once.len() ==> #[trigger] of.once[i] == more.once[i]
 }
 
 /// Whether the subqueries of a command found these, wherever the command reads them.
@@ -515,7 +534,7 @@ pub proof fn lemma_more_flows(
 )
     requires
         flows(j, less, of, known, may),
-        has_most(more, less),
+        has_all(more, less),
     ensures
         flows(j, more, of, known, may),
 {
@@ -537,11 +556,16 @@ pub proof fn lemma_more_flows(
 pub proof fn lemma_has_less(w: World, more: Names, less: Names)
     requires
         carries(w, more),
-        has_most(more, less),
+        has_all(more, less),
     ensures
         carries(w, less),
 {
     assert((more.given)(ground(w)));
+    assert forall|i: int| 0 <= i < less.once.len() implies w.module.once.contains(
+        #[trigger] less.once[i],
+    ) by {
+        assert(less.once[i] == more.once[i]);
+    }
     assert forall|i: int| 0 <= i < less.plans.len() implies {
         let one = #[trigger] less.plans[i];
         w.module.plans.contains_key(one.0) && says_plan(one.1, w.module.plans[one.0])
@@ -717,7 +741,7 @@ pub proof fn lemma_named_flows(
     requires
         flows(j, less, of, known, may),
         refers(r, name),
-        has_most(more, less),
+        has_all(more, less),
         more.plans.len() == less.plans.len() + 1,
         more.plans.last() == (name, j),
     ensures
@@ -746,6 +770,12 @@ pub proof fn lemma_named_flows(
         let deeper = w.deeper();
         assert(carries(deeper, less)) by {
             lemma_has_less(w, more, less);
+            assert(carries(w, less));
+            assert forall|i: int| 0 <= i < less.once.len() implies deeper.module.once.contains(
+                #[trigger] less.once[i],
+            ) by {
+                assert(w.module.once.contains(less.once[i]));
+            }
             assert forall|i: int| 0 <= i < less.plans.len() implies {
                 let one = #[trigger] less.plans[i];
                 deeper.module.plans.contains_key(one.0) && says_plan(
@@ -795,11 +825,12 @@ pub proof fn lemma_eased(
     requires
         flows(from, names(was), of, known, may),
         is.speaks() == was.speaks(),
+        is.alone() == was.alone(),
         to == from && is.named() == was.named() || exists|name: Text|
             is.named() == was.named().push((name, from)) && #[trigger] refers(to, name),
     ensures
         flows(to, names(is), of, known, may),
-        has_most(names(is), names(was)),
+        has_all(names(is), names(was)),
 {
     if to == from && is.named() == was.named() {
         lemma_more_flows(from, names(was), names(is), of, known, may);
@@ -816,11 +847,6 @@ pub proof fn lemma_eased(
 /// are the hunt's.
 pub open spec fn is_ours(name: Text) -> bool {
     own(name) && name != "$time"@ && !starts(name, "$table"@) && !starts(name, "$agg"@)
-}
-
-/// Whether a text starts with another.
-pub open spec fn starts(text: Text, with: Text) -> bool {
-    with.len() <= text.len() && text.take(with.len() as int) == with
 }
 
 /// A name of the lowering's with a number after it.
@@ -866,11 +892,14 @@ pub open spec fn neat(of: Knows) -> bool {
 }
 
 /// Whether a name may be that of the key at `k` of an order. One of the lowering's has no dot
-/// and is no `$value`, which a command writes for itself, and a `$keep` has the number of its
-/// place: no key is copied over another.
+/// and is no `$value` or `$lookup`, which a command writes for itself, and a `$keep` has the
+/// number of its place: no key is copied over another.
 pub open spec fn neat_key(name: Text, k: int) -> bool {
     &&& is_ours(name) || is_plain(name)
-    &&& is_ours(name) ==> !name.contains('.') && !starts(name, "$value"@)
+    &&& is_ours(name) ==> !name.contains('.') && !starts(name, "$value"@) && !starts(
+        name,
+        "$lookup"@,
+    )
     &&& starts(name, "$keep"@) ==> name == nth_name("$keep"@, k as nat)
 }
 
@@ -926,6 +955,13 @@ pub proof fn lemma_made_name(what: Text, k: nat)
         assert("$value"@[1] == 'v');
         if starts(name, "$value"@) {
             assert(name.take(6)[1] == name[1]);
+        }
+    }
+    assert(!starts(name, "$lookup"@)) by {
+        reveal_strlit("$lookup");
+        assert("$lookup"@[1] == 'l');
+        if starts(name, "$lookup"@) {
+            assert(name.take(7)[1] == name[1]);
         }
     }
     if starts(name, "$keep"@) {
@@ -1022,7 +1058,7 @@ pub open spec fn one_command(
     after: Flow,
 ) -> bool {
     if is_box(stage, before) {
-        boxed(after)
+        boxed(s, stage.at, seq![before], after)
     } else {
         exists|wide: Flow| #[trigger]
             a_table(wide) && widened(s, stage.windows@, found, before, wide) && does(
@@ -1170,6 +1206,11 @@ pub(in crate::s1ql) open spec fn session_of<'q>(me: Making<'_, 'q>) -> Session<'
     *me.session
 }
 
+/// The language that the session of a lowering speaks.
+pub(in crate::s1ql) open spec fn speaks_of(me: Making<'_, '_>) -> Text {
+    me.session.speaks()
+}
+
 /// The plans that it has names for.
 pub(in crate::s1ql) open spec fn names_of(me: Making<'_, '_>) -> Names {
     names(session_of(me))
@@ -1239,23 +1280,6 @@ pub(in crate::s1ql) open spec fn meets(
         )
 }
 
-/// What the reader of a hunt sees to of what a command reads of the whole table: each has a
-/// column of its own, `$table0` and so on, and reads only those before it. Only a count has no
-/// expression (`overall_count()`): every other function is read with its one argument. There is no
-/// `running_min` and no `running_max`.
-pub open spec fn windows_read(of: Seq<Window>) -> bool {
-    &&& forall|k: int|
-        0 <= k < of.len() && !((#[trigger] of[k]).gives is Count) ==> of[k].of is Some
-    &&& forall|k: int|
-        0 <= k < of.len() && ((#[trigger] of[k]).gives is Min || of[k].gives is Max)
-            ==> !of[k].so_far
-    &&& forall|k: int| 0 <= k < of.len() ==> starts((#[trigger] of[k]).column@, "$table"@)
-    &&& forall|j: int, k: int|
-        0 <= j < k < of.len() ==> (#[trigger] of[j]).column@ != (#[trigger] of[k]).column@
-    &&& forall|k: int, j: int|
-        0 <= k < of.len() && 0 <= j < of.len() && #[trigger] reads_window(of, k, j) ==> j < k
-}
-
 /// Whether what is known of a table is that of another, but that the keys of a `group` may be
 /// columns now.
 pub open spec fn may_be_put(k: Knows, l: Knows) -> bool {
@@ -1277,43 +1301,6 @@ pub open spec fn keeps_order(of: Knows, names: Seq<String>) -> bool {
                 names[i]@,
             ),
     }
-}
-
-// ---- What a part of a query reads
-/// Whether a name, as a part reads it, is read from no column of the lowering's own.
-pub open spec fn read_name(name: Text) -> bool {
-    forall|column: Text| #[trigger] read_from(name, column) ==> !is_ours(column)
-}
-
-/// What is asked of the names that a part reads: none is read from a column of the lowering's
-/// own. The names that the reader makes itself are `$time`, `$table0` and `$agg0`. A query can write
-/// another with an escape (`\$sort0`), which the reader does not refuse yet (#5731): of such a query
-/// nothing is claimed.
-pub open spec fn reads_written(of: Part) -> bool
-    decreases of, 1nat,
-{
-    match of.says {
-        Says::Field(name) => read_name(column_of(name@)),
-        Says::Column(name, _) => read_name(name@),
-        Says::All(parts)
-        | Says::Any(parts)
-        | Says::Each(_, parts)
-        | Says::Call(_, _, parts) => each_reads_written(parts@),
-        Says::Not(of) | Says::Minus(of) | Says::Path(of, _) => reads_written(*of),
-        Says::Math(a, _, b) | Says::Either(_, a, b) | Says::Over(_, a, _, b) => reads_written(*a)
-            && reads_written(*b),
-        Says::Choose(when, a, b) => reads_written(*when) && reads_written(*a) && reads_written(*b),
-        Says::Compare(of, _, Against::Part(with)) => reads_written(*of) && reads_written(*with),
-        Says::Compare(of, _, Against::List(_)) => reads_written(*of),
-        _ => true,
-    }
-}
-
-/// The same of each.
-pub open spec fn each_reads_written(of: Seq<Part>) -> bool
-    decreases of, 0nat,
-{
-    forall|i: int| 0 <= i < of.len() ==> reads_written(#[trigger] of[i])
 }
 
 // ---- `filter`
@@ -1434,6 +1421,16 @@ pub open spec fn carried(of: Ordering) -> Seq<(Text, Dir)> {
 }
 
 /// What is known after a command that is no box.
+/// The columns that the rows of a `top` stand by: the score, and before it where a `NaN` stands.
+pub open spec fn score_keys(top: Top) -> Seq<(Text, Dir)> {
+    if may_be_nan(top) {
+        seq![("$nan"@, Dir::Desc), (top.score.column@, Dir::Desc)]
+    } else {
+        seq![(top.score.column@, Dir::Desc)]
+    }
+}
+
+/// What is known of a table after a command.
 pub open spec fn after_knows(of: Knows, does: Does) -> Knows {
     match does {
         Does::Filter(_) | Does::Unlimited => of,
@@ -1451,7 +1448,7 @@ pub open spec fn after_knows(of: Knows, does: Does) -> Knows {
             ..new_table(true)
         },
         Does::Top(top) => Knows {
-            keys: Ordering::By(seq![(top.score.column@, Dir::Desc)]),
+            keys: Ordering::By(score_keys(top)),
             sorted: true,
             ..new_table(true)
         },

@@ -64,9 +64,9 @@ use super::scanned::{
     type_of_piece,
 };
 use super::sourced::lemma_map_read;
-use super::staged::{stood, 
+use super::staged::{
     after_stage, all_fit, at_work, bare, bare_rows, carries, covers_stage, fits_row, gives,
-    gives_so, lemma_fits, reads_table, runs, sees, stands, walks_stage,
+    gives_so, lemma_fits, reads_table, runs, sees, stands, stood, walks_stage,
 };
 use super::sure::{
     all_covered, all_fated, all_given, given, is_sure, lemma_fated_alike, lemma_name_column,

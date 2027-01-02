@@ -26,8 +26,9 @@ use super::meaning::values::asks;
 use super::meaning::{Asked, Tabled};
 use super::rows::no_constant;
 use super::scalars::{names_it, reads_texts, stands_for_texts, text_at, texts_listed};
-use super::staged::{stood, 
+use super::staged::{
     all_fit, bare, bare_rows, fits_row, gives, gives_so, lemma_gives, lemma_named_plan, runs, sees,
+    stood,
 };
 use super::types::Table;
 use crate::cql::flow::folds_distinct::lemma_different_texts;

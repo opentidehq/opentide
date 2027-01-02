@@ -35,9 +35,9 @@ use super::meaning::tables::{at_row, on_row};
 use super::meaning::values::{asks, reading};
 use super::meaning::{self, Asked, Tabled, found, loose, type_of};
 use super::scalar::Row;
-use super::staged::{stood, 
+use super::staged::{
     after_stage, all_fit, at_work, bare, bare_rows, carries, fits_row, gives, gives_so,
-    lemma_asked_at, reads_table, runs, sees, stands, walks_stage,
+    lemma_asked_at, reads_table, runs, sees, stands, stood, walks_stage,
 };
 use super::tree::{Does, Expr, Gives, Item, Says, Stage, Stands};
 use super::types::{Table, Type};

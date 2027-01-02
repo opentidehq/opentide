@@ -2,11 +2,13 @@
 //! proof is said of is in `kql::computed` and `kql::computed_plan`.
 //!
 //! Verus: pending #5243
-
 use vstd::prelude::*;
 
 use super::cut::count_written;
-use super::lists::{casts_of, spread};
+#[cfg(verus_keep_ghost)]
+use super::lists::_VERUS_VERIFIED_number_name;
+use super::lists::{casts_of, number_name, spread};
+use super::sources::same_names;
 #[cfg(verus_keep_ghost)]
 use crate::esql::value::doubled;
 #[cfg(verus_keep_ghost)]
@@ -19,11 +21,11 @@ use crate::kql::applied_plan::is_whole_value;
 use crate::kql::beside::lemma_found_has;
 #[cfg(verus_keep_ghost)]
 use crate::kql::computed::{
-    all_hidden, are_computed as meant_computed, as_list, hides_as, is_computed, lemma_as_list,
-    may_keep as may, reads_hidden, some_computed,
+    all_hidden, are_computed as meant_computed, as_list, gives_texts as meant_texts, hides_as,
+    is_computed, lemma_as_list, may_keep as may, reads_hidden, some_computed,
 };
 #[cfg(verus_keep_ghost)]
-use crate::kql::computed_plan::{computed_values, is_listed, lemma_computed_stage, sets_lists};
+use crate::kql::computed_plan::{computed_values, is_listed, sets_lists};
 #[cfg(verus_keep_ghost)]
 use crate::kql::cut::{keeps_so_many, written_count};
 #[cfg(verus_keep_ghost)]
@@ -32,9 +34,13 @@ use crate::kql::frame::{known, lemma_one_more_term, walks_terms};
 use crate::kql::meaning::found;
 #[cfg(verus_keep_ghost)]
 use crate::kql::meaning::tables::rows::has_column;
+#[cfg(verus_keep_ghost)]
+use crate::kql::placed::{lemma_computed_placed, lemma_resolved, lemma_spread_names, resolved};
 use crate::kql::scalar::Row;
 #[cfg(verus_keep_ghost)]
-use crate::kql::spread::{are_pairs, index_of, limit_of, list_of, makes, name_of};
+use crate::kql::spread::{
+    are_pairs, index_of, is_spread, limit_of, list_of, makes, name_of, spread_columns,
+};
 #[cfg(verus_keep_ghost)]
 use crate::kql::staged::walks_stage;
 use crate::kql::tree::{Argument, Call, Expand, Expr, Gives, Item, Literal, Name, Says, Stands};
@@ -133,6 +139,18 @@ fn named_value(of: &Item) -> Option<(&String, &Expr)> {
     }
 }
 
+/// Whether the elements of a value are texts: those of a `split`.
+#[verus_spec(r =>
+    ensures
+        r == meant_texts(*of),
+)]
+fn gives_texts(of: &Expr) -> bool {
+    match &of.says {
+        Says::Call(call) => matches!(call.stands, Stands::Nothing) && call.name.as_str() == "split",
+        _ => false,
+    }
+}
+
 /// Whether each list is computed, has a name of its own, and is no column itself.
 #[verus_spec(r =>
     ensures
@@ -158,12 +176,17 @@ pub(super) fn are_computed(table: &Table, of: &Expand) -> bool {
     ))]
     while i < of.lists.len() {
         let one = &of.lists[i];
-        let is_known = !matches!(one.1, Some(Type::Unknown));
         let Some((name, value)) = named_value(&one.0) else {
             proof! { assert(!is_computed(known(table.columns@), of.lists@[i as int])); }
             return false;
         };
-        if !is_known || may_keep(table, value) {
+        // No element that is asked as a type may be a list of one (#6022).
+        let is_told = match one.1 {
+            None | Some(Type::Dyn) => true,
+            Some(Type::Unknown) => false,
+            Some(_) => gives_texts(value),
+        };
+        if !is_told || may_keep(table, value) {
             proof! { assert(!is_computed(known(table.columns@), of.lists@[i as int])); }
             return false;
         }
@@ -398,6 +421,8 @@ fn over_columns(of: &Expand) -> Expand {
         lists,
         limit,
         copied: false,
+        later: Vec::new(),
+        shown: same_names(&of.shown),
     }
 }
 
@@ -457,6 +482,7 @@ impl Kql<'_> {
             meant_computed(known(table.columns@), *of),
         ensures
             forall|s: Stage| (s.is matches Does::Expand(x) && x == *of) ==> #[trigger] walks_stage(*old(self), table, *final(self), r, s),
+        decreases *of,
     )]
     pub(super) fn computed(&mut self, table: Table, of: &Expand) -> Table {
         proof_decl! {
@@ -485,7 +511,7 @@ impl Kql<'_> {
             proof! { assert(is_computed(columns, of.lists@[i as int])); }
             if let Some((name, value)) = named_value(&of.lists[i].0) {
                 proof_decl! { let ghost (k1, row1, sofar, before) = (*self, row, made, set@); }
-                let one = self.term(value, &mut row);
+                let one = self.stored(value, &mut row, false);
                 proof_decl! { let ghost both = one; }
                 proof! {
                     assert(values[i as int] == *value);
@@ -506,17 +532,30 @@ impl Kql<'_> {
         let then = casts_of(self.s.followed(), &over, &pairs);
         let plan = table.plan.map(set);
         let table = Table { plan, ..table };
-        proof_decl! { let ghost (first, names) = (table.plan.formal(), gone@); }
-        let table = spread(table, &over, pairs, then);
-        proof_decl! { let ghost second = table.plan.formal(); }
+        // The number's name is found over the columns as the lists leave them.
+        proof_decl! { let ghost listed = spread_columns(columns, over, of.lists@.len()); }
+        proof! {
+            lemma_spread_names(columns, over, pairs@);
+            vstd::std_specs::vec::axiom_spec_len(&table.columns);
+            vstd::std_specs::vec::axiom_spec_len(&pairs);
+        }
+        let number = {
+            proof_with! { Ghost(listed) }
+            number_name(&table.columns, &pairs, of.index.as_ref())
+        };
+        proof_decl! { let ghost (listing, first, names) = (table, table.plan.formal(), gone@); }
+        let table = spread(table, &over, pairs, then, number.as_ref());
+        proof_decl! { let ghost (spread_out, second) = (table, table.plan.formal()); }
         let plan = table.plan.without(gone);
         let r = Table { plan, ..table };
         proof! {
+            lemma_resolved(listed, over, number);
             if was.copies.keeps_none() && was.order@.len() == 0 {
-                assert(is_listed(was, r, *of, over, sets, names, first, second, self.s.follows().says().rows));
+                assert(is_spread(listing, spread_out, resolved(listed, over), self.s.follows().says().rows));
+                assert(is_listed(was, r, *of, resolved(listed, over), sets, names, first, second, self.s.follows().says().rows));
             }
             assert forall|s: Stage| (s.is matches Does::Expand(x) && x == *of) implies #[trigger] walks_stage(*old(self), was, *self, r, s) by {
-                lemma_computed_stage(*old(self), was, row0, *self, row1, r, s, *of, over, sets, made, names, first, second);
+                lemma_computed_placed(*old(self), was, row0, *self, row1, r, s, *of, over, sets, made, names, first, second, number);
             }
         }
         r
@@ -525,6 +564,8 @@ impl Kql<'_> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use opentide_core::ByteSpan;
 
     use super::{are_computed_apart, as_hidden, whole_value};
@@ -571,6 +612,8 @@ mod tests {
             lists: vec![(item, None)],
             limit: None,
             copied: false,
+            later: Vec::new(),
+            shown: BTreeSet::new(),
         }
     }
 

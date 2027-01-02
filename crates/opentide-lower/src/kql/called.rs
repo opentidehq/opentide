@@ -119,6 +119,7 @@ pub(in crate::kql) open spec fn on_by_same(before: Kql, after: Kql) -> bool {
     &&& after.s.large() == before.s.large()
     &&& after.work == before.work
     &&& after.names == before.names
+    &&& after.told == before.told
     &&& after.ordered == before.ordered
     &&& after.catalog == before.catalog
     &&& after.made == before.made
@@ -199,6 +200,7 @@ pub(in crate::kql) open spec fn enters(
             &&& after.s.large().len() >= before.s.large().len()
             &&& after.work >= before.work
             &&& after.names == before.names
+            &&& after.told == before.told
             &&& after.ordered == before.ordered
             &&& after.catalog == before.catalog
             &&& hand_goes(unbound(q), before, after)
@@ -642,6 +644,7 @@ pub(in crate::kql) proof fn lemma_enters(
         after.s.large() == read.s.large(),
         after.work >= read.work,
         after.names == read.names,
+        after.told == read.told,
         after.ordered == read.ordered,
         after.catalog == read.catalog,
         declares_tables(own_function(c)->0.lets@) || after.made == read.made,
@@ -748,6 +751,7 @@ proof fn lemma_entry(
         inside.s.large().len() >= k.s.large().len(),
         inside.work >= k.work,
         inside.names == k.names,
+        inside.told == k.told,
         inside.ordered == k.ordered,
         inside.catalog == k.catalog,
         hand_goes(unbound(q), k, inside),
@@ -795,6 +799,7 @@ proof fn lemma_called_here(
         inside.s.large().len() >= k.s.large().len(),
         inside.work >= k.work,
         inside.names == k.names,
+        inside.told == k.told,
         inside.ordered == k.ordered,
         inside.catalog == k.catalog,
         hand_goes(unbound(q), k, inside),
@@ -842,6 +847,7 @@ proof fn lemma_ends(k: Kql, inside: Kql, done: Kql, after: Kql, q: Asked, w: Wor
         inside.s.large().len() >= k.s.large().len(),
         inside.work >= k.work,
         inside.names == k.names,
+        inside.told == k.told,
         inside.ordered == k.ordered,
         inside.catalog == k.catalog,
         hand_goes(unbound(q), k, inside),

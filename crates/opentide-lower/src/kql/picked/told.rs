@@ -35,9 +35,9 @@ use super::super::narrowed::{lemma_one_each, read as read_names};
 use super::super::projected::{lemma_found_typed, lemma_held};
 use super::super::scalar::Row;
 use super::super::sorted::lemma_stop_orders;
-use super::super::staged::{stood, 
+use super::super::staged::{
     after_stage, all_fit, at_work, bare, bare_rows, carries, covers_stage, fits_row, gives,
-    gives_so, reads_table, runs, sees, stands, walks_stage,
+    gives_so, reads_table, runs, sees, stands, stood, walks_stage,
 };
 use super::super::tabular::picked::{
     is_keep_of, is_only, is_row_of, makes_picked, order_said, per_of, picked_expr, picked_values,
@@ -1329,7 +1329,8 @@ proof fn lemma_picked_at(
         ),
         gives(from.plan.formal(), k.s.named(), q, t),
         says_plan(to.plan.formal(), p),
-        runs(q, w, k.s.named()),
+        runs(q, w, after.s.named()),
+        crate::kql::frame::extends(k.s.named(), after.s.named()),
         stood(after_stage(q, t, s), at),
     ensures
         gives_so(q, after_stage(q, t, s), w, p, at),
@@ -1391,7 +1392,8 @@ proof fn lemma_named_at(
         ),
         gives(from.plan.formal(), k.s.named(), q, t),
         says_plan(to.plan.formal(), p),
-        runs(q, w, k.s.named()),
+        runs(q, w, after.s.named()),
+        crate::kql::frame::extends(k.s.named(), after.s.named()),
         stood(after_stage(q, t, s), at),
     ensures
         gives_so(q, after_stage(q, t, s), w, p, at),
@@ -1474,7 +1476,10 @@ proof fn lemma_picked_plan(
     reveal(gives);
     let u = after_stage(q, t, s);
     assert forall|w: World, p: means_as::Plan, at: Scope|
-        says_plan(to.plan.formal(), p) && runs(q, w, after.s.named()) && stood(u, at) implies #[trigger] gives_so(q, u, w, p, at) by {
+        says_plan(to.plan.formal(), p) && runs(q, w, after.s.named()) && stood(
+            u,
+            at,
+        ) implies #[trigger] gives_so(q, u, w, p, at) by {
         crate::kql::frame::lemma_fewer_plans(k.s.named(), after.s.named(), w);
         if shown_of(aggregates_of(s)).names is None {
             lemma_picked_at(k, row0, after, row1, q, t, s, made, from, to, w, p, at);
@@ -1640,7 +1645,7 @@ pub(super) proof fn lemma_long_covered(q: Asked, t: Tabled, row: Record, e: Expr
         found(t.columns, name) == Some(Type::Long),
         t.stored == Map::<Text, Text>::empty(),
         column(Value::Map(row), name) is Int,
-        kept_as(t.stored, name) == name,
+        doubled(name) == name,
     ensures
         covers_key(on_row(q, t, row), on_row(q, t, Seq::empty()), e),
 {
@@ -1695,8 +1700,8 @@ proof fn check_a_picked_row_is_covered(
     assert(found(t.columns, "t"@) == Some(Type::Long)) by {
         reveal_with_fuel(found, 3);
     }
-    assert(kept_as(t.stored, "a"@) == "a"@);
-    assert(kept_as(t.stored, "t"@) == "t"@);
+    assert(doubled("a"@) == "a"@);
+    assert(doubled("t"@) == "t"@);
     assert(by + named_in(shown_of(aggs)) =~= by);
     assert(picks_rows(keys, aggs));
     assert(picks_from(t, by, shown_of(aggs)));
@@ -1770,8 +1775,8 @@ proof fn check_a_picked_named_column_is_covered(
         && found(t.columns, "t"@) == Some(Type::Long)) by {
         reveal_with_fuel(found, 4);
     }
-    assert(kept_as(t.stored, "a"@) == "a"@);
-    assert(kept_as(t.stored, "t"@) == "t"@);
+    assert(doubled("a"@) == "a"@);
+    assert(doubled("t"@) == "t"@);
     assert(picks_rows(keys, aggs));
     assert(picks_from(t, by, shown));
     lemma_ends_said(keys, aggs);
@@ -1851,7 +1856,7 @@ proof fn check_a_taken_row_is_covered(
         && found(t.columns, "c"@) == Some(Type::Long)) by {
         reveal_with_fuel(found, 4);
     }
-    assert(kept_as(t.stored, "a"@) == "a"@);
+    assert(doubled("a"@) == "a"@);
     assert(picks_rows(keys, aggs));
     assert(picks_from(t, by, shown));
     lemma_ends_said(keys, aggs);

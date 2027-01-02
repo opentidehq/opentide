@@ -34,8 +34,8 @@ use super::meaning::{Asked, Tabled, constant, found, kept_as, outside, type_of};
 use super::own::constant_int;
 use super::scalar::Row;
 use super::sourced::{covers_source, knows, makes, walks_source};
-use super::staged::{stood, 
-    all_apart, all_fit, at_work, bare, bare_rows, fits_row, gives, gives_so, runs, sees,
+use super::staged::{
+    all_apart, all_fit, at_work, bare, bare_rows, fits_row, gives, gives_so, runs, sees, stood,
 };
 use super::tree::{Expr, Primary, Source};
 use super::types::{Table, Type};
@@ -593,7 +593,10 @@ pub(in crate::kql) proof fn lemma_points_written(
                 assert(at_work(k3, r, q, t));
                 reveal(gives);
                 assert forall|v: World, p: means_as::Plan, at: Scope|
-                    says_plan(r.plan.formal(), p) && runs(q, v, k3.s.named()) && stood(t, at) implies #[trigger] gives_so(q, t, v, p, at) by {
+                    says_plan(r.plan.formal(), p) && runs(q, v, k3.s.named()) && stood(
+                        t,
+                        at,
+                    ) implies #[trigger] gives_so(q, t, v, p, at) by {
                     let (names, rows) = choose|names: Seq<String>, rows: Seq<Vec<Term>>|
                         {
                             &&& #[trigger] is_values(r.plan.formal(), names, rows)

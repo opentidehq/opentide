@@ -22,7 +22,7 @@ use super::computed::{
 };
 use super::extended::{bared, lemma_bare_each, lemma_set_fits, lemma_stays};
 use super::frame::{asked, covered, goes_on, had_room, known, means_term, walks_terms};
-use super::meaning::tables::expanded::{expanded, list_name, listed_columns};
+use super::meaning::tables::expanded::{expanded, list_name, listed_columns, placed};
 use super::meaning::tables::on_row;
 use super::meaning::tables::rows::{picks, row_by_row, set_column, then};
 use super::meaning::values::asks;
@@ -32,9 +32,9 @@ use super::sourced::lemma_map_read;
 use super::spread::{
     asked_as, covers_expand, held_table, is_spread_plan, lemma_spread_plan, name_of, spread_columns,
 };
-use super::staged::{stood, 
+use super::staged::{
     after_stage, all_fit, at_work, bare, bare_rows, carries, covers_stage, fits_row, gives,
-    gives_so, lemma_fits, runs, sees, stands, walks_stage,
+    gives_so, lemma_fits, runs, sees, stands, stood, walks_stage,
 };
 use super::tree::{Does, Expand, Expr, Gives, Stage};
 use super::types::{Table, Type};
@@ -374,13 +374,10 @@ proof fn lemma_first(
     reveal(gives);
     let named = after.s.named();
     assert forall|w: World, p: means_as::Plan, at: Scope|
-        says_plan(r, p) && runs(q, w, named) && stood(listed_table(q, t, x), at) implies #[trigger] gives_so(
-        q,
-        listed_table(q, t, x),
-        w,
-        p,
-        at,
-    ) by {
+        says_plan(r, p) && runs(q, w, named) && stood(
+            listed_table(q, t, x),
+            at,
+        ) implies #[trigger] gives_so(q, listed_table(q, t, x), w, p, at) by {
         super::frame::lemma_fewer_plans(k.s.named(), after.s.named(), w);
         lemma_map_read(r, j, set, p);
         if let means_as::Plan::Map { input, set: sets, keep, drop } = p {
@@ -428,6 +425,7 @@ proof fn lemma_last(
 )
     requires
         s.is == Does::Expand(x),
+        placed(t, x, true) == x,
         covers_computed(q, t, x),
         t.stored == Map::<Text, Text>::empty(),
         reads_hidden(x, y),
@@ -444,13 +442,10 @@ proof fn lemma_last(
     reveal(gives);
     let held = held_table(q, listed_table(q, t, x), y);
     assert forall|w: World, p: means_as::Plan, at: Scope|
-        says_plan(r, p) && runs(q, w, named) && stood(expanded(q, t, s), at) implies #[trigger] gives_so(
-        q,
-        expanded(q, t, s),
-        w,
-        p,
-        at,
-    ) by {
+        says_plan(r, p) && runs(q, w, named) && stood(
+            expanded(q, t, s),
+            at,
+        ) implies #[trigger] gives_so(q, expanded(q, t, s), w, p, at) by {
         lemma_drops(r, j, gone, p);
         lemma_drop_here(w, p, at, all_hidden(x));
         let under = *p->Map_input;
@@ -469,7 +464,7 @@ proof fn lemma_last(
 
 // ------------------------------------------------------------------ the step of the walk
 /// The columns are those that the meaning lists.
-proof fn lemma_listed_columns(t: Tabled, x: Expand, y: Expand, k: nat)
+pub(in crate::kql) proof fn lemma_listed_columns(t: Tabled, x: Expand, y: Expand, k: nat)
     requires
         k <= x.lists@.len(),
         are_computed(t.columns, x),
@@ -505,6 +500,7 @@ pub(in crate::kql) proof fn lemma_computed_stage(
 )
     requires
         s.is matches Does::Expand(of) && of == x,
+        forall|t: Tabled| t.columns == known(from.columns@) ==> #[trigger] placed(t, x, true) == x,
         are_computed(known(from.columns@), x),
         walks_terms(k, row0, after, row1, computed_values(x), made),
         row0.columns@ == from.columns@,
@@ -540,6 +536,7 @@ pub(in crate::kql) proof fn lemma_computed_stage(
         after_stage(q, t, s),
     ) by {
         let n = x.lists@.len();
+        assert(placed(t, x, true) == x);
         let u = expanded(q, t, s);
         assert(after_stage(q, t, s) == u);
         lemma_not_columns(t.columns, x);

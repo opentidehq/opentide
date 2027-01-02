@@ -39,9 +39,9 @@ use super::meaning::values::asks;
 use super::meaning::{Asked, Tabled, found, kept_as, plain, read, value};
 use super::scalar::Row;
 use super::sorted::{by_ways, lemma_comes_stands, lemma_no_stop, order_is_read, sort_key};
-use super::staged::{stood, 
+use super::staged::{
     after_stage, all_fit, at_work, bare, bare_rows, carries, covers_stage, fits_row, gives,
-    gives_so, lemma_fits, runs, sees, stands as holds_here, walks_stage,
+    gives_so, lemma_fits, runs, sees, stands as holds_here, stood, walks_stage,
 };
 use super::tree::{Does, Expr, Says, Sort, Stage};
 use super::types::{Table, Type};
@@ -864,13 +864,10 @@ proof fn lemma_top_plan(
     let named = done.s.named();
     let u = taken(in_keys_order(q, t, s), n as int);
     assert forall|w: World, p: means_as::Plan, at: Scope|
-        says_plan(to.plan.formal(), p) && runs(q, w, named) && stood(u, at) implies #[trigger] gives_so(
-        q,
-        u,
-        w,
-        p,
-        at,
-    ) by {
+        says_plan(to.plan.formal(), p) && runs(q, w, named) && stood(
+            u,
+            at,
+        ) implies #[trigger] gives_so(q, u, w, p, at) by {
         super::frame::lemma_fewer_plans(k.s.named(), done.s.named(), w);
         assert forall|x: means_as::Term| #[trigger] says_term(made.0.formal(), x) implies gives_key(
             w,

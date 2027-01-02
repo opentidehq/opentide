@@ -3,11 +3,12 @@
 //! in `kql::picked::beside`.
 //!
 //! Verus: proved in #6100
-
 use vstd::prelude::*;
 
 use super::asks::{More, Which, after_of, completed, gives_type, plainly_made, read_by, suits};
 use super::grouped::aggregate_of;
+#[cfg(verus_keep_ghost)]
+use super::less;
 use super::picked::{differ, is_picked, reordered, said};
 #[cfg(verus_keep_ghost)]
 use super::picked::{is_keep_of, is_only, is_row_of, names_of, order_said, per_of, picked_values};
@@ -142,7 +143,6 @@ proof fn lemma_picking_at(aggs: Seq<Item>, p: int)
 }
 
 } // verus!
-
 /// Whether the walk here takes such a `summarize` of this table.
 #[verus_spec(r =>
     ensures
@@ -391,11 +391,13 @@ impl<'a> Kql<'a> {
     /// A row of each group as it is, with what the other aggregates say of the group.
     #[verus_spec(r =>
         requires
+            of.is matches crate::kql::tree::Does::Summarize(some, by) && some@ == aggs@ && by@ == keys@,
             picks_beside(keys@, aggs@),
             can_pick_beside(table.open, known(table.columns@), keys@, aggs@),
         ensures
             exists|walked: Walked<'a>|
                 #[trigger] is_walked_beside(*old(self), table, *final(self), r, keys@, aggs@, walked),
+        decreases *of, 5nat,
     )]
     #[cfg_attr(
         not(verus_keep_ghost),
@@ -465,6 +467,10 @@ impl<'a> Kql<'a> {
         }
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
+                less::are_items_of(keys@, *of),
+                less::are_items_of(aggs@, *of),
+                picks_beside(keys@, aggs@),
+                pick == the_pick(aggs@),
                 i <= values@.len(),
                 all == picked_values(keys@, pick),
                 all == values@.map_values(|e: &Expr| *e),
@@ -476,6 +482,10 @@ impl<'a> Kql<'a> {
         ))]
         while i < values.len() {
             proof_decl! { let ghost (k1, row1, sofar) = (*self, row, made); }
+            proof! {
+                assert(all[i as int] == *values@[i as int]);
+                less::lemma_picked_less(*of, keys@, aggs@, picking_at(aggs@), i as int);
+            }
             let (term, ty) = self.term(values[i], &mut row);
             proof! {
                 assert(all[i as int] == *values@[i as int]);
@@ -513,6 +523,7 @@ impl<'a> Kql<'a> {
         let mut n = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
+                less::are_items_of(aggs@, *of),
                 n <= aggs@.len(),
                 at < aggs@.len(),
                 p == at,
@@ -550,6 +561,8 @@ impl<'a> Kql<'a> {
                 proof! {
                     assert(names[c] == name@);
                     assert(values_in(others)[c] == item_value(others[c]));
+                    less::lemma_item_less(*of, aggs@, n as int);
+                    less::lemma_asks_less(item_value(aggs@[n as int]));
                 }
                 let meets = match asks.test {
                     Some(test) => Some(self.test(test, &mut row)),
@@ -587,6 +600,10 @@ impl<'a> Kql<'a> {
                     );
                     proof! { from = read; }
                     if gathers {
+                        // Its elements are read as one value each.
+                        if ty.is_loose() {
+                            more.top.push(name.clone());
+                        }
                         more.lists.push(name.clone());
                     }
                     let place = (self.s.place(asks.call.at), self.s.via());
@@ -658,7 +675,7 @@ impl<'a> Kql<'a> {
             let ghost typed = columns@;
             let ghost told = each_of@.map_values(|a: Aggregate| a.formal());
         }
-        let More { set, lists } = more;
+        let More { set, lists, top } = more;
         let dir = if greatest { Dir::Desc } else { Dir::Asc };
         proof_decl! {
             let ghost each_key = per@;
@@ -736,7 +753,7 @@ impl<'a> Kql<'a> {
             decreases lists@.len() - i,
         ))]
         while i < lists.len() {
-            r.copies.says(&lists[i], true);
+            r.copies.says_listed(&lists[i], &top);
             i += 1;
         }
         proof! {

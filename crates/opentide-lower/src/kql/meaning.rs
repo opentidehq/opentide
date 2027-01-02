@@ -42,6 +42,8 @@
 //!   (`values::either_revived`);
 //! - a `null` at `extract_json`'s path may read as absent, and a number, list
 //!   or bag there may be written as a module writes it (`calls::at_path`);
+//! - `extract` with `typeof(dynamic)` may give the group's text where KQL reads JSON in it, after
+//!   `summarize`, `join`, `sort` and the like (`calls::extracted_dynamic`);
 //! - a `decimal` is a `real`, so `tostring(todecimal(1))` may be "1.0"
 //!   (`of_a_decimal`), and any `real` as a text may be the box of `tostring`
 //!   (`values::converted`);
@@ -52,8 +54,7 @@
 //! - a null may not be `in` a table's `dynamic(null)`, where Kusto gives null
 //!   (`texts::equals_member`);
 //! - a `dynamic` string that the query writes may be parsed by `parse_json`
-//!   (`calls::parsed`); a text in JSON that names a key twice, or holds a number past the
-//!   greatest double, stays a text (`calls::parsed`), where KQL reads it;
+//!   (`calls::parsed`);
 //! - past 64 bits KQL's `long` wraps round, where a module gives null, as the
 //!   `arithmetic` rows of the profile say: null is allowed where the sum of
 //!   some run of consecutive terms of a sum of whole numbers leaves 64 bits,
@@ -81,8 +82,6 @@ use super::tree::{
 };
 #[cfg(verus_keep_ghost)]
 use super::types::Type;
-#[cfg(verus_keep_ghost)]
-use crate::esql::value::doubled;
 #[cfg(verus_keep_ghost)]
 use crate::form::Constant;
 #[cfg(verus_keep_ghost)]
@@ -163,8 +162,13 @@ pub(super) ghost struct Asked {
     /// The names that the query, or who reads its rows, writes. What a column
     /// of another name holds nobody can tell.
     pub(super) names: vstd::set::Set<Text>,
-    /// The same names, one after the other.
+    /// Those of them that say by their ending that a table has such a column, one after the
+    /// other: not one that the query first gives to the lists or the number of an `mv-expand`
+    /// or an `mv-apply`.
     pub(super) spelled: Seq<Text>,
+    /// The names that the query reads before any `mv-expand` or `mv-apply` gives them, if one
+    /// does: each of these is a column of a table that may have others than are known.
+    pub(super) told: vstd::set::Set<Text>,
     /// The table that each `let` of one stands for, by where the query writes it.
     pub(super) lets: Map<int, Tabular>,
     /// The bodies of a `toscalar` or an `in (T)` that the reader of the theorem has shown to be
@@ -208,7 +212,7 @@ pub(super) ghost struct Tabled {
     /// before it, with the rows that each `as` in it names.
     pub(super) given: Map<nat, Bound>,
     /// Whether what its column `$table` holds is left open here, since nobody writes that name: the
-    /// rows have something under the module's own name of it, which is no part of a result. A later
+    /// rows have something there, and nothing says what. A later
     /// `* has` or `search` looks in that column and `distinct *` counts it, so none of them is
     /// covered after it ([`super::found_alone::looks_by_name`]).
     pub(super) untold: bool,
@@ -244,12 +248,23 @@ pub(super) open spec fn found(columns: Seq<(Text, Type)>, name: Text) -> Option<
     }
 }
 
-/// The name a column has in a row: a name with `$` is written with two.
+/// The name a column has in a row. The tree has it as a module does already: one that begins
+/// with `$` with two (`tree`).
 pub(super) open spec fn kept_as(stored: Map<Text, Text>, name: Text) -> Text {
     if stored.dom().contains(name) {
         stored[name]
     } else {
-        doubled(name)
+        name
+    }
+}
+
+/// The name of a column where it is no column's: in the name that Kusto makes of it (`max_$y` of
+/// `max(['$y'])`), with the one `$` that the query writes.
+pub(super) open spec fn shown(name: Text) -> Text {
+    if name.len() > 1 && name[0] == '$' && name[1] == '$' {
+        name.skip(1)
+    } else {
+        name
     }
 }
 
@@ -627,10 +642,11 @@ pub(super) open spec fn read(q: Asked, name: Text, ty: Type) -> Comes {
     if v is Missing && ty == Type::Str {
         just(Value::Str(Seq::empty()))
     } else if v is Missing && ty == Type::Unknown {
+        // A column that holds a list of a null has that list, read as the row has it.
         |f: Fate<Value>|
             f == Ok::<Value, Stop>(Value::Missing) || f == Ok::<Value, Stop>(
                 Value::Str(Seq::empty()),
-            )
+            ) || (held is List && f == Ok::<Value, Stop>(held))
     } else {
         values::held_as(held, ty)
     }

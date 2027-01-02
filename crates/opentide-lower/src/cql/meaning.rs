@@ -248,11 +248,22 @@ pub open spec fn last_open(name: Text) -> int
 /// that only begins like one, as `a[0].x`, is a field of its own.
 pub open spec fn list_of(q: Asked, name: Text) -> Option<Text> {
     let at = last_open(name);
-    if 0 <= at && name.last() == ']' && q.cols.lists.contains(list_column(name.take(at))) {
+    if 0 <= at && name.last() == ']' && q.cols.lists.contains(list_column(name.take(at)))
+        && numbered(name) {
         Some(name.take(at))
     } else {
         None
     }
+}
+
+/// Whether a name ends in `[`, a number and `]` as an element's is written: digits
+/// without a leading zero. `a[01]`, `a[x]` and `a[]` are the name of no element.
+pub open spec fn numbered(name: Text) -> bool {
+    let at = last_open(name);
+    let digits = name.subrange(at + 1, name.len() - 1);
+    0 <= at < name.len() - 1 && name.last() == ']' && digits.len() > 0 && (digits.len() == 1
+        || digits[0] != '0') && (forall|i: int|
+        0 <= i < digits.len() ==> '0' <= #[trigger] digits[i] <= '9')
 }
 
 /// The number between the last `[` and the `]` that ends a name, written without a

@@ -312,6 +312,7 @@ pub open spec fn kind_of_call(
         Function::Bool
         | Function::IsEmpty
         | Function::IsBlank
+        | Function::IsText
         | Function::IsIp
         | Function::IsIpv4
         | Function::IsIpv6
@@ -691,6 +692,8 @@ pub open spec fn tested(q: Asked, f: Function, args: Seq<Part>, vs: Seq<Value>) 
                     Value::Str(blank(q)),
                 ),
             ),
+            // `NaN` is a text too.
+            Function::IsText => Some(v is Str),
             Function::IsIp => Some(in_one(q, v, seq!["0.0.0.0/0"@, "::/0"@])),
             Function::IsIpv4 => Some(in_one(q, v, seq!["0.0.0.0/0"@])),
             Function::IsIpv6 => Some(in_one(q, v, seq!["::/0"@])),

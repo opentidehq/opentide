@@ -3636,6 +3636,37 @@
     ]
   },
   {
+    "name": "estimate-distinct-counts-an-empty-list-once",
+    "query": "| group d = estimate_distinct(v)",
+    "covers": [
+      "aggregate::estimate_distinct"
+    ],
+    "says": "hand",
+    "source": "https://app.scalyr.com/help/power-queries#aggFx (\"null and NaN count as values\"). An empty list is one value, and no null.",
+    "events": [
+      {
+        "fields": {
+          "v": "x"
+        }
+      },
+      {
+        "fields": {
+          "v": []
+        }
+      },
+      {
+        "fields": {
+          "v": []
+        }
+      }
+    ],
+    "rows": [
+      {
+        "d": 2
+      }
+    ]
+  },
+  {
     "name": "array-agg-keeps-repeats",
     "query": "| group a = array_agg(v), b = array_agg_distinct(v), c = array_agg(v, 2)",
     "covers": [
@@ -3909,6 +3940,41 @@
       {
         "a": "a",
         "b": "b"
+      }
+    ]
+  },
+  {
+    "name": "min-by-and-max-by-keep-an-empty-list",
+    "query": "| group a = max_by(n, v), b = min_by(n, v)",
+    "covers": [
+      "aggregate::max_by",
+      "aggregate::min_by"
+    ],
+    "says": "hand",
+    "source": "https://app.scalyr.com/help/power-queries#aggFx (\"Rows where x or y are null are ignored\"). An empty list is no null.",
+    "events": [
+      {
+        "fields": {
+          "n": [],
+          "v": 5
+        }
+      },
+      {
+        "fields": {
+          "n": 3,
+          "v": 1
+        }
+      },
+      {
+        "fields": {
+          "v": 7
+        }
+      }
+    ],
+    "rows": [
+      {
+        "a": [],
+        "b": 3
       }
     ]
   },
@@ -5040,6 +5106,84 @@
           "s": "b",
           "k": 1,
           "v": 11
+        }
+      }
+    ],
+    "rows": [
+      {
+        "n": 2
+      }
+    ]
+  },
+  {
+    "name": "group-reads-its-key-timestamp",
+    "query": "| group n = count(), late = timestamp > querystart(), last = max(timestamp) == timestamp by timestamp | columns n, late, last",
+    "covers": [
+      "command::group"
+    ],
+    "says": "documented",
+    "source": "https://app.scalyr.com/help/power-queries#group",
+    "events": [
+      {
+        "time": "2026-01-01T00:01:00Z",
+        "fields": {
+          "v": 1
+        }
+      },
+      {
+        "time": "2026-01-01T00:01:00Z",
+        "fields": {
+          "v": 2
+        }
+      }
+    ],
+    "window": "4m",
+    "now": "2026-01-01T00:04:00Z",
+    "rows": [
+      {
+        "n": 2,
+        "late": true,
+        "last": true
+      }
+    ]
+  },
+  {
+    "name": "sql-join-without-on-takes-the-first",
+    "query": "| sql join a = (s = 'a' | columns x = v), b = (s = 'b' | columns y = v) | group n = count()",
+    "covers": [
+      "command::join"
+    ],
+    "says": "documented",
+    "source": "https://app.scalyr.com/help/power-queries#join (If not set, each row in the first query joins with the first row in the remaining queries)",
+    "events": [
+      {
+        "fields": {
+          "s": "a",
+          "v": 1
+        }
+      },
+      {
+        "fields": {
+          "s": "a",
+          "v": 2
+        }
+      },
+      {
+        "fields": {
+          "s": "b",
+          "v": 10
+        }
+      },
+      {
+        "fields": {
+          "s": "b",
+          "v": 20
+        }
+      },
+      {
+        "fields": {
+          "s": "b",
+          "v": 30
         }
       }
     ],
@@ -9779,6 +9923,1131 @@
     "rows": [
       {
         "k": "b"
+      }
+    ]
+  },
+  {
+    "name": "whole-table-with-a-text-left-out",
+    "query": "| let s = overall_sum(v), a = overall_avg(v) | columns s, a | limit 1",
+    "covers": [
+      "window::overall_sum",
+      "window::overall_avg"
+    ],
+    "says": "hand",
+    "source": "No page says what it gives where a text is among the values. One candidate of the open value.",
+    "events": [
+      {
+        "fields": {
+          "v": 3
+        }
+      },
+      {
+        "fields": {
+          "v": "a"
+        }
+      },
+      {
+        "fields": {
+          "v": 1
+        }
+      }
+    ],
+    "environment": {
+      "open": {
+        "powerquery:window-of-text": 0
+      }
+    },
+    "rows": [
+      {
+        "s": 4,
+        "a": 2.0
+      }
+    ]
+  },
+  {
+    "name": "whole-table-with-a-text-is-nan",
+    "query": "| let s = overall_sum(v), a = overall_avg(v) | columns s, a | limit 1",
+    "covers": [
+      "window::overall_sum",
+      "window::overall_avg"
+    ],
+    "says": "hand",
+    "source": "No page says what it gives where a text is among the values. The other candidate.",
+    "events": [
+      {
+        "fields": {
+          "v": 3
+        }
+      },
+      {
+        "fields": {
+          "v": "a"
+        }
+      },
+      {
+        "fields": {
+          "v": 1
+        }
+      }
+    ],
+    "environment": {
+      "open": {
+        "powerquery:window-of-text": 1
+      }
+    },
+    "rows": [
+      {
+        "s": "NaN",
+        "a": "NaN"
+      }
+    ]
+  },
+  {
+    "name": "greatest-with-a-text-is-the-text",
+    "query": "| let m = overall_max(v) | columns m | limit 1",
+    "covers": [
+      "window::overall_max"
+    ],
+    "says": "hand",
+    "source": "No page says what it gives where a text is among the values. One candidate of the open value.",
+    "events": [
+      {
+        "fields": {
+          "v": 3
+        }
+      },
+      {
+        "fields": {
+          "v": "a"
+        }
+      },
+      {
+        "fields": {
+          "v": 1
+        }
+      }
+    ],
+    "environment": {
+      "open": {
+        "powerquery:window-of-text": 0
+      }
+    },
+    "rows": [
+      {
+        "m": "a"
+      }
+    ]
+  },
+  {
+    "name": "greatest-with-a-text-is-nan",
+    "query": "| let m = overall_max(v) | columns m | limit 1",
+    "covers": [
+      "window::overall_max"
+    ],
+    "says": "hand",
+    "source": "No page says what it gives where a text is among the values. The other candidate.",
+    "events": [
+      {
+        "fields": {
+          "v": 3
+        }
+      },
+      {
+        "fields": {
+          "v": "a"
+        }
+      },
+      {
+        "fields": {
+          "v": 1
+        }
+      }
+    ],
+    "environment": {
+      "open": {
+        "powerquery:window-of-text": 1
+      }
+    },
+    "rows": [
+      {
+        "m": "NaN"
+      }
+    ]
+  },
+  {
+    "name": "running-sum-past-a-text-left-out",
+    "query": "| sort w | let r = running_sum(v) | columns w, r",
+    "covers": [
+      "window::running_sum"
+    ],
+    "says": "hand",
+    "source": "No page says what it gives where a text is among the values. One candidate of the open value.",
+    "events": [
+      {
+        "fields": {
+          "w": 1,
+          "v": 1
+        }
+      },
+      {
+        "fields": {
+          "w": 2,
+          "v": "a"
+        }
+      },
+      {
+        "fields": {
+          "w": 3,
+          "v": 3
+        }
+      }
+    ],
+    "environment": {
+      "open": {
+        "powerquery:window-of-text": 0
+      }
+    },
+    "rows": [
+      {
+        "w": 1,
+        "r": 1
+      },
+      {
+        "w": 2,
+        "r": 1
+      },
+      {
+        "w": 3,
+        "r": 4
+      }
+    ]
+  },
+  {
+    "name": "running-sum-past-a-text-is-nan",
+    "query": "| sort w | let r = running_sum(v) | columns w, r",
+    "covers": [
+      "window::running_sum"
+    ],
+    "says": "hand",
+    "source": "No page says what it gives where a text is among the values. The other candidate.",
+    "events": [
+      {
+        "fields": {
+          "w": 1,
+          "v": 1
+        }
+      },
+      {
+        "fields": {
+          "w": 2,
+          "v": "a"
+        }
+      },
+      {
+        "fields": {
+          "w": 3,
+          "v": 3
+        }
+      }
+    ],
+    "environment": {
+      "open": {
+        "powerquery:window-of-text": 1
+      }
+    },
+    "rows": [
+      {
+        "w": 1,
+        "r": 1
+      },
+      {
+        "w": 2,
+        "r": "NaN"
+      },
+      {
+        "w": 3,
+        "r": "NaN"
+      }
+    ]
+  },
+  {
+    "name": "whole-table-with-a-computed-nan-left-out",
+    "query": "| let n = number(v) | let s = overall_sum(n) | columns s | limit 1",
+    "covers": [
+      "window::overall_sum"
+    ],
+    "says": "hand",
+    "source": "No page says what it gives where a text is among the values. One candidate of the open value.",
+    "events": [
+      {
+        "fields": {
+          "v": "3"
+        }
+      },
+      {
+        "fields": {
+          "v": "abc"
+        }
+      }
+    ],
+    "environment": {
+      "open": {
+        "powerquery:window-of-text": 0
+      }
+    },
+    "rows": [
+      {
+        "s": 3.0
+      }
+    ]
+  },
+  {
+    "name": "whole-table-with-a-computed-nan-is-nan",
+    "query": "| let n = number(v) | let s = overall_sum(n) | columns s | limit 1",
+    "covers": [
+      "window::overall_sum"
+    ],
+    "says": "hand",
+    "source": "No page says what it gives where a text is among the values. The other candidate.",
+    "events": [
+      {
+        "fields": {
+          "v": "3"
+        }
+      },
+      {
+        "fields": {
+          "v": "abc"
+        }
+      }
+    ],
+    "environment": {
+      "open": {
+        "powerquery:window-of-text": 1
+      }
+    },
+    "rows": [
+      {
+        "s": "NaN"
+      }
+    ]
+  },
+  {
+    "name": "whole-table-of-only-texts-left-out",
+    "query": "| let a = overall_avg(v) | columns a",
+    "covers": [
+      "window::overall_avg"
+    ],
+    "says": "hand",
+    "source": "No page says what it gives where a text is among the values. Left out, there is none, which is null here. One candidate of the open value.",
+    "events": [
+      {
+        "fields": {
+          "v": "a"
+        }
+      }
+    ],
+    "environment": {
+      "open": {
+        "powerquery:window-of-nothing": 0,
+        "powerquery:window-of-text": 0
+      }
+    },
+    "rows": [
+      {}
+    ]
+  },
+  {
+    "name": "whole-table-of-only-texts-is-nan",
+    "query": "| let a = overall_avg(v) | columns a",
+    "covers": [
+      "window::overall_avg"
+    ],
+    "says": "hand",
+    "source": "No page says what it gives where a text is among the values. Left out, there is none, which is null here. The other candidate.",
+    "events": [
+      {
+        "fields": {
+          "v": "a"
+        }
+      }
+    ],
+    "environment": {
+      "open": {
+        "powerquery:window-of-nothing": 0,
+        "powerquery:window-of-text": 1
+      }
+    },
+    "rows": [
+      {
+        "a": "NaN"
+      }
+    ]
+  },
+  {
+    "name": "whole-table-of-no-value-is-null",
+    "query": "| let a = overall_avg(v), lo = overall_min(v), hi = overall_max(tgt.file.size), s = overall_sum(v) | columns a, lo, hi, s",
+    "covers": [
+      "window::overall_avg",
+      "window::overall_min",
+      "window::overall_max",
+      "window::overall_sum"
+    ],
+    "says": "hand",
+    "source": "No page says what they give of no value; a sum of none is 0. One candidate of the open value.",
+    "events": [
+      {
+        "fields": {}
+      }
+    ],
+    "environment": {
+      "open": {
+        "powerquery:window-of-nothing": 0
+      }
+    },
+    "rows": [
+      {
+        "s": 0
+      }
+    ]
+  },
+  {
+    "name": "whole-table-of-no-value-is-nan",
+    "query": "| let a = overall_avg(v), lo = overall_min(v), hi = overall_max(tgt.file.size), s = overall_sum(v) | columns a, lo, hi, s",
+    "covers": [
+      "window::overall_avg",
+      "window::overall_min",
+      "window::overall_max",
+      "window::overall_sum"
+    ],
+    "says": "hand",
+    "source": "No page says what they give of no value; a sum of none is 0. The other candidate.",
+    "events": [
+      {
+        "fields": {}
+      }
+    ],
+    "environment": {
+      "open": {
+        "powerquery:window-of-nothing": 1
+      }
+    },
+    "rows": [
+      {
+        "a": "NaN",
+        "lo": "NaN",
+        "hi": "NaN",
+        "s": 0
+      }
+    ]
+  },
+  {
+    "name": "share-of-a-total-of-zero-is-null",
+    "query": "| sort w | let p = percent_of_total(v) | columns w, p",
+    "covers": [
+      "window::percent_of_total"
+    ],
+    "says": "hand",
+    "source": "No page says what a part of a total of 0 is. One candidate of the open value.",
+    "events": [
+      {
+        "fields": {
+          "w": 1,
+          "v": 5
+        }
+      },
+      {
+        "fields": {
+          "w": 2,
+          "v": -5
+        }
+      },
+      {
+        "fields": {
+          "w": 3,
+          "v": 0
+        }
+      }
+    ],
+    "environment": {
+      "open": {
+        "powerquery:percent-of-zero": 0
+      }
+    },
+    "rows": [
+      {
+        "w": 1
+      },
+      {
+        "w": 2
+      },
+      {
+        "w": 3
+      }
+    ]
+  },
+  {
+    "name": "share-of-a-total-of-zero-is-what-division-gives",
+    "query": "| sort w | let p = percent_of_total(v) | columns w, p",
+    "covers": [
+      "window::percent_of_total"
+    ],
+    "says": "hand",
+    "source": "No page says what a part of a total of 0 is. The other candidate.",
+    "events": [
+      {
+        "fields": {
+          "w": 1,
+          "v": 5
+        }
+      },
+      {
+        "fields": {
+          "w": 2,
+          "v": -5
+        }
+      },
+      {
+        "fields": {
+          "w": 3,
+          "v": 0
+        }
+      }
+    ],
+    "environment": {
+      "open": {
+        "powerquery:percent-of-zero": 1
+      }
+    },
+    "rows": [
+      {
+        "w": 1,
+        "p": "Infinity"
+      },
+      {
+        "w": 2,
+        "p": "Infinity"
+      },
+      {
+        "w": 3,
+        "p": "Infinity"
+      }
+    ]
+  },
+  {
+    "name": "a-share-read-by-its-own-let-before",
+    "query": "| let p = percent_of_total(v), big = p > 50 | sort v | columns v, big",
+    "covers": [
+      "window::percent_of_total",
+      "command::let"
+    ],
+    "says": "hand",
+    "source": "No page says whether a let reads what it has just assigned. One candidate of the open value.",
+    "events": [
+      {
+        "fields": {
+          "v": 1
+        }
+      },
+      {
+        "fields": {
+          "v": 3
+        }
+      }
+    ],
+    "environment": {
+      "open": {
+        "powerquery:same-command-name": 0
+      }
+    },
+    "rows": [
+      {
+        "v": 1,
+        "big": false
+      },
+      {
+        "v": 3,
+        "big": false
+      }
+    ]
+  },
+  {
+    "name": "a-share-read-by-its-own-let-after",
+    "query": "| let p = percent_of_total(v), big = p > 50 | sort v | columns v, big",
+    "covers": [
+      "window::percent_of_total",
+      "command::let"
+    ],
+    "says": "hand",
+    "source": "No page says whether a let reads what it has just assigned. The other candidate.",
+    "events": [
+      {
+        "fields": {
+          "v": 1
+        }
+      },
+      {
+        "fields": {
+          "v": 3
+        }
+      }
+    ],
+    "environment": {
+      "open": {
+        "powerquery:same-command-name": 1
+      }
+    },
+    "rows": [
+      {
+        "v": 1,
+        "big": false
+      },
+      {
+        "v": 3,
+        "big": true
+      }
+    ]
+  },
+  {
+    "name": "sort-of-numbers-and-texts-numbers-first",
+    "query": "| sort v | limit 2 | columns v",
+    "covers": [
+      "command::sort"
+    ],
+    "says": "hand",
+    "source": "The reference calls comparing a number and a text undefined. One candidate of the open value.",
+    "events": [
+      {
+        "fields": {
+          "v": "a"
+        }
+      },
+      {
+        "fields": {
+          "v": 2
+        }
+      },
+      {
+        "fields": {}
+      },
+      {
+        "fields": {
+          "v": 1
+        }
+      }
+    ],
+    "environment": {
+      "open": {
+        "powerquery:null-order": 0,
+        "powerquery:order-of-texts": 0
+      }
+    },
+    "rows": [
+      {},
+      {
+        "v": 1
+      }
+    ]
+  },
+  {
+    "name": "sort-of-numbers-and-texts-texts-first",
+    "query": "| sort v | limit 2 | columns v",
+    "covers": [
+      "command::sort"
+    ],
+    "says": "hand",
+    "source": "The reference calls comparing a number and a text undefined. The other candidate.",
+    "events": [
+      {
+        "fields": {
+          "v": "a"
+        }
+      },
+      {
+        "fields": {
+          "v": 2
+        }
+      },
+      {
+        "fields": {}
+      },
+      {
+        "fields": {
+          "v": 1
+        }
+      }
+    ],
+    "environment": {
+      "open": {
+        "powerquery:null-order": 0,
+        "powerquery:order-of-texts": 1
+      }
+    },
+    "rows": [
+      {},
+      {
+        "v": "a"
+      }
+    ]
+  },
+  {
+    "name": "descending-sort-of-numbers-and-texts-texts-first",
+    "query": "| sort -v | limit 1 | columns v",
+    "covers": [
+      "command::sort"
+    ],
+    "says": "hand",
+    "source": "The reference calls comparing a number and a text undefined. One candidate of the open value.",
+    "events": [
+      {
+        "fields": {
+          "v": "a"
+        }
+      },
+      {
+        "fields": {
+          "v": 2
+        }
+      },
+      {
+        "fields": {}
+      },
+      {
+        "fields": {
+          "v": 1
+        }
+      }
+    ],
+    "environment": {
+      "open": {
+        "powerquery:null-order-descending": 1,
+        "powerquery:order-of-texts": 0
+      }
+    },
+    "rows": [
+      {
+        "v": "a"
+      }
+    ]
+  },
+  {
+    "name": "descending-sort-of-numbers-and-texts-numbers-first",
+    "query": "| sort -v | limit 1 | columns v",
+    "covers": [
+      "command::sort"
+    ],
+    "says": "hand",
+    "source": "The reference calls comparing a number and a text undefined. The other candidate.",
+    "events": [
+      {
+        "fields": {
+          "v": "a"
+        }
+      },
+      {
+        "fields": {
+          "v": 2
+        }
+      },
+      {
+        "fields": {}
+      },
+      {
+        "fields": {
+          "v": 1
+        }
+      }
+    ],
+    "environment": {
+      "open": {
+        "powerquery:null-order-descending": 1,
+        "powerquery:order-of-texts": 1
+      }
+    },
+    "rows": [
+      {
+        "v": 2
+      }
+    ]
+  },
+  {
+    "name": "descending-sort-of-a-null-null-first",
+    "query": "| sort -v | limit 1 | columns v",
+    "covers": [
+      "command::sort"
+    ],
+    "says": "hand",
+    "source": "No page says where a null stands in a descending sort. One candidate of the open value.",
+    "events": [
+      {
+        "fields": {
+          "v": 1
+        }
+      },
+      {
+        "fields": {}
+      },
+      {
+        "fields": {
+          "v": 2
+        }
+      }
+    ],
+    "environment": {
+      "open": {
+        "powerquery:null-order-descending": 0
+      }
+    },
+    "rows": [
+      {}
+    ]
+  },
+  {
+    "name": "descending-sort-of-a-null-null-last",
+    "query": "| sort -v | limit 1 | columns v",
+    "covers": [
+      "command::sort"
+    ],
+    "says": "hand",
+    "source": "No page says where a null stands in a descending sort. The other candidate.",
+    "events": [
+      {
+        "fields": {
+          "v": 1
+        }
+      },
+      {
+        "fields": {}
+      },
+      {
+        "fields": {
+          "v": 2
+        }
+      }
+    ],
+    "environment": {
+      "open": {
+        "powerquery:null-order-descending": 1
+      }
+    },
+    "rows": [
+      {
+        "v": 2
+      }
+    ]
+  },
+  {
+    "name": "descending-sort-of-a-nan-nan-greatest",
+    "query": "| sort -number(v) | limit 1 | columns v",
+    "covers": [
+      "command::sort"
+    ],
+    "says": "hand",
+    "source": "No page says where the NaN of a value that is no number stands beside the numbers. One candidate of the open value.",
+    "events": [
+      {
+        "fields": {
+          "v": "3"
+        }
+      },
+      {
+        "fields": {
+          "v": "abc"
+        }
+      },
+      {
+        "fields": {
+          "v": "20"
+        }
+      }
+    ],
+    "environment": {
+      "open": {
+        "powerquery:order-of-nan": 0
+      }
+    },
+    "rows": [
+      {
+        "v": "abc"
+      }
+    ]
+  },
+  {
+    "name": "descending-sort-of-a-nan-nan-least",
+    "query": "| sort -number(v) | limit 1 | columns v",
+    "covers": [
+      "command::sort"
+    ],
+    "says": "hand",
+    "source": "No page says where the NaN of a value that is no number stands beside the numbers. The other candidate.",
+    "events": [
+      {
+        "fields": {
+          "v": "3"
+        }
+      },
+      {
+        "fields": {
+          "v": "abc"
+        }
+      },
+      {
+        "fields": {
+          "v": "20"
+        }
+      }
+    ],
+    "environment": {
+      "open": {
+        "powerquery:order-of-nan": 1
+      }
+    },
+    "rows": [
+      {
+        "v": "20"
+      }
+    ]
+  },
+  {
+    "name": "sort-of-a-nan-nan-greatest",
+    "query": "| sort number(v) | limit 1 | columns v",
+    "covers": [
+      "command::sort"
+    ],
+    "says": "hand",
+    "source": "No page says where the NaN of a value that is no number stands beside the numbers. One candidate of the open value.",
+    "events": [
+      {
+        "fields": {
+          "v": "3"
+        }
+      },
+      {
+        "fields": {
+          "v": "abc"
+        }
+      },
+      {
+        "fields": {
+          "v": "20"
+        }
+      }
+    ],
+    "environment": {
+      "open": {
+        "powerquery:order-of-nan": 0
+      }
+    },
+    "rows": [
+      {
+        "v": "3"
+      }
+    ]
+  },
+  {
+    "name": "sort-of-a-nan-nan-least",
+    "query": "| sort number(v) | limit 1 | columns v",
+    "covers": [
+      "command::sort"
+    ],
+    "says": "hand",
+    "source": "No page says where the NaN of a value that is no number stands beside the numbers. The other candidate.",
+    "events": [
+      {
+        "fields": {
+          "v": "3"
+        }
+      },
+      {
+        "fields": {
+          "v": "abc"
+        }
+      },
+      {
+        "fields": {
+          "v": "20"
+        }
+      }
+    ],
+    "environment": {
+      "open": {
+        "powerquery:order-of-nan": 1
+      }
+    },
+    "rows": [
+      {
+        "v": "abc"
+      }
+    ]
+  },
+  {
+    "name": "top-of-a-nan-nan-greatest",
+    "query": "| top 3 m = max(number(v)) by v | limit 1 | columns v",
+    "covers": [
+      "command::top"
+    ],
+    "says": "hand",
+    "source": "No page says where the NaN of a value that is no number stands beside the numbers. One candidate of the open value.",
+    "events": [
+      {
+        "fields": {
+          "v": "3"
+        }
+      },
+      {
+        "fields": {
+          "v": "abc"
+        }
+      },
+      {
+        "fields": {
+          "v": "20"
+        }
+      }
+    ],
+    "environment": {
+      "open": {
+        "powerquery:order-of-nan": 0
+      }
+    },
+    "rows": [
+      {
+        "v": "abc"
+      }
+    ]
+  },
+  {
+    "name": "top-of-a-nan-nan-least",
+    "query": "| top 3 m = max(number(v)) by v | limit 1 | columns v",
+    "covers": [
+      "command::top"
+    ],
+    "says": "hand",
+    "source": "No page says where the NaN of a value that is no number stands beside the numbers. The other candidate.",
+    "events": [
+      {
+        "fields": {
+          "v": "3"
+        }
+      },
+      {
+        "fields": {
+          "v": "abc"
+        }
+      },
+      {
+        "fields": {
+          "v": "20"
+        }
+      }
+    ],
+    "environment": {
+      "open": {
+        "powerquery:order-of-nan": 1
+      }
+    },
+    "rows": [
+      {
+        "v": "20"
+      }
+    ]
+  },
+  {
+    "name": "estimate-distinct-counts-a-list-of-one-null-as-null",
+    "query": "| group d = estimate_distinct(array_from_json(j))",
+    "covers": [
+      "aggregate::estimate_distinct"
+    ],
+    "says": "hand",
+    "source": "A list of one value is that value, and one of a null is a null, also where a function gives it.",
+    "events": [
+      {
+        "fields": {
+          "j": "[null]"
+        }
+      },
+      {
+        "fields": {
+          "j": "[\"x\"]"
+        }
+      },
+      {
+        "fields": {
+          "j": "[\"x\"]"
+        }
+      }
+    ],
+    "rows": [
+      {
+        "d": 2
+      }
+    ]
+  },
+  {
+    "name": "aggregates-of-a-list-of-one-text",
+    "query": "| group s = sum(array_from_json(j)), a = avg(array_from_json(j)), h = max(array_from_json(j)), l = min(array_from_json(j))",
+    "covers": [
+      "aggregate::sum",
+      "aggregate::avg",
+      "aggregate::max",
+      "aggregate::min"
+    ],
+    "says": "hand",
+    "source": "A list of one value is that value, and one of a null is a null, also where a function gives it.",
+    "events": [
+      {
+        "fields": {
+          "j": "[\"x\"]"
+        }
+      },
+      {
+        "fields": {
+          "j": "[3]"
+        }
+      }
+    ],
+    "rows": [
+      {
+        "s": "NaN",
+        "a": "NaN",
+        "h": "NaN",
+        "l": "NaN"
+      }
+    ]
+  },
+  {
+    "name": "min-and-max-by-a-list-of-one-number",
+    "query": "| group a = max_by(n, array_from_json(j)), b = min_by(n, array_from_json(j))",
+    "covers": [
+      "aggregate::max_by",
+      "aggregate::min_by"
+    ],
+    "says": "hand",
+    "source": "A list of one value is that value, and one of a null is a null, also where a function gives it.",
+    "events": [
+      {
+        "fields": {
+          "n": 1,
+          "j": "[2]"
+        }
+      },
+      {
+        "fields": {
+          "n": 2,
+          "j": "[10]"
+        }
+      },
+      {
+        "fields": {
+          "n": 4,
+          "j": "[1]"
+        }
+      }
+    ],
+    "rows": [
+      {
+        "a": 2,
+        "b": 4
       }
     ]
   }

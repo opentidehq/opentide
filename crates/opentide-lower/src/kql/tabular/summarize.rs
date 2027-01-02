@@ -7,6 +7,7 @@ use super::union::apart;
 use super::{Item, field_of, reads};
 use crate::form::{Aggregate, Frame, From, Keys, Limit, Order, Term, under};
 use crate::kql::aggregate::{Found, Given, column_of, order_by};
+use crate::kql::as_list::keeps_its_lists;
 use crate::kql::convert::{as_text, is_exact};
 use crate::kql::scalar::Row;
 use crate::kql::tree::{Argument, Call, Gives};
@@ -14,6 +15,7 @@ use crate::kql::types::{Columns, Table, Type};
 use crate::kql::{Kql, tree};
 use crate::words::{BoxRows, MissingKey, OnEmpty};
 use opentide_core::ByteSpan;
+use opentide_mir::{Json, Kind as Is};
 use std::collections::BTreeSet;
 
 fn agg_name(of: &Aggregate) -> Option<String> {
@@ -26,6 +28,22 @@ fn agg_name(of: &Aggregate) -> Option<String> {
 fn collects(of: &Aggregate) -> bool {
     let what = under(of.draft(), "agg").and_then(as_text);
     matches!(what, Some("list" | "set"))
+}
+
+/// Whether an aggregate reads no column that can hold a list.
+fn strings_alone(of: &Aggregate, table: &Table) -> bool {
+    under(of.draft(), "of").is_some_and(|read| !reads_loose(read, table))
+}
+
+fn reads_loose(of: &Json, table: &Table) -> bool {
+    if let Some(name) = under(of, "field").and_then(as_text) {
+        return table.find(name).is_none_or(Type::is_loose);
+    }
+    match &of.kind {
+        Is::List(items) => items.iter().any(|one| reads_loose(one, table)),
+        Is::Object(members) => members.iter().any(|(_, one)| reads_loose(one, table)),
+        _ => false,
+    }
 }
 
 pub(super) fn named_as(of: &Aggregate, name: &str) -> bool {
@@ -163,12 +181,16 @@ impl Kql<'_> {
             }
         }
         // What collects values gives a list, of one value too.
-        let lists = direct
-            .iter()
+        // Its elements are the values that it was given, each read as one.
+        let lists: Vec<(String, bool)> = (direct.iter())
             .filter(|agg| collects(agg))
-            .filter_map(agg_name);
-        let exact = set.iter().filter(|(_, term)| is_exact(term.draft()));
-        let lists: Vec<String> = lists.chain(exact.map(|(name, _)| name.clone())).collect();
+            .filter_map(|agg| Some((agg_name(agg)?.clone(), strings_alone(agg, &table))))
+            .chain(
+                (set.iter())
+                    .filter(|(_, term)| is_exact(term.draft()))
+                    .map(|(name, term)| (name.clone(), keeps_its_lists(term.draft()))),
+            )
+            .collect();
         let gone: Vec<String> = found.iter().filter_map(agg_name).collect();
         direct.extend(found);
         let plan = table
@@ -185,8 +207,12 @@ impl Kql<'_> {
             }
         };
         let mut table = Table::new(plan, columns, false);
-        for name in lists {
-            table.copies.says(&name, true);
+        for (name, within) in lists {
+            if within {
+                table.copies.says(&name, true);
+            } else {
+                table.copies.says_top(&name);
+            }
         }
         table
     }
@@ -319,11 +345,12 @@ impl Kql<'_> {
         });
         let mut columns: Columns = Vec::new();
         let mut set = Vec::new();
-        let mut listed = Vec::new();
-        for ((_, term, ty), name) in made.into_iter().zip(names) {
+        for ((_, mut term, ty), name) in made.into_iter().zip(names) {
             columns.push((name.clone(), ty));
-            if field_of(&term).is_some_and(|of| lists.iter().any(|list| list == of)) {
-                listed.push(name.clone());
+            let list = field_of(&term).filter(|of| lists.iter().any(|list| list == of));
+            if let Some(list) = list {
+                // Read as a value, a list of one would be its element from here on.
+                term = Term::held(list, None);
             }
             // Set to itself, a column would lose a list of one.
             if !reads(&term, &name) {
@@ -333,9 +360,6 @@ impl Kql<'_> {
         let copies = table.copies.made(&set);
         let held = table.copies.these_go(copies, &gone);
         gone.retain(|name| !held.contains(name));
-        for name in &listed {
-            table.copies.says(name, true);
-        }
         table.columns = columns;
         table.with(|plan| match (set.is_empty(), gone.is_empty()) {
             (true, true) => plan,

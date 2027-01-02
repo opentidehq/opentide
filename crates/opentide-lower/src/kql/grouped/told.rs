@@ -25,8 +25,9 @@ use super::super::meaning::values::asks;
 use super::super::meaning::{self, Asked, Tabled, type_of, value};
 use super::super::scalar::Row;
 use super::super::sorted::lemma_blends_itself;
-use super::super::staged::{stood, 
-    after_stage, all_fit, bare, bare_rows, fits_row, gives, gives_so, lemma_fits, reads_table, sees,
+use super::super::staged::{
+    after_stage, all_fit, bare, bare_rows, fits_row, gives, gives_so, lemma_fits, reads_table,
+    sees, stood,
 };
 use super::super::tree::{Expr, Item, Stage};
 use super::super::types::Type;
