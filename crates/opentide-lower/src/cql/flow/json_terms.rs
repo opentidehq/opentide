@@ -26,15 +26,16 @@ use opentide_semantics::number::int_value;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::fits;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Record, Text, Value, key, listed, one};
+use opentide_semantics::value::{Record, Text, Value, holds, key, listed, one, place, value_at};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::written::lemma_quoted;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use crate::called::{
-    bare, comes_out, lemma_arguments_give, lemma_bare, lemma_call_gives, lemma_call_worth,
-    lemma_called, lemma_calls, made_call, over_each,
+    bare, comes_out, is_mapped, lemma_all_texts, lemma_arguments_give, lemma_bare,
+    lemma_call_gives, lemma_call_worth, lemma_called, lemma_calls, lemma_mapped_worth, made_call,
+    over_each, together,
 };
 #[cfg(verus_keep_ghost)]
 use crate::form::{Op, Predicate, Term, Unknown, Value as _};
@@ -45,10 +46,17 @@ use crate::told::either::lemma_is_coalesce;
 #[cfg(verus_keep_ghost)]
 use crate::told::{
     child, gives, lemma_any_tells, lemma_get_named, lemma_known, lemma_plain_gives,
-    lemma_tests_tell, lemma_text_worth, one_meets, tells, tests, true_when, type_said, worth,
+    lemma_present_tells, lemma_tests_tell, lemma_text_worth, one_meets, tells, tests, there,
+    true_when, type_said, worth,
 };
 #[cfg(verus_keep_ghost)]
 use crate::words::Case;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::function::all_texts;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::json::as_text;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::text::joined;
 
 verus! {
 
@@ -1139,6 +1147,178 @@ pub proof fn lemma_list_bracketed(v: Value)
     let j = shown(v);
     assert(j is List);
     assert(json_text(j).len() > 0 && json_text(j)[0] == '[');
+}
+
+// ---- The predicate that finds a key with a null
+/// The text of a null member, as it is put together.
+proof fn lemma_null_together(name: Text)
+    ensures
+        together(
+            seq![Value::Str("{"@), Value::Str(quoted(name)), Value::Str(":null}"@)],
+            Seq::empty(),
+        ) == Value::Str(null_member(name)),
+{
+    let values = seq![Value::Str("{"@), Value::Str(quoted(name)), Value::Str(":null}"@)];
+    let texts = seq!["{"@, quoted(name), ":null}"@];
+    reveal_strlit("{");
+    reveal_strlit(":null}");
+    reveal_strlit("null");
+    assert(all_texts(values) == Some(texts)) by {
+        lemma_three_texts(values, texts);
+    }
+    assert(joined(texts, Seq::empty()) =~= null_member(name)) by {
+        reveal_with_fuel(joined, 4);
+        assert(texts.drop_first() =~= seq![quoted(name), ":null}"@]);
+        assert(texts.drop_last() =~= seq!["{"@, quoted(name)]);
+        assert(texts.drop_last().drop_last() =~= seq!["{"@]);
+    }
+}
+
+proof fn lemma_three_texts(values: Seq<Value>, texts: Seq<Text>)
+    requires
+        values.len() == 3,
+        texts.len() == 3,
+        forall|i: int| 0 <= i < 3 ==> #[trigger] values[i] == Value::Str(texts[i]),
+    ensures
+        all_texts(values) == Some(texts),
+{
+    lemma_all_texts(values);
+    assert forall|i: int| 0 <= i < 3 implies as_text(#[trigger] values[i]) == Some(texts[i]) by {
+        reveal_with_fuel(one, 2);
+    }
+    match all_texts(values) {
+        Some(of) => {
+            assert forall|i: int| 0 <= i < 3 implies of[i] == texts[i] by {
+                assert(as_text(values[i]) == Some(texts[i]));
+            }
+            assert(of =~= texts);
+        },
+        None => {
+            let i = choose|i: int| 0 <= i < values.len() && as_text(#[trigger] values[i]) is None;
+            assert(as_text(values[i]) == Some(texts[i]));
+        },
+    }
+}
+
+/// `present(index_of(list_map(entries(above), to_json(member)), concat("{", to_json(name),
+/// ":null}")))` holds of a key with a null, in an object whose members a whole number
+/// counts. `listed_entries` is the `list_map`, `null` the `concat`.
+pub proof fn lemma_key_there(
+    w: World,
+    r: Predicate,
+    place: Term,
+    listed_entries: Term,
+    entries: Term,
+    make: Term,
+    null: Term,
+    member: Text,
+    at: Scope,
+    above: Value,
+    name: Text,
+)
+    requires
+        above matches Value::Map(of) ==> fits(of.len() as int),
+        worth(w, entries, at, entries_said(above)),
+        is_mapped(listed_entries, entries, member, make),
+        forall|x: Value|
+            #![trigger at.element(0, member, x)]
+            worth(w, make, at.element(0, member, x), written_value(x)),
+        worth(
+            w,
+            null,
+            at,
+            together(
+                seq![Value::Str("{"@), Value::Str(quoted(name)), Value::Str(":null}"@)],
+                Seq::empty(),
+            ),
+        ),
+        place.formal() == call_json("index_of"@, each(seq![listed_entries, null])),
+        forall|p: means::Predicate| #[trigger]
+            says_predicate(r.formal(), p) ==> (p matches means::Predicate::Present(x, empty)
+                && says_term(place.formal(), x) && empty == means::Choice::Set(false)),
+    ensures
+        true_when(w, r, at, key_null(above, name)),
+{
+    let f = |x: Value| written_value(x);
+    let v = entries_said(above);
+    let made = over_each(v, f);
+    let want = Value::Str(null_member(name));
+    assert forall|i: int| !(v is Missing) && 0 <= i < listed(v).len() implies worth(
+        w,
+        make,
+        at.element(0, member, #[trigger] listed(v)[i]),
+        f(listed(v)[i]),
+    ) by {}
+    lemma_mapped_worth(w, listed_entries, entries, member, make, at, v, f);
+    lemma_null_together(name);
+    assert(!(made is Str));
+    lemma_index_term(w, place, listed_entries, null, at, made, want);
+    let found = position_of(listed(made), want, 0);
+    lemma_key_null(above, name);
+    lemma_found(listed(made), want, 0);
+    assert(there(found) == key_null(above, name));
+    assert forall|p: means::Predicate| #[trigger] says_predicate(r.formal(), p) implies tells(
+        w,
+        p,
+        at,
+        key_null(above, name),
+    ) by {
+        let x = p->Present_0;
+        assert(gives(w, x, at, found));
+        lemma_present_tells(w, x, at, found);
+    }
+}
+
+/// A place is a whole number or nothing, never a list.
+proof fn lemma_found(items: Seq<Value>, v: Value, i: nat)
+    ensures
+        !(position_of(items, v, i) is List),
+    decreases items.len() - i,
+{
+    if i < items.len() {
+        lemma_found(items, v, i + 1);
+    }
+}
+
+/// Where a member has no value, the predicate holds exactly where the object has its key:
+/// so where no value is read under a name, a null is there or no member.
+pub proof fn lemma_key_null_missing(above: Value, name: Text)
+    ensures
+        above matches Value::Map(of) ==> (value_at(of, name) is Missing ==> (key_null(above, name)
+            <== holds(of, name))),
+        key_null(above, name) ==> (above matches Value::Map(of) && holds(of, name)),
+{
+    if let Value::Map(of) = above {
+        lemma_placed(of, name);
+        if holds(of, name) && value_at(of, name) is Missing {
+            let i = place(of, name);
+            assert(of[i].0 == name);
+            assert(json_text(shown(of[i].1)) == "null"@) by {
+                reveal_with_fuel(shown, 1);
+                reveal_with_fuel(json_text, 1);
+            }
+        }
+    }
+}
+
+/// Where a name is placed, and that every member's name is.
+proof fn lemma_placed(of: Record, name: Text)
+    ensures
+        holds(of, name) ==> 0 <= place(of, name) < of.len() && of[place(of, name)].0 == name,
+        !holds(of, name) ==> forall|i: int| 0 <= i < of.len() ==> (#[trigger] of[i]).0 != name,
+    decreases of.len(),
+{
+    if of.len() > 0 {
+        let front = of.drop_last();
+        lemma_placed(front, name);
+        if of.last().0 != name && !holds(of, name) {
+            assert forall|i: int| 0 <= i < of.len() implies (#[trigger] of[i]).0 != name by {
+                if i < front.len() {
+                    assert(front[i] == of[i]);
+                }
+            }
+        }
+    }
 }
 
 } // verus!
