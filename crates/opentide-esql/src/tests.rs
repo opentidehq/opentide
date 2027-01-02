@@ -1989,6 +1989,84 @@ fn a_quoted_function_is_checked_as_the_one_it_names() {
     assert!(codes("FROM a | EVAL x = `nosuch`(y)").contains(&codes::ESQL_UNKNOWN_FUNCTION.into()));
 }
 
+/// A condition that asks for the null of one column often, in two spellings that meet, is asked of
+/// Elasticsearch, and any other one is read. Each of the first was measured to find other rows
+/// than what it says (#6268).
+#[test]
+fn a_condition_with_many_null_tests_in_two_spellings_is_not_read() {
+    let is_asked = |query: &str| format!("{:?}", crate::reading::read(query)).contains("Deep");
+    for query in [
+        "FROM t | WHERE (NOT n IS NULL) AND n IS NOT NULL AND (n IS NOT NULL OR t)",
+        "FROM t | WHERE (NOT `n` IS NULL) AND n is not null AND (n /* a */ IS NOT NULL OR t)",
+        "FROM t | WHERE k == \"a\" AND (NOT n IS NULL) AND NOT (NOT n IS NOT NULL)",
+        "FROM t | WHERE k == \"a\" AND (n IS NOT NULL) == true AND NOT n IS NULL",
+        "FROM t | WHERE k == \"a\" AND ABS(n) IS NOT NULL AND NOT ABS(n) IS NULL",
+        "FROM t | WHERE n IS NOT NULL | WHERE NOT n IS NULL | WHERE n IS NOT NULL",
+        "FROM t | WHERE n IS NOT NULL | STATS c = COUNT(*) WHERE (NOT n IS NULL) AND t",
+        "FROM t | WHERE n IS NOT NULL | STATS c = COUNT(*) WHERE NOT n IS NULL, \
+         d = COUNT(m) WHERE NOT n IS NULL",
+        "FROM t | WHERE n IS NOT NULL AND t | FORK (WHERE NOT n IS NULL) (WHERE t)",
+        "FROM t | FORK (WHERE NOT n IS NULL) (WHERE t) | WHERE n IS NOT NULL AND t",
+        "FROM (FROM t | WHERE t AND n IS NOT NULL) | WHERE NOT n IS NULL",
+        "FROM t | EVAL z = n | WHERE t AND z IS NOT NULL AND NOT n IS NULL",
+        "FROM t | EVAL z = k | EVAL z = n | WHERE t AND z IS NOT NULL AND NOT n IS NULL",
+        "FROM t | EVAL z = n | WHERE z IS NULL AND t | WHERE NOT (n == 1 AND t)",
+        "FROM t | WHERE t AND (n IS NOT NULL OR (false OR NOT true)) AND NOT n IS NULL",
+        "FROM t | WHERE n IS NOT NULL | INLINE STATS c = COUNT(*) | WHERE NOT n IS NULL",
+        "FROM t | WHERE t AND n IS NOT NULL | RENAME n AS z | STATS c = COUNT(*) WHERE NOT z IS NULL",
+        "FROM t | WHERE n IS NOT NULL AND t \
+         | FORK (STATS c = COUNT(*) WHERE (NOT n IS NULL) AND t) (STATS c = COUNT(*))",
+        "FROM t | WHERE n IS NULL | STATS c = COUNT(*) WHERE NOT (n == 1 AND t)",
+    ] {
+        assert!(is_asked(query), "{query}");
+    }
+    for query in [
+        "FROM t | WHERE n IS NOT NULL AND (n IS NOT NULL OR t) AND (n IS NOT NULL OR m == 1)",
+        "FROM t | WHERE n IS NOT NULL | WHERE n IS NOT NULL | WHERE n IS NOT NULL AND t",
+        "FROM t | WHERE (n IS NULL AND t) OR (NOT n IS NULL AND m == 1) OR (n IS NOT NULL AND m > 1)",
+        "FROM t | WHERE (n IS NOT NULL AND m > 1) OR (NOT n IS NULL AND m == 1) OR (n IS NULL AND t)",
+        "FROM t | WHERE CASE(n IS NOT NULL, t, l) AND CASE(t, n IS NOT NULL, l) AND NOT n IS NULL",
+        "FROM t | WHERE n IS NOT NULL AND NOT n IS NULL AND NOT m IS NULL",
+        "FROM t | WHERE n IS NOT NULL | STATS c = COUNT(*) WHERE NOT n IS NULL BY k",
+        "FROM t | WHERE n IS NOT NULL | LIMIT 5 | WHERE NOT n IS NULL AND n IS NOT NULL",
+        "FROM t | WHERE NOT n IS NULL AND n IS NOT NULL \
+         AND id IN (FROM u | WHERE n IS NOT NULL | KEEP id)",
+        "FROM t | WHERE t AND n IS NOT NULL AND NOT n IS NULL | EVAL n = m",
+        "FROM t | EVAL z = n | EVAL n = m | WHERE t AND z IS NOT NULL AND NOT n IS NULL",
+        "FROM t | WHERE n IS NOT NULL \
+         | STATS c = COUNT(*) WHERE NOT n IS NULL AND t, d = COUNT(*) WHERE m == 1",
+        "FROM t | WHERE n IS NULL | STATS c = COUNT(*) WHERE NOT n == 1",
+    ] {
+        assert!(!is_asked(query), "{query}");
+    }
+}
+
+/// Each aggregate that shares a part with the `WHERE` before it is asked by a text of its own, and
+/// so is the `WHERE`: they have different answers.
+#[test]
+fn aggregates_that_are_asked_are_asked_apart() {
+    let query = "FROM t | WHERE (n IS NOT NULL) | STATS c = COUNT(*) WHERE (NOT n IS NULL) AND t, \
+                 d = COUNT(*) WHERE (NOT n IS NULL) AND m == 1";
+    let read = format!("{:?}", crate::reading::read(query));
+    let asked = |text: &str| {
+        let start = query.find("(n IS").unwrap_or_default();
+        let end = query.find(text).unwrap_or_default() + text.len();
+        read.contains(&format!("{:?}", opentide_core::ByteSpan::new(start, end)))
+    };
+    for text in ["NOT NULL)", "NULL) AND t", "AND m == 1"] {
+        assert!(asked(text), "{text}: {read}");
+    }
+}
+
+/// A subquery stays in the query when a side beside it is asked of Elasticsearch.
+#[test]
+fn a_subquery_beside_what_is_asked_is_read() {
+    let query = "FROM t | WHERE n IS NOT NULL AND (NOT n IS NULL) AND n IS NOT NULL \
+                 AND id IN (FROM u | WHERE m == 1 | KEEP id)";
+    let read = format!("{:?}", crate::reading::read(query));
+    assert!(read.contains("Deep") && read.contains("InQuery"), "{read}");
+}
+
 /// Each part that the lowering tells apart, as [`crate::reading::read`] gives it: the text
 /// after each query stands in what `Debug` writes of it.
 #[test]
