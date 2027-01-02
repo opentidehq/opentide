@@ -417,7 +417,8 @@ pub enum Says {
     Star,
     /// `{"a": 1}`, which a call is given.
     Options,
-    /// An expression that is in more than [`DEEPEST`] others and pipelines.
+    /// An expression that is not read: one that is in more than [`DEEPEST`] others and
+    /// pipelines, and a condition of which no rule says what Elasticsearch makes.
     Deep,
     /// One that lacks a part, which no query that parses has.
     Broken,
@@ -1089,6 +1090,10 @@ fn turned(of: Compare) -> Compare {
         same => same,
     }
 }
+
+/// How a test for null is written: whether it says `NOT NULL`, and whether a `NOT` stands before
+/// it.
+type Spelling = (bool, bool);
 
 /// A token of the query, a keyword in one case.
 type Word<'a> = (K, &'a str);
@@ -2520,6 +2525,18 @@ impl Reader<'_> {
         if run.len() < 2 || depth > DEEPEST || run.last().is_none_or(|one| one.is_counted) {
             return;
         }
+        if self.has_no_rule(run.iter().map(|one| &one.condition), 3) {
+            for one in run.iter().filter(|one| !one.is_counted) {
+                if one.names.iter().any(|(_, is_test)| *is_test) {
+                    let here = at(&one.condition);
+                    let of = self.unsaid(&bare(&one.condition));
+                    self.together
+                        .borrow_mut()
+                        .insert((here.start, here.end), of);
+                }
+            }
+            return;
+        }
         let all: Vec<(Vec<SyntaxNode>, Vec<ByteSpan>)> = run
             .iter()
             .map(|one| every_side(&bare(&one.condition)))
@@ -3371,6 +3388,9 @@ impl Reader<'_> {
         if depth > DEEPEST || !is_some {
             return None;
         }
+        if self.has_no_rule([node], 3) {
+            return Some(self.unsaid(node));
+        }
         let (sides, around) = every_side(node);
         if sides.len() > MOST_SIDES
             || !(sides.iter().any(can_be_list)
@@ -3380,6 +3400,60 @@ impl Reader<'_> {
             return None;
         }
         self.simplify(node, &sides, around, depth, is_where)
+    }
+
+    /// Whether conditions that all have to hold ask for the null of one column this often, and
+    /// in two spellings, `n IS NOT NULL` and `NOT n IS NULL`. What the engine makes of that
+    /// depends on the order in which its rules meet the tests (`PropagateNullable.java` and
+    /// `BooleanSimplification.java`), and no rule gave it for every order that was measured.
+    // unproved(library): it walks `rowan` nodes
+    fn has_no_rule<'n>(
+        &self,
+        conditions: impl IntoIterator<Item = &'n SyntaxNode>,
+        most: usize,
+    ) -> bool {
+        // Of each column: whether each test of it says `NOT NULL`, and whether a `NOT` stands
+        // before it. That is so of `NOT (n IS NULL AND m IS NULL)` too once the engine has dropped
+        // a side, so the tests are also told apart by every `NOT` around them.
+        let mut tests: BTreeMap<(bool, Vec<&str>), Vec<Spelling>> = BTreeMap::new();
+        let parts = conditions.into_iter().flat_map(SyntaxNode::descendants);
+        for test in parts.filter(|of| of.kind() == K::IS_NULL_EXPRESSION) {
+            let Some(name) = test.children().next().map(|of| bare(&of)) else {
+                continue;
+            };
+            if name.kind() != K::QUALIFIED_NAME {
+                continue;
+            }
+            for is_through in [false, true] {
+                let around = test.ancestors().skip(1).take_while(|of| {
+                    matches!(of.kind(), K::PARENTHESIZED_EXPRESSION | K::NOT_EXPRESSION)
+                        || is_through && is_logic(of)
+                });
+                let nots = around.filter(|of| of.kind() == K::NOT_EXPRESSION).count();
+                let words = self.words(at(&name)).iter().map(|(_, text)| *text);
+                let of = tests.entry((is_through, words.collect())).or_default();
+                let says = (has(&test, K::NOT_KW), nots % 2 == 1);
+                // Beside `NOT (NOT n IS NULL)` two tests are enough to have no rule.
+                of.extend(std::iter::repeat_n(says, if nots > 1 { 2 } else { 1 }));
+            }
+        }
+        tests.values().any(|of| {
+            let is_twice = |one: &Spelling| of.contains(&(!one.0, !one.1));
+            of.len() >= most && of.iter().any(is_twice)
+        })
+    }
+
+    /// A condition that only the engine can answer: it is asked by the condition's text.
+    // unproved(library): it reads a `rowan` node
+    fn unsaid(&self, node: &SyntaxNode) -> Expr {
+        let here = at(node);
+        Expr {
+            at: here,
+            outer: here,
+            has_parameter: holds(&self.parameters, here),
+            has_name: holds(&self.columns, here),
+            says: Says::Deep,
+        }
     }
 
     /// Whether a side of a condition gives null to a function or a list, or an `AND` in it asks
@@ -3410,10 +3484,19 @@ impl Reader<'_> {
             if sides.iter().any(|side| !is_logic(side) && says_null(side)) {
                 return true;
             }
-            let asked = sides.iter().enumerate().filter_map(|(n, side)| {
-                let of = side.children().next().map(|of| bare(&of))?;
-                let is_it = side.kind() == K::IS_NULL_EXPRESSION && !has(side, K::NOT_KW);
-                (is_it && of.kind() == K::QUALIFIED_NAME).then(|| (n, self.words(at(&of))))
+            // Also one in an `OR`: of `(a OR n IS NULL) AND (n == 1 OR a)` the engine makes
+            // `a OR (n IS NULL AND n == 1)`.
+            let asked = sides.iter().enumerate().flat_map(|(n, side)| {
+                let tests = if side.kind() == K::OR_EXPRESSION {
+                    chain(side, K::OR_EXPRESSION)
+                } else {
+                    vec![side.clone()]
+                };
+                tests.into_iter().filter_map(move |side| {
+                    let of = side.children().next().map(|of| bare(&of))?;
+                    let is_it = side.kind() == K::IS_NULL_EXPRESSION && !has(&side, K::NOT_KW);
+                    (is_it && of.kind() == K::QUALIFIED_NAME).then(|| (n, self.words(at(&of))))
+                })
             });
             let is_read = |(n, name): (usize, &[Word<'_>])| {
                 sides.iter().enumerate().any(|(m, side)| {
@@ -3481,6 +3564,9 @@ impl Reader<'_> {
     // unproved(library): it walks a `rowan` node
     fn shared(&self, node: &SyntaxNode, depth: usize) -> Expr {
         let node = bare(node);
+        if self.has_no_rule([&node], 3) {
+            return self.unsaid(&node);
+        }
         let (sides, around) = every_side(&node);
         let is_some = depth <= DEEPEST && sides.len() <= MOST_SIDES && !around.is_empty();
         let of = is_some.then(|| self.simplify(&node, &sides, around, depth, true));

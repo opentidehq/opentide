@@ -4839,7 +4839,7 @@ FROM t | INLINE STATS c = COUNT(*) BY n + 1 | WHERE NOT (`n + 1` IN (3, null) OR
 
 ## FROM t | WHERE n IS NOT NULL | WHERE NOT (NOT (n IS NOT NULL)) | WHERE NOT (n IS NULL) | KEEP id
 FROM t | WHERE n IS NOT NULL | WHERE NOT (NOT (n IS NOT NULL)) | WHERE NOT (n IS NULL) | KEEP id
-{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[89,96],"input":{"at":[65,86],"input":{"at":[31,62],"input":{"at":[9,28],"input":{"at":[0,6],"name":"t","node":"source"},"node":"filter","where":{"at":[15,28],"present":{"at":[15,16],"field":"n"}}},"node":"filter","where":{"at":[37,62],"not":{"at":[42,61],"not":{"at":[47,60],"present":{"at":[47,48],"field":"n"}}}}},"node":"filter","where":{"at":[71,86],"not":{"at":[76,85],"not":{"present":{"at":[76,77],"field":"n"}}}}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[89,96],"input":{"at":[65,86],"input":{"at":[31,62],"input":{"at":[9,28],"input":{"at":[0,6],"name":"t","node":"source"},"node":"filter","where":{"at":[15,28],"truth":{"args":[{"row":true}],"at":[15,28],"box":"n IS NOT NULL","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}},"node":"filter","where":{"at":[37,62],"truth":{"args":[{"row":true}],"at":[37,62],"box":"NOT (NOT (n IS NOT NULL))","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}},"node":"filter","where":{"at":[71,86],"truth":{"args":[{"row":true}],"at":[71,86],"box":"NOT (n IS NULL)","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
 
 ## FROM t | INLINE STATS c = COUNT(*) BY k | WHERE NOT (n IN (1, null) OR m == 1) | DROP m* | KEEP id, c
 FROM t | INLINE STATS c = COUNT(*) BY k | WHERE NOT (n IN (1, null) OR m == 1) | DROP m* | KEEP id, c
@@ -4868,3 +4868,39 @@ FROM t | WHERE m IS NOT NULL | EVAL z = n + 0 | WHERE NOT (m IS NULL) | WHERE id
 ## FROM t | WHERE m IS NOT NULL | EVAL z = n + 0 | WHERE NOT (m IS NULL) | WHERE id > 1 | KEEP id
 FROM t | WHERE m IS NOT NULL | EVAL z = n + 0 | WHERE NOT (m IS NULL) | WHERE id > 1 | KEEP id
 {"alert":null,"bounds":[{"max":{"from":"engine","value":2147483647},"name":"integer","reason":"Elasticsearch gives null for a result of `integer` numbers past 32 bits; the module's numbers have 64."}],"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[87,94],"input":{"at":[72,84],"input":{"at":[48,69],"input":{"at":[31,45],"input":{"at":[9,28],"input":{"at":[0,6],"name":"t","node":"source"},"node":"filter","where":{"at":[15,28],"lit":true}},"node":"map","set":[["z",{"args":[{"at":[40,41],"field":"n"},{"at":[44,45],"const":0}],"at":[40,45],"call":"add"}]]},"node":"filter","where":{"at":[54,69],"lit":true}},"node":"filter","where":{"at":[78,84],"elements":"single","missing":"unknown","op":"gt","test":{"at":[78,80],"field":"id"},"values":[{"at":[83,84],"const":1}]}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## FROM t | WHERE ((NOT (NOT n IS NULL)) AND n IS NULL) AND (NOT n IS NOT NULL) | KEEP id
+FROM t | WHERE ((NOT (NOT n IS NULL)) AND n IS NULL) AND (NOT n IS NOT NULL) | KEEP id
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[79,86],"input":{"at":[9,76],"input":{"at":[0,6],"name":"t","node":"source"},"node":"filter","where":{"at":[15,76],"truth":{"args":[{"row":true}],"at":[15,76],"box":"((NOT (NOT n IS NULL)) AND n IS NULL) AND (NOT n IS NOT NULL)","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## FROM t | WHERE (NOT n IS NULL) AND (n IS NOT NULL OR (NOT n IS NULL AND m IS NOT NULL)) | KEEP id
+FROM t | WHERE (NOT n IS NULL) AND (n IS NOT NULL OR (NOT n IS NULL AND m IS NOT NULL)) | KEEP id
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[90,97],"input":{"at":[9,87],"input":{"at":[0,6],"name":"t","node":"source"},"node":"filter","where":{"at":[15,87],"truth":{"args":[{"row":true}],"at":[15,87],"box":"(NOT n IS NULL) AND (n IS NOT NULL OR (NOT n IS NULL AND m IS NOT NULL))","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## FROM t | WHERE NOT ((m IS NOT NULL OR n == 1) AND (NOT n IS NOT NULL) AND NOT (NOT n IS NULL AND NOT n IS NULL)) | KEEP id
+FROM t | WHERE NOT ((m IS NOT NULL OR n == 1) AND (NOT n IS NOT NULL) AND NOT (NOT n IS NULL AND NOT n IS NULL)) | KEEP id
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[115,122],"input":{"at":[9,112],"input":{"at":[0,6],"name":"t","node":"source"},"node":"filter","where":{"at":[15,112],"truth":{"args":[{"row":true}],"at":[15,112],"box":"NOT ((m IS NOT NULL OR n == 1) AND (NOT n IS NOT NULL) AND NOT (NOT n IS NULL AND NOT n IS NULL))","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## FROM t | WHERE k == "a" AND (NOT n IS NULL) AND (NOT (NOT n IS NOT NULL)) | KEEP id
+FROM t | WHERE k == "a" AND (NOT n IS NULL) AND (NOT (NOT n IS NOT NULL)) | KEEP id
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[76,83],"input":{"at":[9,73],"input":{"at":[0,6],"name":"t","node":"source"},"node":"filter","where":{"at":[15,73],"truth":{"args":[{"row":true}],"at":[15,73],"box":"k == \"a\" AND (NOT n IS NULL) AND (NOT (NOT n IS NOT NULL))","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## FROM t | WHERE n IS NOT NULL | WHERE NOT n IS NULL | WHERE n IS NOT NULL AND m > 1 | KEEP id
+FROM t | WHERE n IS NOT NULL | WHERE NOT n IS NULL | WHERE n IS NOT NULL AND m > 1 | KEEP id
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[85,92],"input":{"at":[53,82],"input":{"at":[31,50],"input":{"at":[9,28],"input":{"at":[0,6],"name":"t","node":"source"},"node":"filter","where":{"at":[15,28],"truth":{"args":[{"row":true}],"at":[15,28],"box":"n IS NOT NULL","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}},"node":"filter","where":{"at":[37,50],"truth":{"args":[{"row":true}],"at":[37,50],"box":"NOT n IS NULL","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}},"node":"filter","where":{"at":[59,82],"truth":{"args":[{"row":true}],"at":[59,82],"box":"n IS NOT NULL AND m > 1","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## FROM t | STATS c = COUNT(*) WHERE (NOT n IS NULL) AND n IS NOT NULL AND (n IS NOT NULL OR t)
+FROM t | STATS c = COUNT(*) WHERE (NOT n IS NULL) AND n IS NOT NULL AND (n IS NOT NULL OR t)
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"aggs":[{"agg":"count","at":[19,27],"name":"c","where":{"at":[34,92],"truth":{"args":[{"row":true}],"at":[34,92],"box":"(NOT n IS NULL) AND n IS NOT NULL AND (n IS NOT NULL OR t)","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}],"at":[9,92],"input":{"at":[0,6],"name":"t","node":"source"},"keys":[],"node":"group","on_empty":"row"}},"profile":"esql/1"}
+
+## FROM t | WHERE n IS NOT NULL AND (n IS NOT NULL OR t) AND (m == 1 OR n IS NOT NULL) | KEEP id
+FROM t | WHERE n IS NOT NULL AND (n IS NOT NULL OR t) AND (m == 1 OR n IS NOT NULL) | KEEP id
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[86,93],"input":{"at":[9,83],"input":{"at":[0,6],"name":"t","node":"source"},"node":"filter","where":{"at":[15,83],"present":{"at":[15,16],"field":"n"}}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## FROM t | WHERE NOT ((m IS NOT NULL OR n IS NULL) AND (n == 1 OR m IS NOT NULL)) | KEEP id
+FROM t | WHERE NOT ((m IS NOT NULL OR n IS NULL) AND (n == 1 OR m IS NOT NULL)) | KEEP id
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[82,89],"input":{"at":[9,79],"input":{"at":[0,6],"name":"t","node":"source"},"node":"filter","where":{"at":[15,79],"not":{"at":[21,34],"present":{"at":[21,22],"field":"m"}}}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## FROM t | WHERE NOT ((n IS NOT NULL OR n IS NULL) AND (n == 1 OR n IS NOT NULL)) | KEEP id
+FROM t | WHERE NOT ((n IS NOT NULL OR n IS NULL) AND (n == 1 OR n IS NOT NULL)) | KEEP id
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[82,89],"input":{"at":[9,79],"input":{"at":[0,6],"name":"t","node":"source"},"node":"filter","where":{"at":[15,79],"not":{"at":[21,34],"present":{"at":[21,22],"field":"n"}}}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
