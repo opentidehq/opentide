@@ -20,7 +20,15 @@
 //!   the order of may leave them in any;
 //! - that a search without an aggregate shows its newest 200 events: a filter alert takes them
 //!   all, and the module says so as a bound;
-//! - what `pending_holds` stands for, and a call that `unread_means` is asked of.
+//! - that an order is kept until a stage reads it: what is said of `sort()` and `top()` lets their
+//!   rows stand in any order, so a module that forgot the order of `sort(a)` before `head(1)`,
+//!   and gave any row, would meet this. The lowering makes such a `head()` a box;
+//! - which call a box is of: a box under any name meets any stage, so nothing says that the
+//!   answer that stands there is the one to the stage as it is written (`is_box`);
+//! - which fields a later stage reads (`read_later`, which no proof defines): a stage that makes
+//!   fields no query names, as `kvParse()`, is said only for those that one does;
+//! - what a call means that is not read yet (`unread_means`, not defined either);
+//! - what `pending_holds` stands for.
 use opentide_cql::reading::Pipeline;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Event as Logged, Run, Scope, Table, is_order};
