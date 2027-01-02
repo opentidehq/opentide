@@ -8,16 +8,20 @@
 use vstd::prelude::*;
 
 use super::join::Table;
+#[cfg(verus_keep_ghost)]
+use super::stages::read::joins::Defined;
 use crate::form::Plan;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 #[cfg(verus_keep_ghost)]
 use crate::told::plans::{Names, has_all};
 #[cfg(verus_keep_ghost)]
+use opentide_cql::reading::Call;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
 
 #[cfg(verus_keep_ghost)]
-use super::flow::tables::{holds_told, lemma_told_still};
+use super::flow::tables::{holds_told, lemma_named_still, lemma_told_still, named_since};
 
 /// The tables by their names, each name once, in the order they were first defined.
 #[verus_verify]
@@ -38,10 +42,19 @@ pub(super) open spec fn table_plan(name: Text) -> Text {
 /// plan it has, or the one under its name once it was read.
 pub(super) open(super) spec fn entry_fits(one: (String, Table), of: Names) -> bool {
     let (name, table) = one;
-    &&& table.plan matches Some(plan) ==> holds_told(table.told@, of) && table.told@.plan
-        == plan.formal()
-    &&& table.plan is None && table.columns is Some ==> holds_told(table.told@, of)
-        && of.plans.contains((table_plan(name@), table.told@.plan))
+    &&& table.plan matches Some(plan) ==> holds_told(table.told@, of) && of_its_call(table)
+        && table.told@.plan == plan.formal()
+    &&& table.plan is None && table.columns is Some ==> holds_told(table.told@, of) && of_its_call(
+        table,
+    ) && named_since(table.told@, table_plan(name@), of)
+}
+
+/// Whether what is known of a table is of the call that the lowering has for it, in the same
+/// text and as deep.
+pub(super) open(super) spec fn of_its_call(table: Table) -> bool {
+    &&& table.told@.query == table.text@
+    &&& table.told@.call == table.call
+    &&& table.told@.depth == table.depth as nat
 }
 
 impl Tables {
@@ -54,6 +67,34 @@ impl Tables {
     pub(super) open(super) spec fn fit(self, of: Names) -> bool {
         forall|i: int|
             0 <= i < self.entries().len() ==> entry_fits(#[trigger] self.entries()[i], of)
+    }
+
+    /// Whether the first of this name stands there.
+    pub(super) open(super) spec fn first_at(self, i: int, name: Text) -> bool {
+        &&& 0 <= i < self.entries().len()
+        &&& self.entries()[i].0@ == name
+        &&& forall|k: int| 0 <= k < i ==> (#[trigger] self.entries()[k]).0@ != name
+    }
+
+    /// The table of this name, where there is one.
+    pub(super) open(super) spec fn of(self, name: Text) -> Option<Table> {
+        if exists|i: int| self.first_at(i, name) {
+            Some(self.entries()[choose|i: int| self.first_at(i, name)].1)
+        } else {
+            None
+        }
+    }
+
+    /// Whether the table of this name is the one that this call in this text defines.
+    pub(super) open(super) spec fn made_by(self, name: Text, call: Call, text: Text) -> bool {
+        self.of(name) matches Some(table) && table.call == call && table.text@ == text
+    }
+
+    /// The same of one that is lowered, in a text read `depth` deep.
+    pub(super) open(super) spec fn made_at(self, name: Text, one: Defined, depth: nat) -> bool {
+        &&& self.made_by(name, one.call, one.query)
+        &&& self.of(name) matches Some(table) && table.depth as nat == depth && (table.plan is Some
+            || table.columns is Some)
     }
 
     /// Whether one of them has this name.
@@ -79,9 +120,7 @@ pub(super) proof fn lemma_still_fit(tables: Tables, of: Names, more: Names)
         if table.plan is Some || table.columns is Some {
             lemma_told_still(table.told@, of, more);
             if table.plan is None {
-                let one = (table_plan(name@), table.told@.plan);
-                let k = choose|k: int| 0 <= k < of.plans.len() && of.plans[k] == one;
-                assert(more.plans[k] == one);
+                lemma_named_still(table.told@, table_plan(name@), of, more);
             }
         }
     }
@@ -106,7 +145,9 @@ impl Tables {
     /// Where the table of this name is.
     #[verus_spec(r =>
         ensures
-            r matches Some(i) ==> i < self.entries().len() && self.entries()[i as int].0@ == name@,
+            r matches Some(i) ==> i < self.entries().len() && self.entries()[i as int].0@ == name@
+                && self.first_at(i as int, name@) && self.of(name@) == Some(self.entries()[i as int].1),
+            r is None ==> self.of(name@) is None,
             r is None ==> !self.has(name@),
     )]
     fn place(&self, name: &str) -> Option<usize> {
@@ -144,6 +185,7 @@ impl Tables {
         ensures
             r matches Some(table) ==> exists|i: int| 0 <= i < self.entries().len()
                 && (#[trigger] self.entries()[i]).0@ == name@ && self.entries()[i].1 == *table,
+            r matches Some(table) ==> self.of(name@) == Some(*table),
             r is None ==> !self.has(name@),
     )]
     pub(super) fn get(&self, name: &str) -> Option<&Table> {
@@ -199,8 +241,10 @@ impl Tables {
     #[verus_spec(r =>
         ensures
             r is None ==> final(self).entries() == old(self).entries(),
+            old(self).of(name@) matches Some(table) ==> table.plan == r,
             r matches Some(plan) ==> forall|of: Names, more: Names| #![trigger old(self).fit(of), final(self).fit(more)]
-                old(self).fit(of) && has_all(more, of) && more.plans.contains((table_plan(name@), plan.formal()))
+                old(self).fit(of) && has_all(more, of) && more.plans.len() > of.plans.len()
+                    && more.plans.last() == (table_plan(name@), plan.formal())
                     ==> final(self).fit(more),
     )]
     pub(super) fn taken(&mut self, name: &str) -> Option<Plan> {
@@ -215,8 +259,11 @@ impl Tables {
             let first = was[i as int];
             if plan is Some {
                 assert forall|of: Names, more: Names| #![trigger old(self).fit(of), self.fit(more)]
-                    old(self).fit(of) && has_all(more, of) && more.plans.contains((table_plan(name@), plan->Some_0.formal()))
+                    old(self).fit(of) && has_all(more, of) && more.plans.len() > of.plans.len()
+                        && more.plans.last() == (table_plan(name@), plan->Some_0.formal())
                         implies self.fit(more) by {
+                    let last = more.plans.len() - 1;
+                    assert(more.plans[last] == (table_plan(name@), plan->Some_0.formal()));
                     lemma_still_fit(*old(self), of, more);
                     assert(entry_fits(old(self).entries()[i as int], of));
                     lemma_told_still(first.1.told@, of, more);

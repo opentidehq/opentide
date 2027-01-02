@@ -19,9 +19,16 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use crate::form::{Term, Value as _};
 #[cfg(verus_keep_ghost)]
-use crate::made::{says_plan, says_term};
+use crate::made::nodes::is_node;
 #[cfg(verus_keep_ghost)]
-use crate::told::plans::{Ground, Names, ground, has_all, has_plans, lemma_table_of, table_of};
+use crate::made::{each, says_plan, says_term};
+#[cfg(verus_keep_ghost)]
+use crate::session::refers;
+#[cfg(verus_keep_ghost)]
+use crate::told::plans::{
+    Ground, Names, ground, has_all, has_most, has_plans, lemma_more_names, lemma_named_table,
+    lemma_table_of, table_of,
+};
 #[cfg(verus_keep_ghost)]
 use crate::told::rows::{lemma_map_on, set_on, within};
 #[cfg(verus_keep_ghost)]
@@ -34,7 +41,7 @@ use super::super::stages::joins::{Include, only};
 #[cfg(verus_keep_ghost)]
 use super::super::stages::read::columns::rows_asked;
 #[cfg(verus_keep_ghost)]
-use super::super::stages::read::joins::{Rows, defined_says, table_rows};
+use super::super::stages::read::joins::{Defined, Rows, defined_says, rows_tried, table_rows};
 #[cfg(verus_keep_ghost)]
 use super::super::stages::{Event, Events, joins};
 #[cfg(verus_keep_ghost)]
@@ -102,6 +109,140 @@ pub open spec fn holds_told(told: Told, of: Names) -> bool {
     &&& has_all(of, told.names)
     &&& defined_says(told.query, told.call, told.depth, told.rows)
     &&& gives_rows(told.plan, told.names, told.rows)
+}
+
+/// Whether the plan of a table got this name after the table was made.
+pub open spec fn named_since(told: Told, name: Text, of: Names) -> bool {
+    exists|k: int|
+        told.names.plans.len() <= k < of.plans.len() && #[trigger] of.plans[k] == (name, told.plan)
+}
+
+/// It has the name still where more plans get one.
+pub(in crate::cql) proof fn lemma_named_still(told: Told, name: Text, of: Names, more: Names)
+    requires
+        named_since(told, name, of),
+        has_all(more, of),
+    ensures
+        named_since(told, name, more),
+{
+    let k = choose|k: int|
+        told.names.plans.len() <= k < of.plans.len() && #[trigger] of.plans[k] == (name, told.plan);
+    assert(more.plans[k] == (name, told.plan));
+}
+
+/// Whether nothing is granted of a run, so that what a plan gives in every run says nothing.
+pub open spec fn grants_nothing(names: Names) -> bool {
+    forall|g: Ground| !(#[trigger] (names.given)(g))
+}
+
+/// Whether a plan gives the rows that the pages say of the `defineTable()` that a name stands
+/// for, the text of that call read `depth` deep.
+pub open spec fn gives_defined(j: formal::Json, names: Names, one: Defined, depth: nat) -> bool {
+    exists|rows: Rows|
+        {
+            &&& #[trigger] rows_tried(rows)
+            &&& defined_says(one.query, one.call, depth, rows)
+            &&& gives_rows(j, names, rows)
+        }
+}
+
+/// What a proof shows of the depth it found for the text of a call, so that the choice of it
+/// has a trigger.
+pub open spec fn depth_tried(depth: nat) -> bool {
+    true
+}
+
+/// The same for a stage that is read `reader` deep: where `deep` is said, the text of the call
+/// was read as much deeper as it is in saved searches.
+pub open spec fn gives_as_deep(
+    j: formal::Json,
+    names: Names,
+    one: Defined,
+    reader: nat,
+    deep: bool,
+) -> bool {
+    exists|depth: nat|
+        {
+            &&& #[trigger] depth_tried(depth)
+            &&& grants_nothing(names) || gives_defined(j, names, one, depth)
+            &&& deep ==> depth == reader + one.within
+        }
+}
+
+/// The same of that plan at its place.
+pub(in crate::cql) proof fn lemma_defined_placed(
+    j: formal::Json,
+    r: formal::Json,
+    names: Names,
+    one: Defined,
+    depth: nat,
+)
+    requires
+        gives_defined(j, names, one, depth),
+        forall|p: means::Plan| #[trigger] says_plan(r, p) ==> says_plan(j, p),
+    ensures
+        gives_defined(r, names, one, depth),
+{
+    let rows = choose|rows: Rows|
+        {
+            &&& #[trigger] rows_tried(rows)
+            &&& defined_says(one.query, one.call, depth, rows)
+            &&& gives_rows(j, names, rows)
+        };
+    reveal(table_of);
+    assert(gives_rows(r, names, rows));
+}
+
+/// What a reference to a file says: its name, and the columns that are read of it.
+pub open spec fn said_of_file(file: Text, columns: Seq<String>) -> Seq<(Text, formal::Json)> {
+    seq![("name"@, formal::Json::Str(file)), ("columns"@, each(columns))]
+}
+
+/// Whether a plan is a reference to a file, for these columns of it.
+pub open spec fn is_reference(j: formal::Json, file: Text, columns: Seq<String>) -> bool {
+    exists|plain: formal::Json|
+        {
+            &&& #[trigger] is_node(plain, "reference"@, said_of_file(file, columns))
+            &&& forall|p: means::Plan| #[trigger] says_plan(j, p) ==> says_plan(plain, p)
+        }
+}
+
+/// A reference to the plan of a table gives the rows of the table.
+pub(in crate::cql) proof fn lemma_read_by_name(
+    told: Told,
+    one: Defined,
+    name: Text,
+    of: Names,
+    r: formal::Json,
+)
+    requires
+        holds_told(told, of),
+        named_since(told, name, of),
+        refers(r, name),
+        told.query == one.query,
+        told.call == one.call,
+    ensures
+        gives_defined(r, of, one, told.depth),
+{
+    let k = choose|k: int|
+        told.names.plans.len() <= k < of.plans.len() && #[trigger] of.plans[k] == (name, told.plan);
+    let less = Names { plans: of.plans.take(k), ..of };
+    let more = Names { plans: of.plans.take(k + 1), ..of };
+    let may = |g: Ground, made: Table| holds_rows(g, told.rows, made);
+    assert forall|i: int| 0 <= i < told.names.plans.len() implies #[trigger] told.names.plans[i]
+        == less.plans[i] by {
+        assert(told.names.plans[i] == of.plans[i]);
+    }
+    assert(has_most(less, told.names));
+    lemma_more_names(told.plan, told.names, less, may);
+    assert(more.plans.last() == of.plans[k]);
+    assert forall|i: int| 0 <= i < less.plans.len() implies #[trigger] less.plans[i]
+        == more.plans[i] by {}
+    lemma_named_table(told.plan, r, name, less, more, may);
+    assert forall|i: int| 0 <= i < more.plans.len() implies #[trigger] more.plans[i]
+        == of.plans[i] by {}
+    lemma_more_names(r, more, of, may);
+    assert(rows_tried(told.rows));
 }
 
 /// A table stays what it is where more plans get a name.

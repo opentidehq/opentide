@@ -394,7 +394,7 @@ fn family_of(call: &Call) -> Family {
     ensures
         r == *call,
 )]
-fn cloned_call(call: &Call) -> Call {
+pub(in crate::cql) fn cloned_call(call: &Call) -> Call {
     call.clone()
 }
 

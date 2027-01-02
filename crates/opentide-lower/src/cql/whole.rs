@@ -21,8 +21,9 @@
 //! - that a search without an aggregate shows its newest 200 events: a filter alert takes them
 //!   all, and the module says so as a bound;
 //! - that an order is kept until a stage reads it: what is said of `sort()` and `top()` lets their
-//!   rows stand in any order, so a module that forgot the order of `sort(a)` before `head(1)`,
-//!   and gave any row, would meet this. The lowering makes such a `head()` a box;
+//!   rows stand in any order, so a module that forgot the order of `sort(a)` before
+//!   `accumulate()`, and went through the rows in any, would meet this. The lowering makes such
+//!   an `accumulate()` a box. `head()` and `tail()` read the time of a row, not its place;
 //! - which call a box is of: a box under any name meets any stage, so nothing says that the
 //!   answer that stands there is the one to the stage as it is written (`is_box`);
 //! - which fields a later stage reads (`read_later`, which no proof defines): a stage that makes

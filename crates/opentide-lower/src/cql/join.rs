@@ -37,10 +37,14 @@ pub(super) struct Table {
     /// `None` for a table of a call that is not lowered.
     pub columns: Option<Vec<String>>,
     pub at: ByteSpan,
-    /// Which text its `defineTable()` is in, as `Lowerer::base` tells them apart.
+    /// The text its `defineTable()` is in.
+    pub text: String,
+    /// Which text that is, as `Lowerer::base` tells them apart.
     pub base: usize,
-    /// Where the call stands in that text.
-    pub call: ByteSpan,
+    /// The call.
+    pub call: Call,
+    /// How deep that text was read.
+    pub depth: usize,
     /// What its plan gives, where it has one.
     #[cfg(verus_keep_ghost_body)]
     pub told: Ghost<Told>,
@@ -250,18 +254,7 @@ impl Lowerer<'_> {
         columns: Vec<String>,
         at: ByteSpan,
     ) -> Option<Plan> {
-        match self.table_named(file) {
-            Named::Table => {
-                let held = self.tables.get(file)?.columns.as_ref()?;
-                if !columns.iter().all(|c| held.contains(c)) {
-                    return None;
-                }
-                let rows = self.named_table(file)?;
-                Some(self.at(rows, at))
-            }
-            Named::File => Some(self.at(Plan::reference(file, columns), at)),
-            Named::Unclear => None,
-        }
+        self.rows_named(file, columns, at).map(|found| found.0)
     }
 
     /// The columns of a table that a stage takes all of: those of the query's
