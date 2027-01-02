@@ -614,6 +614,7 @@ impl<'q> Session<'q> {
             r.call() is None,
             r.large().len() == 0,
             r.follows() == profile,
+            r.source() == text@,
     )]
     pub fn new(profile: &'static Profile, text: &'q str) -> Self {
         Self {

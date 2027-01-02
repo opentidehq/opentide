@@ -2,9 +2,10 @@
 //!
 //! Where a key may be a list, a row is in a group for each of its values. The `STATS` of the
 //! same fields ([`Lower::split_stats`]) gives the groups, and each row takes those whose keys
-//! are among its own.
+//! are among its own. Where no key is a list, a row is in one group, and `Lower::inline_window`
+//! (`stats`) writes a window instead: what it owes is in `esql::inline_proof`.
 //!
-//! Verus: pending #5242
+//! Verus: proved in #5242
 #[cfg(verus_keep_ghost)]
 mod composed;
 #[cfg(verus_keep_ghost)]
@@ -12,7 +13,7 @@ mod found;
 #[cfg(verus_keep_ghost)]
 mod given;
 #[cfg(verus_keep_ghost)]
-mod looked;
+pub(in crate::esql) mod looked;
 #[cfg(verus_keep_ghost)]
 mod written;
 
@@ -26,15 +27,31 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use super::super::columns_proof::flat_row;
+#[cfg(verus_keep_ghost)]
+use super::super::columns_proof::tidy;
+#[cfg(verus_keep_ghost)]
+use super::super::evaluated_proof::lemma_gives_more;
 use super::super::expr::{Column, Columns, Env, Lower, Stands};
 #[cfg(verus_keep_ghost)]
 use super::super::fits::{cols_of, extends};
+#[cfg(verus_keep_ghost)]
+use super::super::fits::{keeps, lemma_extends_refl, lemma_extends_trans};
+#[cfg(verus_keep_ghost)]
+use super::super::inline_proof::{
+    covers_window, inline_step, window_ready, window_rows_ok, window_said,
+};
 #[cfg(verus_keep_ghost)]
 use super::super::meaning;
 #[cfg(verus_keep_ghost)]
 use super::super::named_proof::{lemma_gives_once, only_table};
 #[cfg(verus_keep_ghost)]
+use super::super::sorted_proof::{Turns, turned};
+#[cfg(verus_keep_ghost)]
+use super::super::staged::lemma_read_less;
+#[cfg(verus_keep_ghost)]
 use super::super::staged::{How, gives, is_read, once_of, then};
+#[cfg(verus_keep_ghost)]
+use super::super::stages::single_keys;
 #[cfg(verus_keep_ghost)]
 use super::super::stages::{Flow, Told, inline_command, title, titles};
 #[cfg(verus_keep_ghost)]
@@ -42,10 +59,18 @@ use super::super::stats_over_proof::reads_alike;
 #[cfg(verus_keep_ghost)]
 use super::super::stats_proof::{stats_ready, stats_step};
 #[cfg(verus_keep_ghost)]
+use super::super::stats_whole::known_single;
+#[cfg(verus_keep_ghost)]
 use super::super::stats_whole::{covers_stats, quiet_keys, rows_ok};
+#[cfg(verus_keep_ghost)]
+use super::super::steps::{is_steady, lemma_tidy_more};
 #[cfg(verus_keep_ghost)]
 use super::super::value::doubled;
 use super::super::value::{Val, stored};
+#[cfg(verus_keep_ghost)]
+use super::super::windowed_proof::inline_cols;
+#[cfg(verus_keep_ghost)]
+use super::{all_named, kept_so};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Agg, Aggregate, Keys, Op, Plan, Predicate, Term, Via};
@@ -84,42 +109,278 @@ struct KeyOf {
     own: bool,
 }
 
+verus! {
+
+/// What [`Lower::inline_stats`] says of the plan it makes: `kept` are the fields that nothing
+/// shadows. Where it knows of each key that it holds no list (`one`), which it does of every
+/// column that is said to hold none, the plan gives what `inline_command` says of them
+/// ([`window_said`]).
+pub(in crate::esql) open spec fn inline_lowered(
+    before: Lower<'_>,
+    after: Lower<'_>,
+    input: Json,
+    of: Stats,
+    kept: Stats,
+    one: bool,
+    r: Option<Plan>,
+) -> bool {
+    &&& all_named(before.text@, of) ==> kept_so(before.text@, of, kept)
+    &&& all_named(before.text@, of) && before.aggs is None && !before.env.series
+        && kept.gives@.len() > 0 ==> {
+        &&& one || knows_lists(before, input, kept)
+        &&& one && single_keys(cols_of(before.env), kept.by@) ==> r is Some && window_said(
+            before,
+            after,
+            input,
+            kept,
+            r->0.formal(),
+        )
+    }
+}
+
+/// Whether a key may be a list as far as the lowering knows, or the proof asks of the query
+/// what does not hold.
+pub(in crate::esql) open spec fn knows_lists(l: Lower<'_>, input: Json, kept: Stats) -> bool {
+    known_single(cols_of(l.env), kept.by@) ==> forall|h: How|
+        !#[trigger] window_ready(h, l, input, kept)
+}
+
+/// What is asked of the plan below and of its rows is so where more plans have a name.
+proof fn lemma_ready_later(h: How, before: Lower<'_>, mid: Lower<'_>, input: Json, of: Stats)
+    requires
+        window_ready(h, before, input, of),
+        keeps(before, mid),
+    ensures
+        window_ready(How { t: h.t, named: mid.s.named() }, mid, input, of),
+{
+    let more = How { t: h.t, named: mid.s.named() };
+    let cols = cols_of(before.env);
+    assert(covers_stats(input, more, cols, of)) by {
+        reveal(covers_stats);
+        assert forall|p: means::Plan, w: World, at: Scope|
+            #![trigger table(w, p, at)]
+            says_plan(input, p) && is_read(more, w) implies (table(w, p, at) matches Ok(rows)
+            ==> rows_ok(h.t, cols, of, rows)) by {
+            lemma_read_less(h, more, w);
+        }
+    }
+    assert(covers_window(input, more, cols, of)) by {
+        reveal(covers_window);
+        assert forall|p: means::Plan, w: World, at: Scope|
+            #![trigger table(w, p, at)]
+            says_plan(input, p) && is_read(more, w) implies (table(w, p, at) matches Ok(rows)
+            ==> window_rows_ok(h.t, cols, of, rows)) by {
+            lemma_read_less(h, more, w);
+        }
+    }
+}
+
+/// What is said of a plan that is written after the keys were read is said of it from before.
+proof fn lemma_said_later(
+    before: Lower<'_>,
+    mid: Lower<'_>,
+    after: Lower<'_>,
+    input: Json,
+    of: Stats,
+    r: Json,
+)
+    requires
+        before.aggs is None,
+        keeps(before, mid),
+        window_said(mid, after, input, of, r),
+    ensures
+        window_said(before, after, input, of, r),
+{
+    let cols = cols_of(before.env);
+    assert forall|h: How, turns: Turns, may: spec_fn(Flow) -> bool|
+        #![trigger gives(input, h, cols, false, turned(turns, may))]
+        is_steady(before, turns) && gives(input, h, cols, false, turned(turns, may)) && tidy(
+            input,
+            h,
+            cols,
+        ) && window_ready(h, before, input, of) implies {
+        let more = How { t: h.t, named: after.s.named() };
+        &&& !after.env.series
+        &&& cols_of(after.env) == inline_cols(h.t, cols, of)
+        &&& gives(
+            r,
+            more,
+            cols_of(after.env),
+            false,
+            turned(turns, then(may, inline_step(h.t, of))),
+        )
+        &&& tidy(r, more, cols_of(after.env))
+    } by {
+        let late = How { t: h.t, named: mid.s.named() };
+        lemma_ready_later(h, before, mid, input, of);
+        lemma_gives_more(input, h, late, cols, false, turned(turns, may));
+        lemma_tidy_more(input, h, late, cols);
+        assert(is_steady(mid, turns));
+    }
+}
+
+/// No query that the proof speaks of has a key without a name.
+proof fn lemma_keys_titled(h: How, l: Lower<'_>, input: Json, of: Stats, k: int)
+    requires
+        0 <= k < of.by@.len(),
+        of.by@[k].name is Parameter,
+    ensures
+        !window_ready(h, l, input, of),
+{
+    if window_ready(h, l, input, of) {
+        assert(title(h.t, of.by@[k]) is Some);
+    }
+}
+
+} // verus!
+
+/// Whether none of the keys may be a list.
+#[verus_spec(r =>
+    ensures
+        r == forall|k: int| 0 <= k < keys@.len() ==> (#[trigger] keys@[k]).value.one,
+)]
+fn all_one(keys: &[KeyOf]) -> bool {
+    let mut k = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            k <= keys@.len(),
+            forall|n: int| 0 <= n < k ==> (#[trigger] keys@[n]).value.one,
+        decreases keys@.len() - k,
+    ))]
+    while k < keys.len() {
+        if !keys[k].value.one {
+            return false;
+        }
+        k += 1;
+    }
+    true
+}
+
+#[verus_verify]
 impl Lower<'_> {
     /// `INLINE STATS`, of the fields that nothing shadows.
+    #[expect(clippy::question_mark, reason = "the form that the proof reads")]
+    #[verus_spec(r =>
+        ensures
+            final(self).text@ == old(self).text@,
+            extends(*old(self), *final(self)),
+            old(self).aggs is None ==> final(self).aggs is None && final(self).carried == old(self).carried,
+            exists|kept: Stats, one: bool| #[trigger] inline_lowered(
+                *old(self), *final(self), plan.formal(), *stats, kept, one, r,
+            ),
+    )]
     pub(in crate::esql) fn inline_stats(
         &mut self,
         plan: Plan,
         stats: &Stats,
         at: ByteSpan,
     ) -> Option<Plan> {
+        proof! { broadcast use {lemma_extends_refl, lemma_extends_trans}; }
+        proof_decl! {
+            let ghost start = *self;
+            let ghost input = plan.formal();
+        }
+        let Some(kept) = self.unshadowed(stats) else {
+            proof! { assert(inline_lowered(start, *self, input, *stats, *stats, false, None)); }
+            return None;
+        };
         if self.env.series || self.aggs.is_some() {
+            proof! { assert(inline_lowered(start, *self, input, *stats, kept, false, None)); }
             return None;
         }
-        let kept = self.unshadowed(stats)?;
         if kept.by.len() != stats.by.len() || kept.gives.len() != stats.gives.len() {
             self.say_shadowed(stats, &kept);
         }
-        let keys = self.inline_keys(&kept.by)?;
-        if keys.iter().all(|key| key.value.one) {
-            return self.inline_window(plan, &kept, at);
+        proof_decl! { let ghost told = *self; }
+        let Some(keys) = self.inline_keys(&kept.by) else {
+            proof! {
+                let k = choose|k: int| 0 <= k < kept.by@.len() && (#[trigger] kept.by@[k]).name is Parameter;
+                assert forall|h: How| !#[trigger] window_ready(h, start, input, kept) by {
+                    lemma_keys_titled(h, start, input, kept, k);
+                }
+                assert(inline_lowered(start, *self, input, *stats, kept, false, None));
+            }
+            return None;
+        };
+        proof_decl! { let ghost mid = *self; }
+        if all_one(&keys) {
+            let r = self.inline_window(plan, &kept, at);
+            proof! {
+                assert(keeps(start, mid));
+                if r is Some {
+                    if kept.gives@.len() > 0 && single_keys(cols_of(start.env), kept.by@) {
+                        lemma_said_later(start, mid, *self, input, kept, r->0.formal());
+                    }
+                    assert(inline_lowered(start, *self, input, *stats, kept, true, r));
+                } else {
+                    if kept.gives@.len() > 0 && known_single(cols_of(start.env), kept.by@) {
+                        assert forall|h: How| !#[trigger] window_ready(h, start, input, kept) by {
+                            if window_ready(h, start, input, kept) {
+                                lemma_ready_later(h, start, mid, input, kept);
+                            }
+                        }
+                    }
+                    assert(inline_lowered(start, *self, input, *stats, kept, false, r));
+                }
+            }
+            return r;
         }
-        self.inline_lists(plan, &kept, keys, at)
+        proof! { assert(!known_single(cols_of(start.env), kept.by@)); }
+        let mut carried = Vec::new();
+        std::mem::swap(&mut self.carried, &mut carried);
+        let r = self.inline_lists(plan, &kept, keys, at);
+        std::mem::swap(&mut self.carried, &mut carried);
+        proof! { assert(inline_lowered(start, *self, input, *stats, kept, false, r)); }
+        r
     }
 
-    /// The keys, each read on the rows as they come.
+    /// The keys, each read on the rows as they come; `None` where one has no name.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+            r is None ==> exists|k: int| 0 <= k < by@.len() && (#[trigger] by@[k]).name is Parameter,
+            r matches Some(keys) ==> keys@.len() == by@.len() && (old(self).aggs is None
+                && known_single(cols_of(old(self).env), by@) ==> forall|k: int|
+                0 <= k < keys@.len() ==> (#[trigger] keys@[k]).value.one),
+    )]
     fn inline_keys(&mut self, by: &[Field]) -> Option<Vec<KeyOf>> {
-        let mut keys = Vec::new();
-        for field in by {
+        proof! { broadcast use {lemma_extends_refl, lemma_extends_trans}; }
+        proof_decl! { let ghost start = *self; }
+        let mut keys: Vec<KeyOf> = Vec::new();
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= by@.len(),
+                start == *old(self),
+                keeps(start, *self),
+                keys@.len() == i,
+                start.aggs is None && known_single(cols_of(start.env), by@) ==> forall|k: int|
+                    0 <= k < i ==> (#[trigger] keys@[k]).value.one,
+            decreases by@.len() - i,
+        ))]
+        while i < by.len() {
+            proof! { broadcast use {lemma_extends_refl, lemma_extends_trans}; }
+            let field = &by[i];
             let asked = self.asked(field)?;
             let own = match &field.value.says {
                 Says::Name(Some(name)) => {
-                    *name == asked.name && self.env.column(name).stored == stored(name)
+                    name.as_str() == asked.name.as_str()
+                        && self.env.column(name).stored.as_str() == stored(name).as_str()
                 }
                 _ => false,
             };
             let name = asked.name;
-            let value = self.value(&field.value, Stands::default());
+            let value = self.value(
+                &field.value,
+                Stands {
+                    choosing: false,
+                    several: false,
+                    under_not: false,
+                },
+            );
             keys.push(KeyOf { name, value, own });
+            i += 1;
         }
         Some(keys)
     }
@@ -135,6 +396,7 @@ impl Lower<'_> {
         ensures
             final(self).text@ == old(self).text@,
             extends(*old(self), *final(self)),
+            final(self).aggs is None,
             forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
                 #![trigger gives(plan.formal(), h, cols_of(old(self).env), series, may)]
                 r is Some && lists_ready(
