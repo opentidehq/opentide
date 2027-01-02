@@ -1218,7 +1218,7 @@ proof fn lemma_count_at(
             Err(stop) => Err::<Seq<Value>, Stop>(stop),
         };
     let order = choose|order: Seq<int>| #[trigger]
-        is_order(order, was.len()) && (!has.sorted || order == places(was.len())) && value(
+        is_order(order, was.len()) && (has.sorted ==> order == places(was.len())) && value(
             of_group(q, has, in_order_of(was, order)),
             e,
         )(v);
