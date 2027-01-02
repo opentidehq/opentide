@@ -5,13 +5,28 @@
 //! `asked`, `aggregated` and the small helpers are in `stats_made`, proved.
 
 use opentide_core::ByteSpan;
-use opentide_esql::reading::{Expr, Kind, Pipeline, Says, Stats};
+use opentide_esql::reading::{Expr, Pipeline, Says, Stats};
+use vstd::prelude::*;
 
 use super::expr::{Aggs, Column, Env, Lower, Rank, Stands, read_by};
+#[cfg(verus_keep_ghost)]
+use super::fits::{cols_of, extends};
+#[cfg(verus_keep_ghost)]
+use super::inline_proof::{window_ready, window_said};
 use super::sorted::end;
-use super::stats_made::{is_computed, is_name_or_constant};
+#[cfg(verus_keep_ghost)]
+use super::staged::How;
+#[cfg(verus_keep_ghost)]
+use super::stages::single_keys;
+use super::stats_made::{is_computed, is_folded, is_name_or_constant};
+#[cfg(verus_keep_ghost)]
+use super::stats_proof::stats_ready;
 use super::stats_whole::keyed;
+#[cfg(verus_keep_ghost)]
+use super::stats_whole::{known_single, quiet_keys};
 use super::value::{Ty, Val, stored};
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
 use crate::form::{
     Agg, Aggregate, Argument, Boxed, Constant, Frame, Keys, Op, Order, Plan, Predicate, Term, Why,
     copy, int,
@@ -379,7 +394,7 @@ impl Lower<'_> {
         if matches!(of.term.as_constant()?.0.kind, opentide_mir::Kind::List(_)) {
             return None;
         }
-        let real = || Term::call("cast", vec![of.term.again()]).with("to", "real");
+        let reals = || Term::call("cast", vec![of.term.again()]).with("to", "real");
         Some(match function {
             "count" => Val::one(self.made(Agg::Rows, here), Ty::Long),
             "count_distinct" => Val::one(Term::constant(Constant::Int(1)), Ty::Long),
@@ -389,7 +404,7 @@ impl Lower<'_> {
                 Val::one(Term::call("multiply", vec![rows, of.term.again()]), ty)
             }
             "min" | "max" => of.again(),
-            "avg" | "median" | "percentile" | "weighted_avg" => Val::one(real(), Ty::Double),
+            "avg" | "median" | "percentile" | "weighted_avg" => Val::one(reals(), Ty::Double),
             _ => return None,
         })
     }
@@ -485,54 +500,6 @@ impl Lower<'_> {
         Some(grouped)
     }
 
-    /// An `INLINE STATS` of which no key is a list: a row is in one group.
-    // unproved(pending #5242)
-    pub(super) fn inline_window(
-        &mut self,
-        plan: Plan,
-        stats: &Stats,
-        at: ByteSpan,
-    ) -> Option<Plan> {
-        let of = self.grouped(stats)?;
-        if of.aggs.is_empty() {
-            return None;
-        }
-        let place = self.s.place(at);
-        let via = self.s.via().to_vec();
-        // A key that is an expression is a column of the rows too.
-        let mut set = Vec::new();
-        for (name, key) in &of.keys {
-            if is_computed(name, key) {
-                set.push((stored(name), key.term.again()));
-            }
-        }
-        let computed = |name: &str| Term::field(&stored(name), None);
-        let plan = if set.is_empty() {
-            plan
-        } else {
-            plan.map(set).at(place, &via)
-        };
-        for (name, key) in &of.keys {
-            let column = Column::made(name, key.ty, key.one);
-            self.env.columns.insert(name.clone(), column);
-        }
-        let keys = of.keys.iter().map(|(name, _)| computed(name)).collect();
-        let keys = Keys::by(keys, MissingKey::Same);
-        let mut set = Vec::new();
-        for (name, value) in of.outputs {
-            self.env
-                .columns
-                .insert(name.clone(), Column::made(&name, value.ty, value.one));
-            set.push((stored(&name), value.term));
-        }
-        let plan = plan
-            .window(keys, Order::default(), Frame::All, of.aggs)
-            .at(place, &via)
-            .map(set)
-            .at(place, &via);
-        Some(plan)
-    }
-
     /// `x IN (FROM …)`: whether a value is in the one column of another query.
     // unproved(pending #5242)
     pub fn in_subquery(&mut self, left: Val, sub: &Pipeline) -> Predicate {
@@ -583,6 +550,102 @@ impl Lower<'_> {
     }
 }
 
+#[verus_verify]
+impl Lower<'_> {
+    /// An `INLINE STATS` of which no key is a list: a row is in one group.
+    ///
+    /// Where the meaning says that each key is single: the rows of `inline_command`, each with
+    /// what its groups give, in the order of the `SORT` before.
+    #[verus_spec(r =>
+        ensures
+            final(self).text@ == old(self).text@,
+            extends(*old(self), *final(self)),
+            old(self).aggs is None ==> final(self).aggs is None && final(self).carried == old(self).carried,
+            old(self).aggs is None && !old(self).env.series && stats.gives@.len() > 0 ==> {
+                &&& r is None && known_single(cols_of(old(self).env), stats.by@) ==> forall|h: How|
+                    !#[trigger] window_ready(h, *old(self), plan.formal(), *stats)
+                &&& r is Some && single_keys(cols_of(old(self).env), stats.by@) ==> window_said(
+                    *old(self), *final(self), plan.formal(), *stats, r->0.formal(),
+                )
+            },
+    )]
+    pub(super) fn inline_window(
+        &mut self,
+        plan: Plan,
+        stats: &Stats,
+        at: ByteSpan,
+    ) -> Option<Plan> {
+        if self.env.series || self.aggs.is_some() || !self.is_one_node(stats) {
+            proof! {
+                if self.aggs is None && !self.env.series {
+                    assert forall|h: How| !#[trigger] window_ready(h, *self, plan.formal(), *stats) by {
+                        if window_ready(h, *self, plan.formal(), *stats) {
+                            assert(h.t.text == self.text@);
+                            assert(stats_ready(h.t, cols_of(self.env), *stats));
+                            assert(quiet_keys(h.t, cols_of(self.env), *stats));
+                        }
+                    }
+                }
+            }
+            return self.window_otherwise(plan, stats, at);
+        }
+        self.one_window(plan, stats, at)
+    }
+
+    /// An `INLINE STATS` that is not one node over the rows as they are: an aggregate of it
+    /// names a computed key, or a name is taken twice. Nothing is claimed of what it gives.
+    /// No query that `window_ready` is said of comes here.
+    // unproved(pending #5242)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            final(self).text@ == old(self).text@,
+            extends(*old(self), *final(self)),
+            old(self).aggs is None ==> final(self).aggs is None,
+            final(self).carried == old(self).carried,
+    )]
+    fn window_otherwise(&mut self, plan: Plan, stats: &Stats, at: ByteSpan) -> Option<Plan> {
+        let of = self.grouped(stats)?;
+        if of.aggs.is_empty() {
+            return None;
+        }
+        let place = self.s.place(at);
+        let via = self.s.via().to_vec();
+        // A key that is an expression is a column of the rows too.
+        let mut set = Vec::new();
+        for (name, key) in &of.keys {
+            if is_computed(name, key) {
+                set.push((stored(name), key.term.again()));
+            }
+        }
+        let computed = |name: &str| Term::field(&stored(name), None);
+        let plan = if set.is_empty() {
+            plan
+        } else {
+            plan.map(set).at(place, &via)
+        };
+        for (name, key) in &of.keys {
+            let column = Column::made(name, key.ty, key.one);
+            self.env.columns.insert(name.clone(), column);
+        }
+        let keys = of.keys.iter().map(|(name, _)| computed(name)).collect();
+        let keys = Keys::by(keys, MissingKey::Same);
+        let mut set = Vec::new();
+        for (name, value) in of.outputs {
+            self.env
+                .columns
+                .insert(name.clone(), Column::made(&name, value.ty, value.one));
+            set.push((stored(&name), value.term));
+        }
+        let plan = plan
+            .window(keys, Order::default(), Frame::All, of.aggs)
+            .at(place, &via)
+            .map(set)
+            .at(place, &via);
+        Some(plan)
+    }
+}
+
 /// The aggregates under the names the query gives them, where each output is one
 /// of them and nothing more.
 fn direct(
@@ -610,28 +673,4 @@ fn direct(
         .zip(names)
         .map(|(agg, name)| agg.with("name", name.as_str()))
         .collect())
-}
-
-/// Whether a weight is a constant that the engine folds before it plans the `STATS`
-/// (`is_folded` of `stages`).
-// unproved(pending #5242)
-fn is_folded(of: &Expr) -> bool {
-    match &of.says {
-        Says::Null | Says::Bool(_) | Says::Number(_) | Says::Text(_) | Says::Interval(..) => true,
-        Says::List(items) => items.iter().all(|(_, item)| is_folded(item)),
-        Says::Minus(x) | Says::Cast(x, _) | Says::Not(x) | Says::IsNull(x, _) => is_folded(x),
-        Says::Chain(first, rest) => is_folded(first) && rest.iter().all(|(_, x)| is_folded(x)),
-        Says::Call(c) => {
-            !matches!(
-                c.name.as_str(),
-                "to_integer" | "to_long" | "to_ip" | "clamp"
-            ) && !matches!(c.kind, Kind::Aggregate)
-                && c.args.iter().all(is_folded)
-        }
-        Says::Compare(_, left, right) => is_folded(left) && is_folded(right),
-        Says::In(x, _, values) => is_folded(x) && values.iter().all(is_folded),
-        Says::Like(like) => is_folded(&like.of) && like.patterns.iter().all(is_folded),
-        Says::All(parts) | Says::Any(parts) => parts.iter().all(is_folded),
-        _ => false,
-    }
 }

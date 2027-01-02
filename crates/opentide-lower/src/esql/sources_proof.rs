@@ -21,8 +21,8 @@ use super::chained_proof::{fields_flat, lemma_cols_apart, lemma_eval_turned, sto
 use super::columns_proof::{
     apart, cols_stand, flat, flat_row, known_to, lemma_doubled_one, lemma_flat_reads,
     lemma_mark_begins, lemma_place_named, lemma_sort_own, lemma_unmarked_names,
-    lemma_unnamed_unmarked, lemma_unsorted_at, lemma_with_flat, lemma_with_unmarked, no_other,
-    row_stands, seen, stands_for, tidy, tidy_row, unmarked,
+    lemma_unnamed_unmarked, lemma_unsorted_at, lemma_with_flat, lemma_with_unmarked, marked,
+    no_other, row_stands, seen, stands_for, tidy, tidy_row, unmarked,
 };
 use super::evaluated_proof::{chained, cols_at, covers_eval, eval_given, eval_ok, eval_static};
 use super::expr::Lower;
@@ -203,7 +203,8 @@ proof fn lemma_filter_has<A>(of: Seq<A>, f: spec_fn(A) -> bool, n: A)
 /// What the documents of an index are: each field by its whole name, no object, and none
 /// with the name of the event's time or of a piece of metadata, which are no fields of a
 /// document (Elasticsearch refuses one named `_id` or `_index`; `@timestamp` is the time
-/// of the event).
+/// of the event). None begins as a column does that the module puts beside the query's for a
+/// while ([`marked`]).
 pub(super) open spec fn event_ok(v: Event) -> bool {
     &&& flat_row(v.fields)
     &&& forall|i: int|
@@ -212,7 +213,7 @@ pub(super) open spec fn event_ok(v: Event) -> bool {
             &&& name != doubled("@timestamp"@) && name != doubled("_id"@) && name != doubled(
                 "_index"@,
             )
-            &&& !"$lookup."@.is_prefix_of(name)
+            &&& !marked(name)
         }
 }
 
@@ -233,16 +234,25 @@ pub(super) open spec fn from_may(t: Told, of: Source) -> spec_fn(Flow) -> bool {
 proof fn lemma_own_names()
     ensures
         own("$time"@) && own("$arrived"@) && own("$id"@) && own("$source"@),
-        !sort_column("$time"@) && !sort_column("$id"@) && !sort_column("$source"@),
+        !super::sorted_proof::is_own("$time"@) && !super::sorted_proof::is_own("$id"@)
+            && !super::sorted_proof::is_own("$source"@),
         "$time"@ != "$arrived"@ && "$time"@ != "$id"@ && "$time"@ != "$source"@,
         "$id"@ != "$arrived"@ && "$id"@ != "$source"@ && "$source"@ != "$arrived"@,
         "@timestamp"@ != "_id"@ && "@timestamp"@ != "_index"@ && "_id"@ != "_index"@,
 {
-    letters!["$time" "$arrived" "$id" "$source" "$sort." "@timestamp" "_id" "_index"];
+    letters!["$time" "$arrived" "$id" "$source" "$sort." "$agg." "@timestamp" "_id" "_index"];
     assert("$time"@[1] == 't' && "$arrived"@[1] == 'a' && "$id"@[1] == 'i' && "$source"@[1] == 's');
     assert("$sort."@[1] == 's' && "$sort."@[3] == 'r' && "$source"@[3] == 'u');
     assert("@timestamp"@[0] == '@' && "_id"@[0] == '_' && "_index"@[0] == '_');
     assert("_id"@.len() == 3 && "_index"@.len() == 6);
+    assert("$agg."@[1] == 'a' && "$agg."@.len() == 5);
+    assert forall|s: Text| s.len() > 1 && s[1] != 'a' implies !#[trigger] "$agg."@.is_prefix_of(
+        s,
+    ) by {
+        if "$agg."@.is_prefix_of(s) {
+            assert(s[1] == "$agg."@[1]);
+        }
+    }
     if sort_column("$time"@) {
         assert("$time"@[1] == "$sort."@[1]);
     }
@@ -299,6 +309,15 @@ proof fn lemma_from_columns(of: Source, ecs: bool)
         lemma_doubled_one(a, b);
         lemma_sort_own(doubled(a));
         lemma_sort_own(doubled(b));
+    }
+    assert(apart(after)) by {
+        assert forall|name: Text| after.known.contains_key(name) implies (
+        #[trigger] after.known[name]).stored == doubled(name) || own(after.known[name].stored)
+            && !super::sorted_proof::is_own(after.known[name].stored) by {
+            if !asked.contains(name) {
+                assert(name == "@timestamp"@);
+            }
+        }
     }
 }
 
@@ -365,9 +384,7 @@ proof fn lemma_event_at(v: Event)
     lemma_with_flat(one, "$arrived"@, Value::Time(v.arrived));
     lemma_with_flat(two, "$id"@, Value::Str(v.id));
     lemma_with_flat(three, "$source"@, Value::Str(v.source));
-    assert forall|k: int| 0 <= k < base.len() implies !"$lookup."@.is_prefix_of(
-        (#[trigger] base[k]).0,
-    ) by {
+    assert forall|k: int| 0 <= k < base.len() implies !marked((#[trigger] base[k]).0) by {
         let i = choose|i: int| 0 <= i < v.fields.len() && #[trigger] v.fields[i] == base[k];
         assert(v.fields[i] == base[k]);
     }
@@ -459,10 +476,7 @@ proof fn lemma_event_row(t: Told, of: Source, ecs: bool, i: int)
     lemma_others(names);
     assert(unmarked(made)) by {
         lemma_unmarked_names();
-        assert forall|c: Text| "$lookup."@.is_prefix_of(c) implies #[trigger] value_at(
-            made,
-            c,
-        ) is Missing by {
+        assert forall|c: Text| marked(c) implies #[trigger] value_at(made, c) is Missing by {
             lemma_metadata_at(t, names, row, c);
             assert forall|n: Text| #[trigger] others(names).contains(n) implies c != doubled(
                 n,
@@ -868,7 +882,7 @@ proof fn lemma_empty_tidy()
 }
 
 /// The columns of nothing are stored apart.
-proof fn lemma_empty_apart()
+pub(super) proof fn lemma_empty_apart()
     ensures
         apart(closed(Map::empty())),
 {

@@ -44,7 +44,7 @@ use super::fits::{
 };
 use super::meaning::{self, Column, Columns, read, source_at, stored, value};
 use super::renamed_proof::lemma_put_at;
-use super::sorted_proof::{Turns, allowed, in_turn, sort_column, turn_values, turned, unsorted};
+use super::sorted_proof::{Turns, allowed, in_turn, is_own, turn_values, turned, unsorted};
 use super::sorts_proof::lemma_read_more;
 use super::staged::{How, gives, gives_so, is_read, singles, then};
 use super::stages::{
@@ -566,6 +566,12 @@ proof fn lemma_filled_apart(cols: Columns, names: Seq<Text>)
         apart(filled_columns(cols, names)),
 {
     let after = filled_columns(cols, names);
+    assert forall|name: Text| #[trigger] known_to(with_unknown(cols, names), name) implies known_to(
+        after,
+        name,
+    ) by {
+        lemma_filled_columns(cols, names, name);
+    }
     assert forall|name: Text| #[trigger] known_to(after, name) implies super::fits::named_type(
         with_unknown(cols, names),
         name,
@@ -575,7 +581,7 @@ proof fn lemma_filled_apart(cols: Columns, names: Seq<Text>)
     }
     assert forall|name: Text| after.known.contains_key(name) implies (
     #[trigger] after.known[name]).stored == doubled(name) || own(after.known[name].stored)
-        && !sort_column(after.known[name].stored) by {
+        && !is_own(after.known[name].stored) by {
         lemma_filled_columns(cols, names, name);
     }
     assert forall|a: Text, b: Text| #[trigger]
