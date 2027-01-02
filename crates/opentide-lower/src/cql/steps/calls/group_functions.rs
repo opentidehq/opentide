@@ -506,7 +506,7 @@ impl Lowerer<'_> {
         let Some(columns) = written else {
             return false;
         };
-        if columns.is_empty() || given(call, "field").is_none() {
+        if given(call, "field").is_none() {
             return false;
         }
         if latest_among(columns.as_slice()) && !events_by_time(&flow.cols) {
