@@ -23,16 +23,18 @@
 //!
 //! # Boxes
 //!
-//! What no page says is a box: any table may come after it ([`boxed`]). Whether a command is
-//! one is for the query to decide ([`is_box`]), never for the table that comes after.
+//! What no page says is a box: the table after it is what the engine answers when it is asked
+//! the text of the command over the table before it ([`boxed`]), and not any other. Whether a
+//! command is one is for the query to decide ([`is_box`]), never for the table that comes after.
 //!
 //! Only ghost code: a normal build has none of it.
+use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
 use opentide_s1ql::hunt::{Branch, Does, Hunt, Stage, Start, Unread, Within};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Env, Run, Tuple, is_order};
+use opentide_semantics::env::{Ask, Env, Reply, Run, Table as Tuples, Tuple, is_order};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::meaning::time_or_missing;
+use opentide_semantics::meaning::{columns_of, present_rows, time_or_missing};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::nodes::source;
 #[cfg(verus_keep_ghost)]
@@ -42,7 +44,7 @@ use opentide_semantics::words::{Clock, Dir, Place};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use super::super::meaning::Asked;
+use super::super::meaning::{Asked, source_at};
 #[cfg(verus_keep_ghost)]
 use crate::told::rows::stands;
 
@@ -214,9 +216,38 @@ pub open spec fn is_new(f: Flow) -> bool {
     &&& !f.clock
 }
 
-/// A box: any rows may come after it, in no order that is known.
-pub open spec fn boxed(after: Flow) -> bool {
-    is_new(after)
+/// Whether the rows of a module's table are those of this one.
+pub open spec fn holds_table(rows: Tuples, of: Flow) -> bool {
+    &&& rows.len() == of.rows.len()
+    &&& forall|i: int| 0 <= i < rows.len() ==> (#[trigger] rows[i]).row == of.rows[i].cols
+}
+
+/// Whether the engine is asked the text at this place of the query, over these tables.
+pub open spec fn asks(s: Hunted, at: ByteSpan, over: Seq<Flow>, a: Ask) -> bool {
+    &&& a.args == seq![Value::Str(source_at(s.query, at))]
+    &&& a.inputs.len() == over.len()
+    &&& forall|i: int| 0 <= i < over.len() ==> holds_table(#[trigger] a.inputs[i], over[i])
+}
+
+/// A box: the rows that the engine answers when it is asked the text at this place over these
+/// tables, in no order that is known.
+pub open spec fn boxed(s: Hunted, at: ByteSpan, over: Seq<Flow>, after: Flow) -> bool {
+    &&& is_new(after)
+    &&& exists|a: Ask| #[trigger]
+        asks(s, at, over, a) && ((s.env.boxes)(a) matches Reply::Gives(v) && after.rows
+            == present_rows(v).map_values(
+            |r: Value| Row { cols: columns_of(r), rank: Seq::empty() },
+        ))
+}
+
+/// The tables that the box of a source is asked over: the events, but for a `datasource`, which
+/// reads none.
+pub open spec fn read_by(s: Hunted, of: Unread) -> Seq<Flow> {
+    if of.name@ == "datasource"@ {
+        Seq::empty()
+    } else {
+        seq![of_events(s)]
+    }
 }
 
 /// Whether a command is a box after this table, which the query alone decides: what is known
@@ -304,9 +335,9 @@ pub open spec fn start(s: Hunted, of: Start, after: Flow) -> bool
                 true,
                 of_events(s),
             ),
-        Start::Table(name, _, columns) => combine::dataset(s, name@, columns@, after),
+        Start::Table(name, at, columns) => combine::dataset(s, name@, at, columns@, after),
         Start::Join(join) => if combine::join_is_box(join) {
-            boxed(after)
+            boxed(s, join.at, seq![of_events(s)], after)
         } else {
             exists|subs: Seq<Flow>| #[trigger]
                 some_tables(subs) && all_given(s, join.queries@, subs) && combine::joined(
@@ -316,8 +347,8 @@ pub open spec fn start(s: Hunted, of: Start, after: Flow) -> bool
                     after,
                 )
         },
-        Start::Union(_, queries) => if queries@.len() == 0 {
-            boxed(after)
+        Start::Union(at, queries) => if queries@.len() == 0 {
+            boxed(s, at, seq![of_events(s)], after)
         } else {
             exists|subs: Seq<Flow>| #[trigger]
                 some_tables(subs) && all_given(s, queries@, subs) && combine::united(
@@ -327,7 +358,7 @@ pub open spec fn start(s: Hunted, of: Start, after: Flow) -> bool
                     after,
                 )
         },
-        Start::Unread(..) => boxed(after),
+        Start::Unread(what, at) => boxed(s, at, read_by(s, what), after),
     }
 }
 
@@ -337,7 +368,7 @@ pub open spec fn command(s: Hunted, of: Stage, before: Flow, after: Flow) -> boo
     decreases of, 3nat,
 {
     if is_box(of, before) {
-        boxed(after)
+        boxed(s, of.at, seq![before], after)
     } else {
         exists|found: Seq<Value>, wide: Flow| #[trigger]
             some_values(found) && #[trigger] a_table(wide) && all_found(s, of.within@, found)
@@ -366,8 +397,8 @@ pub open spec fn does(s: Hunted, of: Does, found: Seq<Value>, wide: Flow, after:
         Does::Unlimited => after == wide,
         Does::Parse(text, pieces) => rows::parsed(s, text, pieces@, found, wide, after),
         Does::Lookup(lookup) => combine::looked_up(s, lookup, found, wide, after),
-        // Each is a box.
-        Does::Save(_) | Does::Unread(_) => boxed(after),
+        // Each is a box ([`is_box`]).
+        Does::Save(_) | Does::Unread(_) => false,
     }
 }
 
@@ -406,23 +437,53 @@ pub open spec fn limits(of: Stage) -> bool {
     }
 }
 
+/// Whether a command may give more rows than it takes: an `expand` gives one for each element.
+pub open spec fn spreads(of: Stage) -> bool {
+    of.does matches Does::Let(_, expand) && expand@.len() > 0
+}
+
+/// Whether an `expand` comes after a command that says how many rows there are.
+pub open spec fn spreads_late(of: Hunt) -> bool {
+    exists|i: int, j: int|
+        0 <= i < j < of.stages@.len() && limits(#[trigger] of.stages@[i]) && spreads(
+            #[trigger] of.stages@[j],
+        )
+}
+
+/// The most rows that a query gives: the first 1,000 where it does not say how many, and never
+/// more than 100,000 ("PowerQuery results are limited to 100,000 rows"). Each `limit`, `group` and
+/// `top` keeps to that itself, so that it is asked only of an `expand` after one.
+pub open spec fn most_rows(of: Hunt) -> Option<nat> {
+    if !says_how_many(of) {
+        Some(1_000)
+    } else if spreads_late(of) {
+        Some(100_000)
+    } else {
+        None
+    }
+}
+
 /// Whether a query is inside of so many that none of it is said.
 pub open spec fn is_nested(of: Hunt) -> bool {
     of.start matches Start::Unread(Unread { name, .. }, _) && name@ == "nesting"@
 }
 
-/// Whether a whole query may give `after`. `whole` is a subquery of `in`, which the 1,000 rows
-/// do not hold for.
+/// Whether a whole query may give `after`. `whole` is a subquery of `in`, which [`most_rows`]
+/// does not hold for, nor does it after `nolimit`.
 pub open spec fn pipeline(s: Hunted, of: Hunt, whole: bool, after: Flow) -> bool
     decreases of, 3nat,
 {
     if is_nested(of) {
-        boxed(after)
-    } else if whole || s.nolimit || says_how_many(of) {
+        boxed(s, of.at, Seq::empty(), after)
+    } else if whole || s.nolimit || most_rows(of) is None {
         run(s, of, of.stages@.len(), after)
     } else {
         exists|all: Flow| #[trigger]
-            a_table(all) && run(s, of, of.stages@.len(), all) && first_rows(all, 1_000, after)
+            a_table(all) && run(s, of, of.stages@.len(), all) && first_rows(
+                all,
+                most_rows(of)->0,
+                after,
+            )
     }
 }
 

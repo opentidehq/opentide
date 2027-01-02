@@ -8,7 +8,7 @@
 use opentide_core::ByteSpan;
 
 use crate::esql::value::stored;
-use crate::form::{Constant, Op, Predicate, Term};
+use crate::form::{Constant, Op, Plan, Predicate, Term};
 use crate::words::{Case, Truth};
 
 use super::elements::ELEMENTS;
@@ -93,23 +93,9 @@ impl Lowerer<'_> {
             return false;
         }
 
-        let read = self.read(&field, &flow.cols, at).0;
-        let parsed = Term::call("parse_json", vec![read]).with("on_fail", "missing");
-        let parsed = self.at(parsed, at);
-        // The fields of an array are `[0].b` and so on, names that are not read here. A
-        // column of a list of one would read as its element, so a text stands for it.
-        let array = self.is_array(parsed.again(), at);
-        let instead = self.at(Term::text("array"), at);
-        let object = Term::choose(vec![(array, instead)], Some(parsed));
-        let object = self.at(object, at);
-        self.node(flow, at, |plan| plan.map(vec![(OBJECT.to_owned(), object)]));
-        // What is not JSON may drop the event.
-        let read = self.at(Term::field(OBJECT, None), at);
-        let there = self.at(Predicate::present(read), at);
-        let any = self.at(Predicate::literal(Truth::True), at);
-        let passes = Predicate::open(&self.profile.unknown("json_invalid"), any, there);
-        let passes = self.at(passes, at);
-        self.node(flow, at, |plan| plan.filter(passes));
+        let input = std::mem::replace(&mut flow.plan, Plan::named(""));
+        let put = self.object_put(input, &field, &flow.cols, at);
+        flow.plan = self.object_pass(put, at);
         let mut set = Vec::new();
         for (name, paths) in &names {
             let old = self.read(name, &flow.cols, at).0;
@@ -125,7 +111,8 @@ impl Lowerer<'_> {
         if !set.is_empty() {
             self.node(flow, at, |plan| plan.map(set));
         }
-        self.node(flow, at, |plan| plan.without(vec![OBJECT.to_owned()]));
+        let input = std::mem::replace(&mut flow.plan, Plan::named(""));
+        flow.plan = self.object_gone(input, at);
         for (name, _) in &names {
             flow.cols.set(name, name == "@timestamp");
         }

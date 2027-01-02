@@ -14,7 +14,13 @@ use crate::reading::Part;
 mod calls;
 mod combine;
 mod context;
+#[cfg(verus_keep_ghost)]
+mod kinds;
+#[cfg(verus_keep_ghost)]
+pub(crate) use kinds::around_of;
 mod read;
+#[doc(hidden)]
+pub mod seen_to;
 #[cfg(test)]
 mod tests;
 
@@ -369,7 +375,7 @@ pub struct Join {
     pub at: ByteSpan,
     /// Which rows without a match stay.
     pub keeps: Keeps,
-    /// Whether a row takes every match (`sql`) or the first.
+    /// Whether a row takes every match (`sql`) or the first. Without keys it takes the first.
     pub every: bool,
     /// Its queries.
     pub queries: Vec<Branch>,
