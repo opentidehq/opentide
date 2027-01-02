@@ -8,11 +8,13 @@ use opentide_semantics::env::{Scope, Stop, Table, Tuple, is_order};
 use opentide_semantics::json::Json;
 use opentide_semantics::meaning::{World, table};
 use opentide_semantics::module as means;
-use opentide_semantics::value::{Record, Text, Value, column, one, over, value_at, with};
+use opentide_semantics::value::{
+    Record, Text, Value, column, holds, one, over, place, value_at, with,
+};
 use vstd::prelude::*;
 
 use super::chained_proof::{lemma_some_order, lemma_with_at};
-use super::columns_proof::{apart, lemma_flat_reads, lemma_unsorted_at, tidy_row};
+use super::columns_proof::{apart, lemma_flat_reads, lemma_unsorted_at, tidy, tidy_row};
 use super::fits::cols_of;
 use super::meaning::Columns;
 use super::meant_proof::{lemma_run, run_so, walks};
@@ -20,7 +22,7 @@ use super::queried_found::{column_values, value_cell};
 use super::queried_proof::found_under;
 use super::queried_told::{reads_field, rows_at};
 use super::several_proof::{Run, is_led, lemma_part_given, part_of, ran, run_ready};
-use super::sorted_proof::in_turn;
+use super::sorted_proof::{in_turn, turned};
 use super::staged::{
     How, gives, gives_so, is_read, is_table, lemma_read_less, once_of, once_place, with_left,
 };
@@ -192,8 +194,27 @@ proof fn lemma_cut_rows(
         reveal_with_fuel(over, 2);
         assert(out[i].row == with(stays, "value"@, v));
         lemma_with_at(stays, "value"@, v, "value"@);
+        lemma_with_holds(stays, "value"@, v);
         lemma_there(out[i].row, "value"@, v);
         super::compared_proof::lemma_one_twice(value_at(row, stored));
+    }
+}
+
+/// A row with a column set has it.
+proof fn lemma_with_holds(row: Record, name: Text, v: Value)
+    ensures
+        holds(with(row, name, v), name),
+    decreases row.len(),
+{
+    reveal_with_fuel(with, 2);
+    reveal_with_fuel(place, 2);
+    if row.len() > 0 {
+        lemma_with_holds(row.drop_last(), name, v);
+    }
+    let made = with(row, name, v);
+    assert(made.len() > 0);
+    if made.last().0 != name {
+        assert(made.drop_last() =~= with(row.drop_last(), name, v));
     }
 }
 
@@ -201,7 +222,7 @@ proof fn lemma_cut_rows(
 proof fn lemma_there(row: Record, name: Text, v: Value)
     requires
         value_at(row, name) == v,
-        opentide_semantics::value::holds(row, name),
+        holds(row, name),
     ensures
         column(Value::Map(row), name) == v,
 {
@@ -272,6 +293,7 @@ pub(super) proof fn lemma_column_meant(
     assert forall|k: int| 0 <= k < before.len() implies super::columns_proof::flat_row(
         (#[trigger] before[k]).row,
     ) by {
+        reveal(tidy);
         assert(tidy_row(cols, before[k].row));
     }
     lemma_cut_rows(h.named[i].1, run.r, set, stored, p, near, at, before);
@@ -285,6 +307,10 @@ pub(super) proof fn lemma_column_meant(
         run.been,
         n,
     );
+    let f = Flow { cols, rows: before, series: part.series };
+    assert(part.may == turned(run.pipe.turns(), led));
+    assert((part.may)(f));
+    assert(got == Flow { rows: in_turn(f.rows, found), ..f });
     assert(led(got));
     let start = source_start(run.first, None, sub);
     assert(super::steps::begins(own, start, run.been) == super::sources_proof::from_may(
@@ -296,6 +322,9 @@ pub(super) proof fn lemma_column_meant(
     }
     assert(walks(run.first, start, sub, run.been, n, own, cut));
     lemma_run(run.first, sub, run.been, own, cols, cut, n, got);
+    assert(apart(cols)) by {
+        reveal(tidy);
+    }
     lemma_same_column(cols, name, before, rows, found);
     let values = got.rows.map_values(|r: Tuple| one(value_at(r.row, got.cols.known[name].stored)));
     assert(values =~= column_of(got.rows, stored));
@@ -325,7 +354,8 @@ proof fn lemma_same_column(cols: Columns, name: Text, before: Table, cut: Table,
     let (had, values) = (column_of(in_turn(before, found), stored), column_values(cut));
     super::columns_proof::lemma_stored_kinds(cols, name);
     assert(had =~= crate::told::orders::turned(values, found)) by {
-        assert forall|k: int| 0 <= k < found.len() implies had[k] == values[found[k]] by {
+        assert forall|k: int| 0 <= k < found.len() implies #[trigger] had[k]
+            == values[found[k]] by {
             crate::told::lemma_is_order(found, before.len());
             assert(0 <= found[k] < before.len());
             lemma_unsorted_at(before[found[k]].row, stored);

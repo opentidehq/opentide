@@ -11,7 +11,7 @@ use opentide_semantics::value::{Text, Value};
 use vstd::prelude::*;
 
 use super::expr::Lower;
-use super::fits::{cols_of, finds_in, no_query};
+use super::fits::{cols_of, extends, finds_in, no_query};
 use super::meaning::one_column;
 use super::queried_found::{column_values, is_findings, lemma_finds, not_nested};
 use super::queried_proof::{found_under, has_table, is_found, reads_found};
@@ -22,6 +22,7 @@ use super::steps::is_begun;
 use crate::form::{Term, Value as _};
 use crate::made::nodes::is_node;
 use crate::made::{each, each_pair, says_plan, says_term};
+use crate::session::is_named;
 
 verus! {
 
@@ -85,6 +86,17 @@ pub(super) open spec fn makes_both(before: Lower<'_>, after: Lower<'_>, sub: Pip
             &&& run.first.text@ == before.text@
             &&& run.first.s == before.s
         }
+}
+
+/// Whether the lowering has made the two plans of a query in parentheses, unless it had them,
+/// behind what the value that is looked for may have named.
+pub(super) open spec fn has_found(before: Lower<'_>, after: Lower<'_>, sub: Pipeline) -> bool {
+    exists|mid: Lower<'_>| extends(before, mid) && #[trigger] found_by(mid, after, sub)
+}
+
+/// The same right before they are made.
+pub(super) open spec fn found_by(before: Lower<'_>, after: Lower<'_>, sub: Pipeline) -> bool {
+    !is_named(before.s.named(), found_under(sub.at, false)) ==> makes_both(before, after, sub)
 }
 
 /// Whether the column of a query in parentheses is what the plan of its rows has. Both plans

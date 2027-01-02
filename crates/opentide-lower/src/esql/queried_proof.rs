@@ -1092,4 +1092,23 @@ proof fn lemma_said_queried(q: Asked, of: Expr, stands: Stands)
     }
 }
 
+/// A value reads the same under a `NOT`.
+pub(super) proof fn lemma_same_stands(l: Lower<'_>, r: Val, of: Expr, stands: Stands, whole: Stands)
+    requires
+        gives_expr(l, r, of, stands),
+        whole.choosing == stands.choosing,
+        whole.several == stands.several,
+    ensures
+        gives_expr(l, r, of, whole),
+{
+    hide(covered);
+    hide(steady);
+    hide(fits);
+    hide(meaning::value);
+    hide(stays_worth);
+    assert forall|q: Asked| steady(q, whole, of) implies #[trigger] steady(q, stands, of) by {
+        super::condition_proof::lemma_steady(q, whole, stands, of);
+    }
+}
+
 } // verus!

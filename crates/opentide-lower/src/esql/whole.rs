@@ -962,6 +962,8 @@ pub(super) proof fn lemma_answers_meant(
     hide(begins);
     hide(source_start);
     hide(super::meant_proof::query_so);
+    hide(has_been);
+    hide(has_grown);
     hide(is_ordered);
     hide(is_begun);
     hide(pinned);

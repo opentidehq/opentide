@@ -32,10 +32,10 @@ use super::fits::{cols_of, keeps, known_of, proved, truth_of};
 use super::queried_found::{are_findings, is_findings, lemma_reads_single, lemma_says_none};
 #[cfg(verus_keep_ghost)]
 use super::queried_proof::{
-    found_under, lemma_some, lemma_truth_queried, picked, reads, says_more,
+    found_under, lemma_same_stands, lemma_some, lemma_truth_queried, picked, reads, says_more,
 };
 #[cfg(verus_keep_ghost)]
-use super::queried_told::{both_at, makes_both, reads_field, rows_at};
+use super::queried_told::{both_at, found_by, has_found, makes_both, reads_field, rows_at};
 #[cfg(verus_keep_ghost)]
 use super::several_proof::{Run, is_led, ran};
 #[cfg(verus_keep_ghost)]
@@ -125,12 +125,11 @@ impl Lower<'_> {
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
-            !is_named(old(self).s.named(), found_under(sub.at, false)) ==> makes_both(
-                *old(self), *final(self), *sub,
-            ),
-            forall|of: Expr|
+            has_found(*old(self), *final(self), *sub),
+            forall|of: Expr, whole: Stands|
                 (of.says matches opentide_esql::reading::Says::InQuery(x, n, s) && *x == *left && n == negated && *s == *sub)
-                    && proved(of) ==> #[trigger] truth_of(*old(self), r, of, stands),
+                    && proved(of) && whole.choosing == stands.choosing && whole.several == stands.several
+                    ==> #[trigger] truth_of(*old(self), r, of, whole),
     )]
     pub(super) fn in_queried(
         &mut self,
@@ -141,7 +140,9 @@ impl Lower<'_> {
     ) -> Predicate {
         proof_decl! { let ghost before = *self; }
         let value = self.value(left, stands);
+        proof_decl! { let ghost mid = *self; }
         self.find(sub);
+        proof! { assert(found_by(mid, *self, *sub)); }
         let name = found_name(sub.at, false);
         let found = Plan::named(&name);
         proof_decl! { let ghost (given, node) = (value, found.formal()); }
@@ -173,12 +174,14 @@ impl Lower<'_> {
             assert(both =~= seq![has_null, null]);
             assert(either =~= seq![is_in, or_null]);
             assert(every =~= seq![has_row, any]);
-            assert forall|of: Expr|
+            assert forall|of: Expr, as_whole: Stands|
                 (of.says matches opentide_esql::reading::Says::InQuery(x, n, s) && *x == *left && n == negated && *s == *sub)
-                    && proved(of) implies #[trigger] truth_of(before, r, of, stands) by {
+                    && proved(of) && as_whole.choosing == stands.choosing && as_whole.several == stands.several
+                implies #[trigger] truth_of(before, r, of, as_whole) by {
+                lemma_same_stands(before, given, *left, stands, as_whole);
                 lemma_truth_queried(
                     before, r, whole, every, any, either, or_null, both, asked, those, given, node,
-                    of, *left, negated, *sub, stands,
+                    of, *left, negated, *sub, as_whole,
                 );
             }
         }
@@ -226,7 +229,9 @@ impl Lower<'_> {
             ty: Ty::Unknown,
             one: false,
         };
-        let of = single(value.again());
+        let again = value.again();
+        proof_decl! { let ghost (first_field, field) = (again.term, value.term); }
+        let of = single(again);
         proof_decl! { let ghost alone = of; }
         let had = Predicate::present(of);
         proof_decl! { let ghost there = had; }
@@ -244,8 +249,8 @@ impl Lower<'_> {
         proof_decl! { let ghost node = found.formal(); }
         let _ = self.s.plan(&name, found, true);
         proof! {
-            lemma_reads_single(value.term, alone);
-            lemma_reads_single(value.term, read);
+            lemma_reads_single(first_field, alone);
+            lemma_reads_single(field, read);
             lemma_says_none(none, there, alone);
             assert(are_findings(three, read, none));
             assert(stats_node(node, input, Seq::empty(), false, three));
@@ -283,17 +288,26 @@ impl Lower<'_> {
     }
 }
 
+verus! {
+
+/// Whether all the columns are of one name.
+spec fn only_name(columns: Columns, name: Text) -> bool {
+    known_of(columns.0@).dom() == set![name]
+}
+
+} // verus!
+
 /// The column, where every name is one.
 #[verus_spec(r =>
     ensures
-        forall|name: Text| #[trigger] known_of(columns.0@).dom() == set![name] ==> (r matches Some(column)
+        forall|name: Text| #[trigger] only_name(*columns, name) ==> (r matches Some(column)
             && known_of(columns.0@)[name].stored == column.stored@),
 )]
 fn only_one(columns: &Columns) -> Option<&Column> {
     proof! { reveal_with_fuel(known_of, 1); }
     if columns.0.is_empty() {
         proof! {
-            assert forall|name: Text| #[trigger] known_of(columns.0@).dom() == set![name] implies false by {
+            assert forall|name: Text| #[trigger] only_name(*columns, name) implies false by {
                 assert(set![name].contains(name));
             }
         }
@@ -312,7 +326,7 @@ fn only_one(columns: &Columns) -> Option<&Column> {
             proof! {
                 lemma_known_at(columns.0@, columns.0@[i as int].0@);
                 lemma_known_at(columns.0@, columns.0@[0].0@);
-                assert forall|name: Text| #[trigger] known_of(columns.0@).dom() == set![name] implies false by {
+                assert forall|name: Text| #[trigger] only_name(*columns, name) implies false by {
                     assert(set![name].contains(columns.0@[i as int].0@));
                     assert(set![name].contains(columns.0@[0].0@));
                 }
@@ -322,7 +336,7 @@ fn only_one(columns: &Columns) -> Option<&Column> {
         i += 1;
     }
     proof! {
-        assert forall|name: Text| #[trigger] known_of(columns.0@).dom() == set![name] implies known_of(columns.0@)[name].stored
+        assert forall|name: Text| #[trigger] only_name(*columns, name) implies known_of(columns.0@)[name].stored
             == columns.0@[0].1.stored@ by {
             assert(set![name].contains(columns.0@[0].0@));
         }
