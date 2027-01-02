@@ -6,14 +6,14 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
+use super::super::folds::lemma_group_node;
+#[cfg(verus_keep_ghost)]
 use crate::made::nodes::{
     is_node, lemma_aggregate_says, lemma_expand_says, lemma_map_says, lemma_values_says,
     says_aggregate, says_order,
 };
 #[cfg(verus_keep_ghost)]
 use crate::made::{says_plan, says_term, terms_say};
-#[cfg(verus_keep_ghost)]
-use super::super::folds::lemma_group_node;
 #[cfg(verus_keep_ghost)]
 use crate::told::plans::lemma_node;
 #[cfg(verus_keep_ghost)]
@@ -243,15 +243,7 @@ pub(in crate::cql) open spec fn sorted_plan(
     list: Text,
     order: formal::Json,
 ) -> bool {
-    p matches means::Plan::Group {
-        input,
-        names,
-        keys,
-        aggs,
-        max_groups,
-        on_empty,
-        ..
-    } && {
+    p matches means::Plan::Group { input, names, keys, aggs, max_groups, on_empty, .. } && {
         &&& names.len() == 0 && keys.terms.len() == 0 && max_groups is None
         &&& on_empty == Some(means::Choice::Set(OnEmpty::Row))
         &&& aggs.len() == 1

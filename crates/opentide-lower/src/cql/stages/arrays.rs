@@ -825,7 +825,8 @@ pub open spec fn sort_does(
     at: ByteSpan,
 ) -> spec_fn(Ground, Event, Event) -> bool {
     |g: Ground, x: Event, y: Event|
-        // Into another array that is fields, from one column, the old elements are lost.
+     // Into another array that is fields, from one column, the old elements are lost.
+
         if longer_than_read(cols, x, array, to) || to != array && cols.lists.contains(
             list_column(array),
         ) && (longer_than_read(cols, x, to, to) || behind_gap(cols, x, to)) {

@@ -69,6 +69,10 @@ impl Lowerer<'_> {
             exists|plan: formal::Json, order: formal::Json| #[trigger]
                 sorts_texts(plan, order, values.formal(), r.formal()),
     )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(clippy::too_many_lines, reason = "most of its lines are its proof")
+    )]
     pub(in crate::cql) fn sorted_texts(&mut self, values: Term, order: Dir, at: ByteSpan) -> Term {
         let string = placed::term(&self.s, Term::field(EACH, None), at);
         let string = Term::call("cast", vec![string]).with("to", "string");

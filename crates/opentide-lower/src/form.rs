@@ -1568,7 +1568,11 @@ impl Term {
         proof_decl! { let ghost given = params@; }
         let passed = pairs(params);
         proof_decl! { let ghost listed = json(passed); }
-        let r = object(vec![("scalar", plan.0), ("column", text(column)), ("params", passed)]);
+        let r = object(vec![
+            ("scalar", plan.0),
+            ("column", text(column)),
+            ("params", passed),
+        ]);
         proof! {
             assert(json(r)->Object_0 =~= seq![("scalar"@, plan.formal()), ("column"@, formal::Json::Str(column@)), ("params"@, listed)]);
             assert forall|x: means::Term| #[trigger] says_term(json(r), x) implies (
