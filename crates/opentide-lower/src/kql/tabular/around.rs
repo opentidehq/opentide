@@ -1561,7 +1561,7 @@ impl Kql<'_> {
             Ghost(types): Ghost<Seq<Type>>,
             Ghost(made): Ghost<Seq<(Term, Type)>>,
             Ghost(calls): Ghost<Seq<Made>>,
-                -> end: Ghost<Ending>
+                -> end: Ghost<Ending<'_>>
         requires
             s.is matches crate::kql::tree::Does::Summarize(some, _) && some@ == aggs,
             takes_around(keys, aggs),
