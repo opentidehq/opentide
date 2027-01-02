@@ -8,19 +8,34 @@ use opentide_semantics::env::{Env, Scope, Stop, taken};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::form;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::function::present;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::function::{call, function, type_name};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::json::{json_text, shown};
+use opentide_semantics::function::{position_of, some_missing};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::grammar::string_rest;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::json::{Json, escaped, json_text, member_texts, quoted, shown};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Text, Value, one};
+use opentide_semantics::number::int_value;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::text::fits;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Record, Text, Value, key, listed, one};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::written::lemma_quoted;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use crate::called::{lemma_arguments_give, lemma_call_gives, lemma_called, lemma_calls};
+use crate::called::{
+    bare, comes_out, lemma_arguments_give, lemma_bare, lemma_call_gives, lemma_call_worth,
+    lemma_called, lemma_calls, made_call, over_each,
+};
 #[cfg(verus_keep_ghost)]
 use crate::form::{Op, Predicate, Term, Unknown, Value as _};
 #[cfg(verus_keep_ghost)]
@@ -29,8 +44,8 @@ use crate::made::{Reads, call_json, cases_say, each, says as says_predicate, say
 use crate::told::either::lemma_is_coalesce;
 #[cfg(verus_keep_ghost)]
 use crate::told::{
-    child, gives, lemma_any_tells, lemma_get_named, lemma_known, lemma_tests_tell,
-    lemma_text_worth, one_meets, tells, tests, true_when, type_said, worth,
+    child, gives, lemma_any_tells, lemma_get_named, lemma_known, lemma_plain_gives,
+    lemma_tests_tell, lemma_text_worth, one_meets, tells, tests, true_when, type_said, worth,
 };
 #[cfg(verus_keep_ghost)]
 use crate::words::Case;
@@ -670,6 +685,353 @@ proof fn lemma_opens(e: Env, own: Map<Text, Text>, v: Value)
     } else {
         lemma_bracket(e, own, json_text(shown(v)));
     }
+}
+
+// ---- A key with a null
+/// What `entries` gives of a value: a map's keys as maps of one key.
+pub open spec fn entries_said(v: Value) -> Value {
+    match v {
+        Value::Map(r) => Value::List(r.map_values(|x: (Text, Value)| Value::Map(seq![x]))),
+        _ => Value::Missing,
+    }
+}
+
+/// `to_json` of an object of one member, a key with a null.
+pub open spec fn null_member(name: Text) -> Text {
+    seq!['{'] + quoted(name) + seq![':'] + "null"@ + seq!['}']
+}
+
+/// Whether an object has a key with a value that is written `null`.
+pub open spec fn key_null(above: Value, name: Text) -> bool {
+    above matches Value::Map(r) && exists|i: int|
+        0 <= i < r.len() && (#[trigger] r[i]).0 == name && json_text(shown(r[i].1)) == "null"@
+}
+
+/// The text of an object of one member.
+proof fn lemma_one_member(x: (Text, Value))
+    ensures
+        written_value(Value::Map(seq![x])) == Value::Str(
+            seq!['{'] + quoted(x.0) + seq![':'] + json_text(shown(x.1)) + seq!['}'],
+        ),
+{
+    let made = shown(Value::Map(seq![x]));
+    let items = made->Object_0;
+    assert(made is Object);
+    assert(items =~= seq![(x.0, shown(x.1))]);
+    let texts = member_texts(items);
+    assert(texts =~= seq![quoted(x.0) + seq![':'] + json_text(shown(x.1))]);
+    assert(opentide_semantics::text::joined(texts, seq![',']) == texts[0]) by {
+        reveal_with_fuel(opentide_semantics::text::joined, 2);
+    }
+    assert(json_text(made) =~= seq!['{'] + quoted(x.0) + seq![':'] + json_text(shown(x.1)) + seq![
+        '}',
+    ]);
+}
+
+/// A quoted text and what follows it say which text it is and what follows.
+proof fn lemma_quoted_apart(k: Text, a: Text, name: Text, b: Text)
+    requires
+        quoted(k) + a == quoted(name) + b,
+    ensures
+        k == name,
+        a == b,
+{
+    hide(escaped);
+    lemma_quoted(k, a);
+    lemma_quoted(name, b);
+    let body_k = k.map_values(|c: char| escaped(c)).flatten() + seq!['"'] + a;
+    let body_n = name.map_values(|c: char| escaped(c)).flatten() + seq!['"'] + b;
+    assert((seq!['"'] + body_k).drop_first() =~= body_k);
+    assert((seq!['"'] + body_n).drop_first() =~= body_n);
+    assert(body_k == body_n);
+}
+
+/// Two such texts are one where the key and what is written for the value are.
+proof fn lemma_member_alike(k: Text, value: Text, name: Text)
+    ensures
+        seq!['{'] + quoted(k) + seq![':'] + value + seq!['}'] == null_member(name) <==> k == name
+            && value == "null"@,
+{
+    hide(quoted);
+    let x = seq!['{'] + quoted(k) + seq![':'] + value + seq!['}'];
+    let y = null_member(name);
+    if x == y {
+        let a = seq![':'] + value + seq!['}'];
+        let b = seq![':'] + "null"@ + seq!['}'];
+        assert(x.drop_first() =~= quoted(k) + a);
+        assert(y.drop_first() =~= quoted(name) + b);
+        lemma_quoted_apart(k, a, name, b);
+        assert(a.drop_first().drop_last() =~= value);
+        assert(b.drop_first().drop_last() =~= "null"@);
+    }
+}
+
+/// `index_of` finds the text of a key with a null among the entries exactly where there
+/// is one, in an object whose members a whole number counts: `index_of` is `missing`
+/// beyond that.
+pub proof fn lemma_key_null(above: Value, name: Text)
+    requires
+        above matches Value::Map(r) ==> fits(r.len() as int),
+    ensures
+        position_of(
+            listed(over_each(entries_said(above), |x: Value| written_value(x))),
+            Value::Str(null_member(name)),
+            0,
+        ) is Missing <==> !key_null(above, name),
+{
+    let f = |x: Value| written_value(x);
+    let made = listed(over_each(entries_said(above), f));
+    let want = Value::Str(null_member(name));
+    match above {
+        Value::Map(r) => {
+            let items = r.map_values(|x: (Text, Value)| Value::Map(seq![x]));
+            let all = items.map_values(f);
+            assert(listed(Value::List(items)) == items);
+            assert forall|i: int| 0 <= i < all.len() implies !(#[trigger] all[i] is Missing) by {}
+            assert(present(all) =~= all) by {
+                lemma_none_missing(all);
+            }
+            assert(made == all);
+            lemma_position(made, want, 0);
+            assert forall|i: int| 0 <= i < r.len() implies (key(#[trigger] made[i]) == key(want)
+                <==> (r[i].0 == name && json_text(shown(r[i].1)) == "null"@)) by {
+                assert(made[i] == written_value(Value::Map(seq![r[i]])));
+                lemma_one_member(r[i]);
+                lemma_member_alike(r[i].0, json_text(shown(r[i].1)), name);
+            }
+            if key_null(above, name) {
+                let i = choose|i: int|
+                    0 <= i < r.len() && (#[trigger] r[i]).0 == name && json_text(shown(r[i].1))
+                        == "null"@;
+                assert(key(made[i]) == key(want));
+            }
+            if exists|i: int| 0 <= i < made.len() && key(#[trigger] made[i]) == key(want) {
+                let i = choose|i: int| 0 <= i < made.len() && key(#[trigger] made[i]) == key(want);
+                assert(r[i].0 == name);
+            }
+        },
+        _ => {
+            assert(made =~= seq![Value::Missing]);
+            reveal_with_fuel(position_of, 2);
+            assert(key(Value::Missing) != key(want));
+        },
+    }
+}
+
+proof fn lemma_none_missing(values: Seq<Value>)
+    requires
+        forall|i: int| 0 <= i < values.len() ==> !((#[trigger] values[i]) is Missing),
+    ensures
+        present(values) == values,
+    decreases values.len(),
+{
+    reveal(Seq::filter);
+    if values.len() > 0 {
+        let front = values.drop_last();
+        assert forall|i: int| 0 <= i < front.len() implies !((#[trigger] front[i]) is Missing) by {
+            assert(front[i] == values[i]);
+        }
+        lemma_none_missing(front);
+        assert(present(values) =~= values);
+    } else {
+        assert(present(values) =~= values);
+    }
+}
+
+/// `position_of` is `missing` exactly where no value from `i` on is the one looked for.
+proof fn lemma_position(items: Seq<Value>, v: Value, i: nat)
+    requires
+        fits(items.len() as int),
+    ensures
+        position_of(items, v, i) is Missing <==> forall|k: int|
+            i <= k < items.len() ==> key(#[trigger] items[k]) != key(v),
+    decreases items.len() - i,
+{
+    if i < items.len() {
+        lemma_position(items, v, i + 1);
+        assert(fits(i as int));
+        if key(items[i as int]) == key(v) {
+            assert(position_of(items, v, i) == int_value(i as int));
+        } else {
+            assert(position_of(items, v, i) == position_of(items, v, i + 1));
+        }
+    }
+}
+
+/// An element of a list function is worth the element.
+pub proof fn lemma_element_worth(w: World, r: Term, name: Text, at: Scope, v: Value)
+    requires
+        forall|x: means::Term| #[trigger]
+            says_term(r.formal(), x) ==> x == means::Term::Element(name),
+        at.elements.contains_key(name),
+        at.elements[name] == v,
+    ensures
+        worth(w, r, at, v),
+{
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(
+        w,
+        x,
+        at,
+        v,
+    ) by {
+        lemma_plain_gives(w, x, at, v);
+    }
+}
+
+/// `entries` as it is written.
+pub proof fn lemma_entries_made(r: Term, of: Term)
+    requires
+        r.formal() == call_json("entries"@, each(seq![of])),
+    ensures
+        made_call(r, means::Function::Entries, seq![of]),
+{
+    let args = each(seq![of]);
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (
+    x matches means::Term::Call(g, xs, false) && g == means::Function::Entries
+        && crate::made::terms_say(args, xs)) by {
+        lemma_calls("entries"@, args);
+        let deep = lemma_called(r.formal(), "entries"@, args, x);
+        let f = x->Call_0;
+        assert(crate::made::says_function(r.formal(), f)) by {
+            reveal(crate::made::says_function);
+        }
+        reveal(crate::made::says_function);
+        reveal(form::function_form);
+        reveal_strlit("entries");
+        reveal_strlit("call");
+        assert(f == means::Function::Entries);
+    }
+}
+
+/// `entries` is worth the keys of a map, each alone.
+pub proof fn lemma_entries_term(w: World, r: Term, of: Term, at: Scope, v: Value)
+    requires
+        r.formal() == call_json("entries"@, each(seq![of])),
+        worth(w, of, at, v),
+    ensures
+        worth(w, r, at, entries_said(v)),
+{
+    lemma_entries_made(r, of);
+    assert(comes_out(w.env, means::Function::Entries, seq![v], entries_said(v))) by {
+        assert forall|inner: spec_fn(int, Value) -> opentide_semantics::env::Fate<Value>|
+         #[trigger]
+            call(w.env, means::Function::Entries, seq![v], false, inner) == Ok::<Value, Stop>(
+                entries_said(v),
+            ) by {
+            reveal(call);
+            reveal(function);
+            assert(seq![v][0] == v);
+        }
+    }
+    lemma_call_worth(w, r, means::Function::Entries, seq![of], at, seq![v], entries_said(v));
+}
+
+/// `index_of` as it is written.
+proof fn lemma_index_made(r: Term, list: Term, what: Term)
+    requires
+        r.formal() == call_json("index_of"@, each(seq![list, what])),
+    ensures
+        made_call(r, means::Function::IndexOf, seq![list, what]),
+{
+    let args = each(seq![list, what]);
+    assert(bare("index_of"@) == Some(means::Function::IndexOf)) by {
+        reveal_strlit("index_of");
+        reveal_strlit("least");
+        reveal_strlit("slice");
+        reveal_strlit("list_sort");
+        reveal_strlit("list_distinct");
+        reveal_strlit("list_concat");
+        reveal_strlit("list_zip");
+        reveal_strlit("split");
+        reveal_strlit("join");
+        reveal_strlit("size");
+        reveal_strlit("list");
+        reveal_strlit("get");
+        reveal_strlit("concat");
+    }
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (
+    x matches means::Term::Call(g, xs, false) && g == means::Function::IndexOf
+        && crate::made::terms_say(args, xs)) by {
+        lemma_calls("index_of"@, args);
+        let deep = lemma_called(r.formal(), "index_of"@, args, x);
+        let f = x->Call_0;
+        assert(crate::made::says_function(r.formal(), f)) by {
+            reveal(crate::made::says_function);
+        }
+        lemma_bare("index_of"@, args, f);
+    }
+}
+
+proof fn lemma_index_comes(e: Env, v: Value, x: Value)
+    requires
+        !(v is Str),
+        x is Str,
+    ensures
+        comes_out(e, means::Function::IndexOf, seq![v, x], position_of(listed(v), x, 0)),
+{
+    hide(position_of);
+    if v is Missing {
+        lemma_missing_has_no_text(x);
+    }
+    let values = seq![v, x];
+    let u = position_of(listed(v), x, 0);
+    assert(v is Missing ==> some_missing(values) && u == Value::Missing) by {
+        assert(values[0] == v);
+    }
+    assert(!(v is Missing) ==> !some_missing(values)) by {
+        assert(values[0] == v && values[1] == x);
+    }
+    assert forall|inner: spec_fn(int, Value) -> opentide_semantics::env::Fate<Value>| #[trigger]
+        call(e, means::Function::IndexOf, values, false, inner) == Ok::<Value, Stop>(u) by {
+        reveal(call);
+        reveal(function);
+        assert(values[0] == v && values[1] == x);
+    }
+}
+
+proof fn lemma_missing_has_no_text(x: Value)
+    requires
+        x is Str,
+    ensures
+        position_of(listed(Value::Missing), x, 0) == Value::Missing,
+{
+    reveal_with_fuel(position_of, 2);
+    assert(listed(Value::Missing) =~= seq![Value::Missing]);
+    assert(key(Value::Missing) != key(x)) by {
+        reveal_with_fuel(key, 2);
+    }
+}
+
+/// `index_of` of a list is the first place of a value.
+pub proof fn lemma_index_term(
+    w: World,
+    r: Term,
+    list: Term,
+    what: Term,
+    at: Scope,
+    v: Value,
+    x: Value,
+)
+    requires
+        r.formal() == call_json("index_of"@, each(seq![list, what])),
+        worth(w, list, at, v),
+        worth(w, what, at, x),
+        !(v is Str),
+        x is Str,
+    ensures
+        worth(w, r, at, position_of(listed(v), x, 0)),
+{
+    lemma_index_made(r, list, what);
+    lemma_index_comes(w.env, v, x);
+    lemma_call_worth(
+        w,
+        r,
+        means::Function::IndexOf,
+        seq![list, what],
+        at,
+        seq![v, x],
+        position_of(listed(v), x, 0),
+    );
 }
 
 } // verus!

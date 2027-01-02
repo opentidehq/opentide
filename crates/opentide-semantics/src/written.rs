@@ -119,7 +119,7 @@ proof fn lemma_hex(n: int)
 }
 
 /// A string reads back, whatever follows it.
-proof fn lemma_quoted(s: Text, rest: Text)
+pub proof fn lemma_quoted(s: Text, rest: Text)
     ensures
         string_rest(s.map_values(|c: char| escaped(c)).flatten() + seq!['"'] + rest) == Some(
             (s, rest),
