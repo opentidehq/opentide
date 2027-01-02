@@ -437,7 +437,7 @@ pub(in crate::spl) proof fn check_ready(g: Ground, whole: Whole, of: Stage, tsta
 
 // ---- By the hour
 /// Whether a stage is `tstats count where index=main a=b by _time span=1h`, or that by `_time, h`.
-spec fn is_hourly(of: Stage, tstats: Tstats) -> bool {
+pub(in crate::spl) open spec fn is_hourly(of: Stage, tstats: Tstats) -> bool {
     &&& quiet(of) && filling(of) is None && spanning(of) == Some(seq!['1', 'h'])
     &&& !tstats.has_macro && !(tstats.source is Other) && is_one(source_of(tstats))
     &&& tstats.terms matches Some(search) && is_first(search)
@@ -446,13 +446,13 @@ spec fn is_hourly(of: Stage, tstats: Tstats) -> bool {
 }
 
 /// Whether the keys are `_time`, or `_time` and `h`.
-spec fn is_by_time(by: Seq<Text>) -> bool {
+pub(in crate::spl) open spec fn is_by_time(by: Seq<Text>) -> bool {
     by == seq!["_time"@] || by == seq!["_time"@, "h"@]
 }
 
 /// A stage with `span=1h` alone has such options.
 #[verifier::spinoff_prover]
-proof fn check_hour(of: Stage)
+pub(in crate::spl) proof fn check_hour(of: Stage)
     requires
         of.options@.len() == 1,
         !of.options@[0].joins,
@@ -514,7 +514,7 @@ proof fn lemma_told_hours(items: Seq<Item>, by: Seq<Text>)
 
 /// Something is said of it.
 #[verifier::spinoff_prover]
-proof fn check_told_hours(of: Stage, tstats: Tstats)
+pub(in crate::spl) proof fn check_told_hours(of: Stage, tstats: Tstats)
     requires
         is_hourly(of, tstats),
     ensures
@@ -573,7 +573,7 @@ proof fn lemma_hour_ready(s: Searched, by: Seq<Text>, asks: Seq<Asked>, rows: Se
 
 /// The run is within what it is proved for.
 #[verifier::spinoff_prover]
-proof fn check_hours_ready(g: Ground, whole: Whole, of: Stage, tstats: Tstats)
+pub(in crate::spl) proof fn check_hours_ready(g: Ground, whole: Whole, of: Stage, tstats: Tstats)
     requires
         is_hourly(of, tstats),
         g.run == its_run(),
