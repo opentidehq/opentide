@@ -837,7 +837,7 @@ impl Lowerer<'_> {
             parameter.at,
             "the value of a parameter is open, whatever it is called",
         );
-        let found = self.asked_parameter(&asked_name, at);
+        let found = self.asked_parameter(asked_name, at);
         proof_decl! { let ghost left = found; }
         proof! {
             lemma_plans_vendors(*self);

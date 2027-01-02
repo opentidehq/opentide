@@ -75,7 +75,12 @@ pub proof fn lemma_worth_planned(names: Names, query: Text, cols: Layout, t: Ter
     requires
         forall|g: Ground| #[trigger] (names.given)(g) ==> vendors(g),
         forall|q: Asked, w: World, s: Scope| #[trigger]
-            (Place { query, cols }).sees(q, w, s) && has_plans(w, names) ==> worth(w, t, s, says(q)),
+            (Place { query, cols }).sees(q, w, s) && has_plans(w, names) ==> worth(
+                w,
+                t,
+                s,
+                says(q),
+            ),
     ensures
         worth_there(names, query, cols, t, says),
 {
