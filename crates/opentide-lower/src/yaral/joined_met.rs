@@ -27,6 +27,7 @@ use super::headed::{is_own_name, names_stand_apart};
 use super::joined_fed::{joined_asked, lemma_joined_fed, lemma_joined_members};
 use super::joined_grouped::{lemma_joined_grouped, member_told};
 use super::laid_fits::is_single;
+use super::left_so::{counts_nothing, line_uncounted, part_uncounted};
 use super::lines::{Steps, are_lines};
 use super::lone_fed::{events_read, reads_text, rule_of_events, run_read, starts_fit};
 use super::lone_rule::{
@@ -34,16 +35,16 @@ use super::lone_rule::{
 };
 use super::meaning::asked::From;
 use super::meaning::fields::{field_value, looked, own_column, record, seen, steps_of};
-use super::meaning::{typing, value};
 use super::meaning::stages::conditions::{countable, may_lack};
 use super::meaning::stages::copies::groups_read;
 use super::meaning::stages::data::Source;
 use super::meaning::stages::events::{
-    Bound, Ctx as Pages, Held, Member, Picks, asked_at, asked_of, bind_lines, bind_rounds,
-    bind_ways, assigned, joined, ready, source_of,
+    Bound, Ctx as Pages, Held, Member, Picks, asked_at, asked_of, assigned, bind_lines,
+    bind_rounds, bind_ways, joined, ready, source_of,
 };
 use super::meaning::stages::groups::{Span, keeps, nanos, window_of};
 use super::meaning::stages::reads::{is_table, match_by, sides, variables};
+use super::meaning::{typing, value};
 use super::members::{lemma_variables_once, member_of, options_of};
 use super::ordinary::{
     Made as Lines, assigned_once, compared, is_choice, literal_compared, literal_lines,
@@ -166,6 +167,113 @@ proof fn lemma_sides_all(part: Part, p: spec_fn(Part) -> bool)
     }
 }
 
+/// Its line of `outcome` and its line of `condition` are, all through, what holds of each kind of
+/// part that they have.
+#[verifier::spinoff_prover]
+proof fn lemma_joined_said(
+    query: Query,
+    a: Path,
+    b: Path,
+    login: Path,
+    id: Path,
+    ip: Text,
+    o: spec_fn(Part) -> bool,
+    c: spec_fn(Part) -> bool,
+)
+    requires
+        is_joined_rule(query, a, b, login, id, ip),
+        forall|part: Part|
+            part.is is Compare || (part.is matches Kind::Call(call) && call.name@ == "count"@) || (
+            part.is matches Kind::Variable(x) && x@ == "n"@) || part.is == Kind::Field(id)
+                ==> #[trigger] o(part),
+        forall|part: Part|
+            part.is is And || part.is is Compare || part.is is Int || (
+            part.is matches Kind::Variable(x) && (x@ == a.of@ || x@ == b.of@ || x@ == "n"@))
+                ==> #[trigger] c(part),
+    ensures
+        says_all(query.outcome@[0], o),
+        says_all(query.condition@[0], c),
+{
+    let line = said(query.outcome@[0]);
+    assert(says_all(query.outcome@[0], o)) by {
+        if let Kind::Compare(named, _, of, _) = line.is {
+            if let Kind::Call(call) = of.is {
+                let arg = call.args@[0].value->0;
+                assert(children(arg).len() == 0);
+                lemma_all_of(arg, o);
+                assert(children(*of) =~= seq![arg]) by {
+                    reveal_with_fuel(values_of, 2);
+                }
+                lemma_all_of(*of, o);
+                assert(children(*named).len() == 0);
+                lemma_all_of(*named, o);
+                assert(children(line) =~= seq![*named, *of]);
+                lemma_all_of(line, o);
+            }
+        }
+    }
+    let all = said(query.condition@[0]);
+    assert(says_all(query.condition@[0], c)) by {
+        if let Kind::And(of) = all.is {
+            assert(children(of@[0]).len() == 0 && children(of@[1]).len() == 0);
+            lemma_all_of(of@[0], c);
+            lemma_all_of(of@[1], c);
+            if let Kind::Compare(left, _, right, _) = of@[2].is {
+                assert(children(*left).len() == 0 && children(*right).len() == 0);
+                lemma_sides_all(of@[2], c);
+            }
+            assert forall|i: int| 0 <= i < children(all).len() implies all_of(
+                #[trigger] children(all)[i],
+                c,
+            ) by {
+                assert(i == 0 || i == 1 || i == 2);
+            }
+            lemma_all_of(all, c);
+        }
+    }
+}
+
+/// No part of its `outcome` or its `condition` may be counted.
+#[verifier::spinoff_prover]
+proof fn lemma_joined_uncounted(query: Query, a: Path, b: Path, login: Path, id: Path, ip: Text)
+    requires
+        is_joined_rule(query, a, b, login, id, ip),
+        forall|x: Text| #[trigger] assigns(query, x) ==> x == ip,
+    ensures
+        counts_nothing(query),
+{
+    let p = |part: Part| part_uncounted(query, part);
+    assert(!assigns(query, a.of@) && !assigns(query, b.of@) && !assigns(query, "n"@));
+    assert(id.of@ == a.of@);
+    lemma_joined_said(query, a, b, login, id, ip, p, p);
+    assert forall|k: int| 0 <= k < query.outcome@.len() implies line_uncounted(
+        query,
+        #[trigger] query.outcome@[k],
+    ) by {
+        assert(k == 0);
+        assert forall|n: int|
+            0 <= n < preorder(said(query.outcome@[0])).len() implies part_uncounted(
+            query,
+            #[trigger] preorder(said(query.outcome@[0]))[n],
+        ) by {
+            assert(p(preorder(said(query.outcome@[0]))[n]));
+        }
+    }
+    assert forall|k: int| 0 <= k < query.condition@.len() implies line_uncounted(
+        query,
+        #[trigger] query.condition@[k],
+    ) by {
+        assert(k == 0);
+        assert forall|n: int|
+            0 <= n < preorder(said(query.condition@[0])).len() implies part_uncounted(
+            query,
+            #[trigger] preorder(said(query.condition@[0]))[n],
+        ) by {
+            assert(p(preorder(said(query.condition@[0]))[n]));
+        }
+    }
+}
+
 /// The rule reads plain fields alone, and none in its `condition`.
 #[verifier::spinoff_prover]
 proof fn lemma_joined_reads(query: Query, a: Path, b: Path, login: Path, id: Path, ip: Text)
@@ -187,24 +295,7 @@ proof fn lemma_joined_reads(query: Query, a: Path, b: Path, login: Path, id: Pat
         }
     }
     lemma_said_all(query.events@, p);
-    let line = said(query.outcome@[0]);
-    assert(says_all(query.outcome@[0], p)) by {
-        if let Kind::Compare(named, _, of, _) = line.is {
-            if let Kind::Call(call) = of.is {
-                let arg = call.args@[0].value->0;
-                assert(children(arg).len() == 0);
-                lemma_all_of(arg, p);
-                assert(children(*of) =~= seq![arg]) by {
-                    reveal_with_fuel(values_of, 2);
-                }
-                lemma_all_of(*of, p);
-                assert(children(*named).len() == 0);
-                lemma_all_of(*named, p);
-                assert(children(line) =~= seq![*named, *of]);
-                lemma_all_of(line, p);
-            }
-        }
-    }
+    lemma_joined_said(query, a, b, login, id, ip, p, q);
     assert forall|i: int| 0 <= i < query.outcome@.len() implies says_all(
         #[trigger] query.outcome@[i],
         p,
@@ -212,25 +303,6 @@ proof fn lemma_joined_reads(query: Query, a: Path, b: Path, login: Path, id: Pat
         assert(i == 0);
     }
     lemma_said_all(query.outcome@, p);
-    let all = said(query.condition@[0]);
-    assert(says_all(query.condition@[0], q)) by {
-        if let Kind::And(of) = all.is {
-            assert(children(of@[0]).len() == 0 && children(of@[1]).len() == 0);
-            lemma_all_of(of@[0], q);
-            lemma_all_of(of@[1], q);
-            if let Kind::Compare(left, _, right, _) = of@[2].is {
-                assert(children(*left).len() == 0 && children(*right).len() == 0);
-                lemma_sides_all(of@[2], q);
-            }
-            assert forall|i: int| 0 <= i < children(all).len() implies all_of(
-                #[trigger] children(all)[i],
-                q,
-            ) by {
-                assert(i == 0 || i == 1 || i == 2);
-            }
-            lemma_all_of(all, q);
-        }
-    }
     assert forall|i: int| 0 <= i < query.condition@.len() implies says_all(
         #[trigger] query.condition@[i],
         q,
@@ -331,6 +403,7 @@ pub(super) proof fn lemma_joined_rule(
         totals_alone(query),
         aggregates_alone(query),
         denies_none(query),
+        counts_nothing(query),
         in_turn(query.outcome@, 1),
         lines_covered(query.condition@),
         ends_there(query),
@@ -342,6 +415,11 @@ pub(super) proof fn lemma_joined_rule(
     let (x, y) = (a.of@, b.of@);
     lemma_joined_lines(query, a, b, login, id, ip);
     lemma_joined_reads(query, a, b, login, id, ip);
+    assert forall|v: Text| #[trigger] assigns(query, v) implies v == ip by {
+        let i = choose|i: int| #[trigger] defines(query, i, v);
+        assert(defines(query, i, v));
+    }
+    lemma_joined_uncounted(query, a, b, login, id, ip);
     assert(window_of(query) matches Some(w) && w.kind is Hop && w.seconds == Some(300i64));
     lemma_rule_starts(query, a, b, login, id, ip);
     lemma_rule_names(query, a, b, login, id, ip);
@@ -606,7 +684,7 @@ proof fn lemma_two_inputs<'a, 's, 'p>(
 /// Each joined row of a window of such a rule has one address and one value of the field that is
 /// counted.
 #[verifier::spinoff_prover]
-proof fn lemma_joined_told(
+pub(super) proof fn lemma_joined_told(
     ctx: Pages,
     span: Option<Span>,
     mem: Member,

@@ -235,10 +235,10 @@ proof fn lemma_picks_given(ctx: Pages, vars: Seq<Text>, span: Option<Span>, m: M
 }
 
 /// An event with a time has a window.
-proof fn lemma_has_span(ctx: Pages, asked: Matched, lie: Lie)
+pub(super) proof fn lemma_has_span(ctx: Pages, asked: Matched, lie: Lie, v: Text)
     requires
-        variables(ctx.query).contains("e"@),
-        source_of(ctx, "e"@) is Events,
+        variables(ctx.query).contains(v),
+        source_of(ctx, v) is Events,
         lies(ctx.base.env, asked, lie),
         asked.kind is Hop,
         has_time(ctx),
@@ -248,7 +248,7 @@ proof fn lemma_has_span(ctx: Pages, asked: Matched, lie: Lie)
     let k = choose|k: int|
         0 <= k < ctx.data.events.len() && (#[trigger] ctx.data.events[k]).time is Some;
     let t = ctx.data.events[k].time->0;
-    lemma_event_time(ctx, "e"@, k, t);
+    lemma_event_time(ctx, v, k, t);
     assert(lie.hop);
     vstd::arithmetic::div_mod::lemma_div_is_ordered(
         t - lie.size - lie.origin,
@@ -286,7 +286,7 @@ proof fn lemma_one_zero(ctx: Pages, host: Path)
     let query = ctx.query;
     assert(path_of(query, 0) == host);
     assert forall|p: Picks| (#[trigger] type_by(ctx, p, 0)) is Text by {
-        lemma_from_events(ctx, variables(query), p);
+        lemma_from_events(ctx, variables(query), p, "e"@);
     }
     assert forall|y: Text, a: int| #[trigger] defines(query, a, y) implies !names_field(
         query,
@@ -294,16 +294,16 @@ proof fn lemma_one_zero(ctx: Pages, host: Path)
     ) by {}
 }
 
-/// The variable of the rule reads events, whichever is chosen.
-proof fn lemma_from_events(ctx: Pages, vars: Seq<Text>, p: Picks)
+/// A variable that reads events does so, whichever is chosen.
+pub(super) proof fn lemma_from_events(ctx: Pages, vars: Seq<Text>, p: Picks, v: Text)
     requires
-        source_of(ctx, "e"@) is Events,
+        source_of(ctx, v) is Events,
     ensures
-        events_of(ctx, vars, p).contains_key("e"@) ==> events_of(ctx, vars, p)["e"@].from is Events,
+        events_of(ctx, vars, p).contains_key(v) ==> events_of(ctx, vars, p)[v].from is Events,
     decreases vars.len(),
 {
     if vars.len() > 0 {
-        lemma_from_events(ctx, vars.drop_last(), p);
+        lemma_from_events(ctx, vars.drop_last(), p, v);
     }
 }
 
@@ -345,7 +345,7 @@ pub(super) proof fn lemma_lone_ordinary(
         lemma_lone_plain(ctx);
     }
     lemma_one_zero(ctx, host);
-    lemma_has_span(ctx, asked, lie);
+    lemma_has_span(ctx, asked, lie, "e"@);
     lemma_by_text(ctx, id);
     lemma_lone_free(ctx);
     assert(super::left_so::reads_events(ctx)) by {
@@ -356,7 +356,7 @@ pub(super) proof fn lemma_lone_ordinary(
 }
 
 /// What a run that is read so gives the pages to ask with.
-proof fn lemma_run_so(ctx: Pages, w: World)
+pub(super) proof fn lemma_run_so(ctx: Pages, w: World)
     requires
         super::lone_fed::run_read(ctx, w),
     ensures
@@ -446,7 +446,7 @@ pub(super) proof fn lemma_lone_answers<'a, 's>(
 }
 
 /// The lowering that is left reads the text that the first one read, by its profile.
-proof fn lemma_reads_so<'a, 's>(
+pub(super) proof fn lemma_reads_so<'a, 's>(
     before: Lowering<'a, 's>,
     end: Lowering<'a, 's>,
     j: formal::Json,
@@ -675,7 +675,7 @@ proof fn lemma_names_so(l: Lowering, query: Query, host: Path, kind: Path, id: P
 }
 
 /// Each name that is read as a column gives what it holds.
-proof fn lemma_reads_so_of(l: Lowering, q: Asked, w: World, here: Scope)
+pub(super) proof fn lemma_reads_so_of(l: Lowering, q: Asked, w: World, here: Scope)
     requires
         fits(l, Ctx::Grouped, q, w, here),
     ensures

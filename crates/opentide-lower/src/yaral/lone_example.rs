@@ -2356,7 +2356,7 @@ proof fn lemma_e_there(ctx: Pages, q: Asked, members: Seq<Member>)
 }
 
 /// A power of two is above nothing.
-proof fn lemma_two_to_positive(n: nat)
+pub(super) proof fn lemma_two_to_positive(n: nat)
     ensures
         two_to(n) > 0,
     decreases n,
