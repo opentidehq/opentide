@@ -181,7 +181,10 @@ pub(in crate::cql) open spec fn marks_of(of: Value, paths: Seq<Seq<Text>>, nulls
     if nulls is Discard {
         Seq::empty()
     } else {
-        Seq::new(paths.len(), |i: int| null_along(of, paths[i], mark_text(nulls)))
+        Seq::new(
+            paths.len(),
+            |i: int| null_along(of, paths[i], mark_text(nulls), paths.len() == 1),
+        )
     }
 }
 
@@ -671,18 +674,18 @@ proof fn lemma_no_marks(of: Value, paths: Seq<Seq<Text>>, nulls: Nulls)
     hide(null_along);
     let marks = marks_of(of, paths, nulls);
     assert forall|i: int| 0 <= i < marks.len() implies (#[trigger] marks[i]) is Missing by {
-        lemma_no_mark(of, paths[i], mark_text(nulls));
+        lemma_no_mark(of, paths[i], mark_text(nulls), paths.len() == 1);
     }
 }
 
 /// Nothing is found of a `null` in what is no object or array.
-proof fn lemma_no_mark(of: Value, keys: Seq<Text>, mark: Text)
+proof fn lemma_no_mark(of: Value, keys: Seq<Text>, mark: Text, lone: bool)
     requires
         one_string(of),
     ensures
-        null_along(of, keys, mark) is Missing,
+        null_along(of, keys, mark, lone) is Missing,
 {
-    if keys.len() > 0 && !(null_along(of, keys, mark) is Missing) {
+    if keys.len() > 0 && !(null_along(of, keys, mark, lone) is Missing) {
         lemma_child_scalar(of, keys[0]);
         let above = keys.drop_last();
         lemma_key_found(got(of, above), keys.last());
@@ -715,14 +718,21 @@ proof fn lemma_first_tail(values: Seq<Value>, tail: Seq<Value>)
 
 /// What the null cases find along a path is a leaf of the path's name that is `null`.
 #[verifier::spinoff_prover]
-proof fn lemma_mark_is_leaf(x: Event, from: Text, j: Json, keys: Seq<Text>, mark: Text) -> (m: int)
+proof fn lemma_mark_is_leaf(
+    x: Event,
+    from: Text,
+    j: Json,
+    keys: Seq<Text>,
+    mark: Text,
+    lone: bool,
+) -> (m: int)
     requires
         parsed_value(x(from)) == value_of(j),
         parses(j),
         j is Object || j is List,
         !nameless(j),
         keys.len() > 0,
-        !(null_along(object_value(x(from)), keys, mark) is Missing),
+        !(null_along(object_value(x(from)), keys, mark, lone) is Missing),
     ensures
         0 <= m < json_leaves(j, Seq::empty()).len(),
         json_leaves(j, Seq::empty())[m] == (dot_joined(keys), Json::Null),
@@ -731,13 +741,13 @@ proof fn lemma_mark_is_leaf(x: Event, from: Text, j: Json, keys: Seq<Text>, mark
     if j is List {
         lemma_list_object(x(from), j);
         lemma_child_scalar(of, keys[0]);
-        lemma_no_mark(of, keys, mark);
+        lemma_no_mark(of, keys, mark, lone);
         assert(false);
         0
     } else {
         lemma_map_object(x(from), j);
         assert(of == value_of(j));
-        lemma_found_null(j, keys, mark);
+        lemma_found_null(j, keys, mark, lone);
         let members = j->Object_0;
         assert(keys[0].len() > 0) by {
             reveal_with_fuel(walk, 2);
@@ -856,7 +866,7 @@ proof fn lemma_written_name(
         }
         assert forall|i: int| 0 <= i < marks.len() implies (#[trigger] marks[i]) is Missing by {
             if !(marks[i] is Missing) {
-                let m = lemma_mark_is_leaf(x, from, j, paths[i], mark_text(nulls));
+                let m = lemma_mark_is_leaf(x, from, j, paths[i], mark_text(nulls), paths.len() == 1);
                 assert(leaves[m].0 == rest);
             }
         }
@@ -929,7 +939,7 @@ proof fn lemma_found_leaf_name(
     assert forall|i: int|
         0 <= i < marks.len() && !((#[trigger] marks[i]) is Missing) implies leaf is Null && marks[i]
         == Value::Str(mark) by {
-        let m = lemma_mark_is_leaf(x, from, j, paths[i], mark);
+        let m = lemma_mark_is_leaf(x, from, j, paths[i], mark, paths.len() == 1);
         assert(leaves[m].0 == rest);
     }
     if leaf is Null && !(nulls is Discard) {
@@ -948,7 +958,7 @@ proof fn lemma_found_leaf_name(
             }
         }
         let at = lemma_leaf_cut(j, rest, parts, m0);
-        lemma_null_found(j, paths[at], mark);
+        lemma_null_found(j, paths[at], mark, paths.len() == 1);
         lemma_map_object(x(from), j);
         assert(marks[at] == Value::Str(mark));
         let found = reads + marks;
@@ -1439,7 +1449,7 @@ pub(in crate::cql) proof fn lemma_reads_flat(
         } else {
             let k = i - reads.len();
             assert(found[i] == marks[k]);
-            assert(marks[k] == null_along(of, paths[k], mark_text(nulls)));
+            assert(marks[k] == null_along(of, paths[k], mark_text(nulls), paths.len() == 1));
             reveal_with_fuel(one, 2);
         }
     }

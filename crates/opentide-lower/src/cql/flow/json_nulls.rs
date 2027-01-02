@@ -33,14 +33,19 @@ use super::json_top::{is_member, lemma_get_member};
 
 verus! {
 
+/// Whether a value is of one of the kinds that a case of a path reads or passes over.
+pub open spec fn kinded(u: Value) -> bool {
+    u is Str || u is Int || u is Real || u is Bool || u is Map || u is List
+}
+
 /// What the null case gives along a path of keys: the mark where the path does not go
-/// through an array, nothing is read at its end and the object above is found to have the
-/// last key with a null.
-pub open spec fn null_along(of: Value, keys: Seq<Text>, mark: Text) -> Value {
-    if keys.len() > 0 && !off_the_way(of, keys) && got(of, keys) is Missing && key_found(
-        got(of, keys.drop_last()),
-        keys.last(),
-    ) {
+/// through an array, no value is at its end and the object above is found to have the
+/// last key with a null. `lone` is the case in the choice of the one path of a name,
+/// which is reached for a value of no kind that JSON has.
+pub open spec fn null_along(of: Value, keys: Seq<Text>, mark: Text, lone: bool) -> Value {
+    if keys.len() > 0 && !off_the_way(of, keys) && (got(of, keys) is Missing || (lone && !kinded(
+        got(of, keys),
+    ))) && key_found(got(of, keys.drop_last()), keys.last()) {
         Value::Str(mark)
     } else {
         Value::Missing
@@ -120,11 +125,11 @@ proof fn lemma_held_at(r: Record, name: Text) -> (i: int)
 }
 
 /// What is found is a leaf that is `null`.
-pub proof fn lemma_found_null(j: Json, keys: Seq<Text>, mark: Text)
+pub proof fn lemma_found_null(j: Json, keys: Seq<Text>, mark: Text, lone: bool)
     requires
         parses(j),
         j is Object,
-        !(null_along(value_of(j), keys, mark) is Missing),
+        !(null_along(value_of(j), keys, mark, lone) is Missing),
     ensures
         walk(j, keys) == Some(Json::Null),
 {
@@ -165,7 +170,9 @@ pub proof fn lemma_found_null(j: Json, keys: Seq<Text>, mark: Text)
     lemma_get_map(r, last);
     assert(keys =~= above.push(last));
     assert(got(v, keys) == child(got(v, above), last));
-    assert(value_of(members[i].1) is Missing);
+    assert(value_of(members[i].1) is Missing) by {
+        reveal_with_fuel(value_of, 1);
+    }
     lemma_walk_push(j, above, last, i);
     assert(members[i].1 is Null) by {
         reveal(parses);
@@ -195,7 +202,7 @@ proof fn lemma_walk_parses(j: Json, keys: Seq<Text>)
 
 /// A `null` leaf is found, where its name is not one of an object with more members than a
 /// whole number counts.
-pub proof fn lemma_null_found(j: Json, keys: Seq<Text>, mark: Text)
+pub proof fn lemma_null_found(j: Json, keys: Seq<Text>, mark: Text, lone: bool)
     requires
         parses(j),
         j is Object,
@@ -203,7 +210,7 @@ pub proof fn lemma_null_found(j: Json, keys: Seq<Text>, mark: Text)
         walk(j, keys) == Some(Json::Null),
         !uncounted_null(j, dot_joined(keys)),
     ensures
-        null_along(value_of(j), keys, mark) == Value::Str(mark),
+        null_along(value_of(j), keys, mark, lone) == Value::Str(mark),
 {
     hide(key_found);
     let v = value_of(j);
