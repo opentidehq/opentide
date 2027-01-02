@@ -391,7 +391,7 @@ FROM t | WHERE n:"7" | KEEP id
 
 ## FROM t | WHERE s IN ("Foo Bar", null) | KEEP id
 FROM t | WHERE s IN ("Foo Bar", null) | KEEP id
-{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[40,47],"input":{"at":[9,37],"input":{"at":[0,6],"name":"t","node":"source"},"node":"filter","where":{"at":[15,37],"elements":"single","missing":"unknown","op":"eq","test":{"at":[15,16],"field":"s"},"values":[{"at":[21,30],"const":"Foo Bar"},{"at":[32,36],"const":null}]}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[40,47],"input":{"at":[9,37],"input":{"at":[0,6],"name":"t","node":"source"},"node":"filter","where":{"at":[15,37],"elements":"single","missing":"unknown","op":"eq","test":{"at":[15,16],"field":"s"},"values":[{"at":[21,30],"const":"Foo Bar"}]}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
 
 ## FROM t | WHERE s IN (FROM look | KEEP s) OR id==4 | KEEP id
 FROM t | WHERE s IN (FROM look | KEEP s) OR id==4 | KEEP id
@@ -1799,7 +1799,7 @@ FROM t | WHERE NOT n IN (1, null) | KEEP id
 
 ## FROM t | WHERE n IN (1, null) | KEEP id
 FROM t | WHERE n IN (1, null) | KEEP id
-{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[32,39],"input":{"at":[9,29],"input":{"at":[0,6],"name":"t","node":"source"},"node":"filter","where":{"at":[15,29],"elements":"single","missing":"unknown","op":"eq","test":{"at":[15,16],"field":"n"},"values":[{"at":[21,22],"const":1},{"at":[24,28],"const":null}]}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[32,39],"input":{"at":[9,29],"input":{"at":[0,6],"name":"t","node":"source"},"node":"filter","where":{"at":[15,29],"elements":"single","missing":"unknown","op":"eq","test":{"at":[15,16],"field":"n"},"values":[{"at":[21,22],"const":1}]}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
 
 ## FROM t | EVAL z = n IN (1, 5) | KEEP id, z
 FROM t | EVAL z = n IN (1, 5) | KEEP id, z
