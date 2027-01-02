@@ -61,6 +61,7 @@ pub mod lexer;
 pub mod parser;
 // What `opentide-lower` reads of a query. Not an API.
 #[doc(hidden)]
+mod parted;
 pub mod reading;
 mod sides;
 #[doc(hidden)]

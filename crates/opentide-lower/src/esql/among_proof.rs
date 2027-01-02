@@ -74,6 +74,7 @@ pub(super) open spec fn operands_proved(of: Expr) -> bool {
     match of.says {
         Says::In(x, _, values) => proved(*x) && all_proved(values@),
         Says::InTuples(operands, _) => all_proved(operands@),
+        Says::InQuery(x, _, _) => proved(*x),
         _ => false,
     }
 }
@@ -86,7 +87,7 @@ pub(super) open spec fn operands_proved(of: Expr) -> bool {
 /// same wherever it stands, and one of texts that differ is never one of several
 /// (`steady_under`).
 pub(super) open spec fn among_stands(of: Expr, stands: Stands) -> bool {
-    of.says is InTuples || computed_in(of) || (stands.several ==> {
+    of.says is InTuples || of.says is InQuery || computed_in(of) || (stands.several ==> {
         &&& of.says matches Says::In(_, negated, values) && !negated && values@.len() == 1
         &&& meaning::cased_test(of) is Some
         &&& !stands.under_not

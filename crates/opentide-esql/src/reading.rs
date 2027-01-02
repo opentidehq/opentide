@@ -301,8 +301,8 @@ pub struct Other {
     pub has_as: bool,
     /// Whether it has options after `WITH`.
     pub has_options: bool,
-    /// The columns that the text of a `DISSECT` pattern or the `WITH` of `ENRICH`
-    /// names.
+    /// The columns that it sets, where its text says which: the pattern of a `DISSECT`, the
+    /// `WITH` of an `ENRICH`, or the target of one whose columns are always the same.
     pub sets: Option<Vec<String>>,
 }
 
@@ -723,7 +723,11 @@ fn keeps_clock(does: &Does) -> bool {
         }),
         Does::Expand(of) => matches!(&of.says, Says::Name(Some(name)) if name != CLOCK),
         Does::Grok(grok) => lacks_clock(grok.sets.as_ref()),
-        Does::Other(of) => of.kind == Command::Sample || lacks_clock(of.sets.as_ref()),
+        // A `CHANGE_POINT` sorts the rows.
+        Does::Other(of) => {
+            of.kind == Command::Sample
+                || of.kind != Command::ChangePoint && lacks_clock(of.sets.as_ref())
+        }
         _ => false,
     }
 }
@@ -747,6 +751,74 @@ fn is_of(pattern: &Pattern, name: &str) -> bool {
         left = after;
     }
     left.ends_with(last.as_str())
+}
+
+/// The columns that `IP_LOCATION`, without options, sets under its target.
+const PLACE: &[&str] = &[
+    "country_iso_code",
+    "country_name",
+    "continent_name",
+    "region_iso_code",
+    "region_name",
+    "city_name",
+    "location",
+];
+
+/// The columns that `URI_PARTS` sets under its target.
+const URI: &[&str] = &[
+    "domain",
+    "fragment",
+    "path",
+    "extension",
+    "port",
+    "query",
+    "scheme",
+    "user_info",
+    "username",
+    "password",
+];
+
+/// The columns that `REGISTERED_DOMAIN` sets under its target.
+const DOMAIN: &[&str] = &[
+    "domain",
+    "registered_domain",
+    "top_level_domain",
+    "subdomain",
+];
+
+/// The columns that `USER_AGENT`, without options, sets under its target.
+const AGENT: &[&str] = &[
+    "name",
+    "version",
+    "os.name",
+    "os.version",
+    "os.full",
+    "device.name",
+];
+
+/// The columns that a command sets, whatever it reads; `None` where its text does not say.
+// unproved(library): `str::to_owned`, `format!`
+fn set_by(
+    kind: Command,
+    target: Option<&str>,
+    is_assigned: bool,
+    has_as: bool,
+    has_options: bool,
+) -> Option<Vec<String>> {
+    let under = |columns: &[&str]| {
+        let target = target?;
+        Some(columns.iter().map(|c| format!("{target}.{c}")).collect())
+    };
+    match kind {
+        Command::IpLocation if !has_options => under(PLACE),
+        Command::UriParts => under(URI),
+        Command::RegisteredDomain => under(DOMAIN),
+        Command::UserAgent if !has_options => under(AGENT),
+        Command::Completion if is_assigned => target.map(|t| vec![t.to_owned()]),
+        Command::Completion => Some(vec!["completion".to_owned()]),
+        Command::ChangePoint if !has_as => Some(vec!["type".to_owned(), "pvalue".to_owned()]),
+        _ => None,
+    }
 }
 
 /// Whether the columns that a command sets are known and the time is none of them.
@@ -1752,18 +1824,32 @@ impl Reader<'_> {
             }]
         } else {
             self.put_together(node, depth);
-            node.children()
-                .map(|command| Step {
-                    at: at(&command),
-                    does: self.does(&command, depth),
-                    names: self.within(at(&command)),
-                })
-                .collect()
+            let steps = node.children().map(|command| Step {
+                at: at(&command),
+                does: self.does(&command, depth),
+                names: self.within(at(&command)),
+            });
+            self.parted(steps.collect())
         };
         Pipeline {
             at: at(node),
             steps,
         }
+    }
+
+    /// The commands that Elasticsearch makes of these ([`parted`](crate::parted)). The `STATS`
+    /// of a `TS` is another command.
+    // unproved(library): it reads the text of the query
+    fn parted(&self, steps: Vec<Step>) -> Vec<Step> {
+        if let Some(Does::From(source)) = steps.first().map(|step| &step.does)
+            && crate::parted::is_series(source)
+        {
+            return steps;
+        }
+        steps
+            .into_iter()
+            .flat_map(|step| crate::parted::parted(step, self.source))
+            .collect()
     }
 
     /// Which of [`Query::names`] a part of the text writes.
@@ -2233,15 +2319,20 @@ impl Reader<'_> {
             K::USER_AGENT_COMMAND => Command::UserAgent,
             _ => Command::Else,
         };
-        let sets = self.sets(command);
+        let target = command.children().next().and_then(|n| self.name(&n));
+        let (is_assigned, has_as) = (has(command, K::EQ), has(command, K::AS_KW));
+        let has_options = command.children().any(|n| n.kind() == K::NAMED_PARAMETERS);
+        let sets = self
+            .sets(command)
+            .or_else(|| set_by(kind, target.as_deref(), is_assigned, has_as, has_options));
         Does::Other(Other {
             name: called(command),
             kind,
             parts: self.given(command, depth),
-            target: command.children().next().and_then(|n| self.name(&n)),
-            is_assigned: has(command, K::EQ),
-            has_as: has(command, K::AS_KW),
-            has_options: command.children().any(|n| n.kind() == K::NAMED_PARAMETERS),
+            target,
+            is_assigned,
+            has_as,
+            has_options,
             sets,
         })
     }

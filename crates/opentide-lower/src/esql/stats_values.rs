@@ -588,7 +588,7 @@ pub(super) proof fn lemma_is_sum(values: Seq<Value>, whole: bool)
 
 // Counts of different values --------------------------------------------------------------
 /// The keys of the different ones of some values: each of their keys, once.
-proof fn lemma_different_keys(of: Seq<Value>)
+pub(super) proof fn lemma_different_keys(of: Seq<Value>)
     ensures
         ({
             let found = different(of).map_values(|v: Value| key(v));

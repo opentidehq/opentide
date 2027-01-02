@@ -60,6 +60,7 @@ impl Lower<'_> {
     }
 
     /// Each field sets a column of the rows its input gives, one `map` for each.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         ensures
             final(self).text@ == old(self).text@,

@@ -362,6 +362,17 @@ pub(super) open spec fn kept_so(b: Before<'_>, now: Lower<'_>) -> bool {
     &&& b.first.s.named().push((b.name, b.input)).is_prefix_of(now.s.named())
 }
 
+/// What starts the start of a list starts the list.
+proof fn lemma_prefix_on(a: Seq<(Text, Json)>, b: Seq<(Text, Json)>, c: Seq<(Text, Json)>)
+    requires
+        a.is_prefix_of(b),
+        b.is_prefix_of(c),
+    ensures
+        a.is_prefix_of(c),
+{
+    assert(c.subrange(0, a.len() as int) =~= a);
+}
+
 /// A branch starts where its walk may: each reads the table that the name stands for.
 proof fn lemma_branch_given(
     b: Before<'_>,
@@ -700,6 +711,9 @@ impl Lower<'_> {
     #[verus_spec(r =>
         ensures
             final(pipe).most is None,
+            extends(*old(self), *final(self)),
+            final(self).text@ == old(self).text@,
+            old(self).aggs is None ==> final(self).aggs is None && final(self).last_cut == old(self).last_cut,
             of@.len() > 0 ==> exists|name: Text, runs: Seq<Branch<'_>>|
                 #[trigger] is_forked(
                     Before { first: *old(self), name, input: plan.formal(), turns: old(pipe).turns() },
@@ -752,11 +766,19 @@ impl Lower<'_> {
         let mut n = 0;
         proof! {
             assert(self.s.named().subrange(0, self.s.named().len() as int) =~= self.s.named());
+            assert(extends(first, *self)) by {
+                let now = self.s.named();
+                let m = first.s.named().len() as int;
+                assert(now.subrange(0, m) =~= first.s.named());
+            }
         }
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 n <= of@.len(),
                 is_mine,
+                extends(first, *self),
+                self.text@ == first.text@,
+                first.aggs is None ==> self.aggs is None,
                 b == (Before { first, name: name@, input, turns }),
                 turns.len() == 0 ==> carried@.len() == 0 && order@.len() == 0,
                 pipe.turns().len() == 0,
@@ -871,11 +893,15 @@ impl Lower<'_> {
                         assert(all_ready(t, 0, steps, runs[n as int].been, steps.len()));
                         assert(mid.text@ == before.text@ && extends(before, mid) && mid.aggs is None);
                         assert(self.s == mid.s);
+                        let base = b.first.s.named().push((b.name, b.input));
+                        lemma_prefix_on(base, before.s.named(), self.s.named());
+                        assert(kept_so(b, *self));
                         assert forall|i: int| 0 <= i <= n implies #[trigger] runs[i].after.s.named().is_prefix_of(
                             self.s.named()) && runs[i].before.text@ == first.text@ by {
                             if i < n {
                                 assert(runs[i] == had[i]);
                                 assert(branch_kept(b, of@, had, i, head, t));
+                                lemma_prefix_on(runs[i].after.s.named(), before.s.named(), self.s.named());
                             }
                         }
                     }
@@ -891,6 +917,11 @@ impl Lower<'_> {
             }
             proof_decl! { let ghost given = branches@; }
             proof_decl! { let ghost kept = *self; }
+            proof! {
+                broadcast use {lemma_extends_refl, lemma_extends_trans};
+                assert(extends(before, kept));
+                assert(extends(first, before));
+            }
             branches.push((made, self.env_taken()));
             pipes.push(own);
             proof! {

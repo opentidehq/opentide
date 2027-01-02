@@ -24,23 +24,30 @@ fn module(query: &str) -> String {
     lowered(query).0
 }
 
-/// A filter that no aggregate reads is left out only of a call of a computed constant that stands
-/// by itself: one that the query writes out counts the rows with it, and of anything else what it
-/// would give is not said.
+/// An aggregate of a constant counts the rows with the condition; of any other field the engine
+/// is asked, of the field or of the whole `STATS`, and the condition is never dropped.
 #[test]
-fn a_filter_that_nothing_reads_is_left_out_of_an_aggregate_of_a_constant_only() {
-    let (made, left) = lowered("FROM i | STATS m = MAX(PI()) WHERE n > 1");
-    assert!(!made.contains(r#""box":"WHERE""#), "{made}");
-    assert_eq!(left, ["n > 1"]);
+fn a_condition_that_no_aggregate_reads_is_asked_of_the_engine() {
     let (made, left) = lowered("FROM i | STATS m = MAX(5) WHERE n > 1");
     assert!(
         made.contains(r#""where":"#) && !made.contains(r#""box""#),
         "{made}"
     );
     assert!(left.is_empty(), "{left:?}");
-    for of in ["(MAX(PI()))", "5", "MAX(PI()) + 1", "TO_UPPER(k)"] {
-        let made = module(&format!("FROM i | STATS m = {of} WHERE n > 1 BY k"));
-        assert!(made.contains(r#""box":"WHERE""#), "{of}: {made}");
+    for of in [
+        "MAX(PI())",
+        "(MAX(PI()))",
+        "5",
+        "MAX(PI()) + 1",
+        "TO_UPPER(k)",
+    ] {
+        let (made, left) = lowered(&format!("FROM i | STATS m = {of} WHERE n > 1 BY k"));
+        assert!(
+            made.contains(r#""box":"WHERE""#)
+                || made.contains(r#""box":"STATS""#) && made.contains("WHERE n > 1"),
+            "{of}: {made}"
+        );
+        assert!(left.is_empty(), "{of}: {left:?}");
     }
 }
 
@@ -51,6 +58,57 @@ fn an_average_of_a_constant_is_the_constant() {
         assert!(made.contains(r#""call":"cast""#), "{of}: {made}");
         assert!(!made.contains(r#""box""#), "{of}: {made}");
     }
+}
+
+/// Elasticsearch works most aggregates of a constant out before it reads a row, so that they
+/// give the same over no rows. What the query computes is not worked out here.
+#[test]
+fn an_aggregate_of_a_computed_constant_is_asked_of_the_engine() {
+    for (of, name) in [
+        ("MIN(ABS(5))", "MIN"),
+        ("MAX(PI())", "MAX"),
+        ("SUM(1 + 1)", "SUM"),
+        ("AVG(\"5\"::long)", "AVG"),
+        ("TOP(ABS(5), 1, \"asc\")", "TOP"),
+        ("WEIGHTED_AVG(a, TO_LONG(2))", "WEIGHTED_AVG"),
+    ] {
+        let made = module(&format!("FROM i | STATS m = {of}"));
+        assert!(made.contains(&format!(r#""box":"{name}""#)), "{of}: {made}");
+    }
+    // The engine reads these of each row.
+    for of in ["MAX(TO_LONG(\"5\"))", "COUNT(ABS(5))", "MAX(-null)"] {
+        let made = module(&format!("FROM i | STATS m = {of}"));
+        assert!(made.contains(r#""agg":"#), "{of}: {made}");
+        for name in ["MAX", "COUNT"] {
+            let boxed = format!(r#""box":"{name}""#);
+            assert!(!made.contains(&boxed), "{of}: {made}");
+        }
+    }
+}
+
+/// A `window` has an aggregate, and one that the engine is asked for a constant makes none.
+#[test]
+fn an_inline_aggregate_of_a_constant_alone_is_a_column() {
+    for by in ["", " BY k"] {
+        let made = module(&format!(
+            r#"FROM i | INLINE STATS p = TOP(0, 2, "asc"){by}"#
+        ));
+        assert!(
+            made.contains(r#""box":"TOP""#) && !made.contains(r#""node":"window""#),
+            "{by}: {made}"
+        );
+    }
+}
+
+/// A `WEIGHTED_AVG` is its quotient also inside a comparison, but not beside a function of
+/// letter case, which a comparison reads past.
+#[test]
+fn a_compared_weighted_average_is_its_quotient() {
+    let made = module("FROM i | STATS m = WEIGHTED_AVG(a, n) > 5 BY k");
+    assert!(
+        made.contains(r#""call":"divide""#) && !made.contains(r#""box":"WEIGHTED_AVG""#),
+        "{made}"
+    );
 }
 
 /// A constant beside null is no constant to aggregate, and a column is aggregated as it is.

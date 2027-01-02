@@ -134,6 +134,11 @@ use super::others::places_of_fields;
 #[cfg(verus_keep_ghost)]
 use super::others::{asks_whole, is_read_here};
 #[cfg(verus_keep_ghost)]
+use super::queried_told::{
+    all_looked, found_told, holds_both, lemma_all_looked_more, lemma_holds_more, lemma_looks_hold,
+    lemma_looks_more, looks, looks_in,
+};
+#[cfg(verus_keep_ghost)]
 use super::renamed_proof::{all_there, rename_step};
 use super::sorted::Pipe;
 #[cfg(verus_keep_ghost)]
@@ -247,10 +252,6 @@ pub(super) open spec fn knows_ignored(l: Lower<'_>) -> bool {
 /// The others are left out because what the lowering says of them and what
 /// [`stages`](super::stages) says differ, or because one of the two says too little:
 ///
-/// - `IP_LOCATION`, `URI_PARTS`, `REGISTERED_DOMAIN` and `USER_AGENT`: the lowering names the
-///   columns under the target (`others::other_sets`), the plain tree does not, so `stages`
-///   says only that any column may be set ([`columns_command`](super::stages::columns_command)
-///   of `None`).
 /// - `DISSECT` and `ENRICH` whose columns the query does not name: `stages` opens the columns,
 ///   and the lowering knows of no new one.
 /// - `GROK` whose pattern the lowering reads and the definition of modules does not: `stages`
@@ -316,7 +317,8 @@ pub(super) open spec fn tables_of(j: Json, h: How, cols: super::meaning::Columns
 pub(super) open spec fn is_ready(l: Lower<'_>, step: Step, input: Json, h: How, way: Way) -> bool {
     let cols = cols_of(l.env);
     match step.does {
-        Does::Where(c) => covers(input, h, cols, c) && events_mind_no_sort(h.t, cols, c),
+        Does::Where(c) => covers(input, h, cols, c) && events_mind_no_sort(h.t, cols, c)
+            && found_told(h.t, c),
         Does::Eval(of) => {
             &&& eval_given(h, l, of@)
             &&& any_static(h.t, cols, of@)
@@ -541,6 +543,47 @@ pub(super) open spec fn leads(
         }
 }
 
+/// Whether the module has the plans of each query that a `WHERE` looks in. How the lowering
+/// made them is said of the whole query ([`all_looked`]).
+pub(super) open spec fn holds_in(named: Seq<(Text, Json)>, does: Does) -> bool {
+    does matches Does::Where(c) ==> holds_both(named, c)
+}
+
+/// Where the two plans of each query are as [`looks_in`] says, they are there.
+proof fn lemma_holds_in(
+    text: Text,
+    names: Seq<String>,
+    cut: u32,
+    named: Seq<(Text, Json)>,
+    does: Does,
+)
+    requires
+        looks_in(text, names, cut, named, does),
+    ensures
+        holds_in(named, does),
+{
+    if let Does::Where(c) = does {
+        lemma_looks_hold(text, names, cut, named, c);
+    }
+}
+
+/// They stay there beside more plans.
+pub(super) proof fn lemma_holds_in_more(
+    named: Seq<(Text, Json)>,
+    more: Seq<(Text, Json)>,
+    does: Does,
+)
+    requires
+        holds_in(named, does),
+        named.is_prefix_of(more),
+    ensures
+        holds_in(more, does),
+{
+    if let Does::Where(c) = does {
+        lemma_holds_more(named, more, c);
+    }
+}
+
 /// What the lowering of a command says.
 pub(super) open spec fn moves(
     before: Lower<'_>,
@@ -565,6 +608,7 @@ pub(super) open spec fn moves(
     &&& joined_so(before.text@, before.names@, step.does, rest, way)
     &&& after.last_cut == before.last_cut
     &&& !(step.does is Stats) ==> after.env.series == before.env.series
+    &&& is_sayable(before, step.does) ==> holds_in(after.s.named(), step.does)
     &&& is_sayable(before, step.does) ==> leads(
         before,
         pipe.turns(),
@@ -950,7 +994,7 @@ pub(super) open spec fn is_way(
 }
 
 /// Whether the plans that the lowering had named before command `i` are the first of those it
-/// has named after it.
+/// has named after it, and those of each query that it looks in are among them.
 pub(super) open spec fn has_grown(
     first: Lower<'_>,
     start: Start,
@@ -968,7 +1012,7 @@ pub(super) open spec fn has_grown(
         all_ready(t, start.from, steps, been, i) && is_for(t, first, start) && is_sayable(
             been[i as int].l,
             steps[i as int].does,
-        ) ==> extends(been[i as int].l, next)
+        ) ==> extends(been[i as int].l, next) && holds_in(next.s.named(), steps[i as int].does)
 }
 
 /// Whether no command from `from` on, of the first `n`, is a `SORT`.
@@ -1429,17 +1473,18 @@ proof fn lemma_leads_on(
         i,
         now,
     ) by {
+        let until = if i + 1 < more.len() {
+            more[(i + 1) as int].l
+        } else {
+            now
+        };
         assert forall|t: Told| #[trigger]
             all_ready(t, from, steps, more, i) && is_for(t, first, start) && is_sayable(
                 more[i as int].l,
                 steps[i as int].does,
-            ) implies extends(
-            more[i as int].l,
-            if i + 1 < more.len() {
-                more[(i + 1) as int].l
-            } else {
-                now
-            },
+            ) implies extends(more[i as int].l, until) && holds_in(
+            until.s.named(),
+            steps[i as int].does,
         ) by {
             lemma_led_same(begins(t, start, more), from, t, steps, been, more, i);
             assert(all_ready(t, from, steps, been, i));
@@ -1455,6 +1500,7 @@ proof fn lemma_leads_on(
                     }
                 }
                 lemma_extends_trans(before, after, now);
+                lemma_holds_in_more(after.s.named(), now.s.named(), steps[i as int].does);
             }
         }
     }
@@ -2025,6 +2071,21 @@ pub(super) proof fn lemma_leads_given<'q>(
     }
 }
 
+/// A command and what is written after it only put plans behind those before them.
+proof fn lemma_goes_on(first: Lower<'_>, before: Lower<'_>, mid: Lower<'_>, now: Lower<'_>)
+    requires
+        extends(first, before),
+        extends(before, mid),
+        mid.names == now.names,
+        mid.s.named().is_prefix_of(now.s.named()),
+    ensures
+        extends(first, now),
+{
+    lemma_extends_trans(first, before, mid);
+    assert(extends(mid, now));
+    lemma_extends_trans(first, mid, now);
+}
+
 } // verus!
 
 #[verus_verify]
@@ -2039,6 +2100,13 @@ impl Lower<'_> {
     #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         ensures
+            extends(*old(self), *final(self)),
+            final(self).text@ == old(self).text@,
+            old(self).aggs is None ==> final(self).aggs is None && final(self).last_cut == old(self).last_cut,
+            old(self).aggs is None ==> all_looked(
+                old(self).text@, old(self).names@, old(self).last_cut, final(self).s.named(), of.steps@,
+                if input is None { 1int } else { 0 }, of.steps@.len() as int,
+            ),
             input is None && starts(*old(self), *old(pipe), *of) ==> forall|k: int| #[trigger]
                 one_fork(of.steps@, k) ==> exists|parts: Parts<'_>, been: Seq<Been<'_>>| #[trigger] leads_forked(
                     *old(self), old(pipe).most, *of, k as nat, parts, been, of.steps@.len(), *final(self), *final(pipe), r.formal(),
@@ -2062,11 +2130,13 @@ impl Lower<'_> {
             let ghost mut been: Seq<Been<'_>> = Seq::empty();
             let ghost is_mine = input is None && starts(*self, *pipe, *of);
             let ghost given = input;
+            let ghost from = if input is None { 1int } else { 0 };
             let ghost mut walked: Seq<Been<'_>> = Seq::empty();
             let ghost mut parts: Parts<'_> = arbitrary();
             let ghost mut behind: Seq<Been<'_>> = Seq::empty();
         }
         proof! {
+            lemma_extends_refl(*self);
             if let Some(p) = given {
                 assert forall|start: Start| #[trigger] is_given(first, begun, p.formal(), start) && start.from == 0
                     implies leads_by(first, start, of.steps@, walked, 0, first, begun, p.formal()) by {
@@ -2077,9 +2147,15 @@ impl Lower<'_> {
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 n <= of.steps@.len(),
+                extends(first, *self),
+                self.text@ == first.text@,
+                first.aggs is None ==> self.aggs is None && self.last_cut == first.last_cut,
+                first.aggs is None ==> all_looked(first.text@, first.names@, first.last_cut, self.s.named(), of.steps@, from, n as int),
+                from == (if input is None { 1int } else { 0 }),
                 is_mine == (input is None && starts(first, begun, *of)),
                 n == 0 ==> *self == first && *pipe == begun && plan == input && walked =~= Seq::empty(),
                 given == input,
+                n > 0 ==> plan is Some,
                 given is Some ==> plan is Some && walked.len() == n && (plan matches Some(q) && forall|start: Start| #[trigger]
                     is_given(first, begun, given->0.formal(), start) && start.from == 0 ==> leads_by(
                         first, start, of.steps@, walked, n as nat, *self, *pipe, q.formal(),
@@ -2111,6 +2187,24 @@ impl Lower<'_> {
             let made = made.at(place, self.s.via());
             proof_decl! { let ghost placed = made.formal(); }
             let eased = self.s.eased(made);
+            proof! {
+                let (had, now) = (mid.s.named(), self.s.named());
+                assert(now.subrange(0, had.len() as int) =~= had);
+                lemma_goes_on(first, before, mid, *self);
+                if first.aggs is None {
+                    lemma_all_looked_more(
+                        first.text@, first.names@, first.last_cut, before.s.named(), now, of.steps@, from, n as int,
+                    );
+                    assert(all_looked(first.text@, first.names@, first.last_cut, now, of.steps@, from, n + 1)) by {
+                        if let Does::Where(c) = step.does {
+                            if n >= from {
+                                assert(looks(before.text@, before.names@, before.last_cut, had, c));
+                                lemma_looks_more(first.text@, first.names@, first.last_cut, had, now, c);
+                            }
+                        }
+                    }
+                }
+            }
             proof! {
                 if is_mine && n == 0 {
                     assert forall|k: int| #[trigger] one_fork(of.steps@, k) implies !(k < 1) by {
@@ -2235,6 +2329,12 @@ impl Lower<'_> {
     /// Each of these is proved where it is lowered; here their contracts are one.
     #[verus_spec(r =>
         ensures
+            extends(*old(self), *final(self)),
+            final(self).text@ == old(self).text@,
+            old(self).aggs is None ==> final(self).aggs is None && final(self).last_cut == old(self).last_cut,
+            looks_in(
+                old(self).text@, old(self).names@, old(self).last_cut, final(self).s.named(), step.does,
+            ),
             is_sayable(*old(self), step.does) && is_steady(*old(self), old(pipe).turns()) ==> exists|way: Way| #[trigger] moves(
                     *old(self), *old(pipe), plan.formal(), *step, rest@, way, *final(self), *final(pipe),
                     r.formal(),
@@ -2276,6 +2376,7 @@ impl Lower<'_> {
         }
         let r = match &step.does {
             Does::Where(condition) if self.reads_index(condition, pipe) => {
+                self.look(condition);
                 self.where_asked(plan, condition)
             }
             Does::Where(condition) => {
@@ -2296,8 +2397,8 @@ impl Lower<'_> {
                             let whole = tidied(turned(turns, may), cols);
                             lemma_gives_tidied(input, h, cols, series, turned(turns, may));
                             assert(gives(input, h, cols, series, whole));
-                            lemma_where_turned(r.formal(), h, cols, *condition, series, turns, may);
-                            lemma_more(r.formal(), h, more, cols, series, turned(turns, led(may, h.t, *step, way)));
+                            assert(found_told(more.t, *condition));
+                            lemma_where_turned(r.formal(), more, cols, *condition, series, turns, may);
                         }
                     }
                 }
@@ -2555,6 +2656,7 @@ impl Lower<'_> {
             _ => self.command_open(plan, step, pipe),
         };
         proof! {
+            lemma_holds_in(before.text@, before.names@, before.last_cut, self.s.named(), step.does);
             if is_steady(before, old(pipe).turns()) {
                 if is_sayable(before, step.does) {
                     assert(leads(before, turns, input, *step, way, *self, pipe.turns(), r.formal()));
@@ -2570,6 +2672,7 @@ impl Lower<'_> {
     }
 
     /// `STATS`, whose rows have no order and are one where there is no `BY`.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         ensures
             final(self).text@ == old(self).text@,
@@ -2616,12 +2719,14 @@ impl Lower<'_> {
 
     /// `INLINE STATS`, whose rows keep their `$sort.` columns, and so their order. Nothing says
     /// so of the box that stands for one that is not lowered.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         ensures
             final(self).text@ == old(self).text@,
             extends(*old(self), *final(self)),
             final(pipe).most == old(pipe).most,
             old(pipe).turns().len() == 0 ==> final(pipe).turns().len() == 0,
+            old(self).aggs is None ==> final(self).aggs is None,
             is_steady(*old(self), old(pipe).turns()) ==> is_steady(*final(self), final(pipe).turns()),
             final(self).last_cut == old(self).last_cut,
             exists|kept: Stats, one: bool| #[trigger] inline_lowered(
@@ -2705,6 +2810,12 @@ impl Lower<'_> {
 
     /// The commands of which nothing is claimed: [`is_sayable`] says why of each. The engine is
     /// asked of both.
+    #[verus_spec(r =>
+        ensures
+            extends(*old(self), *final(self)),
+            final(self).text@ == old(self).text@,
+            old(self).aggs is None ==> final(self).aggs is None && final(self).last_cut == old(self).last_cut,
+    )]
     fn command_open(&mut self, plan: Plan, step: &Step, pipe: &mut Pipe) -> Plan {
         match &step.does {
             Does::Dedup => {

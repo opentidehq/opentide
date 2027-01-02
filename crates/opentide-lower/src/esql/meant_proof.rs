@@ -111,7 +111,8 @@ pub(super) open spec fn inlined_like(meant: Flow, got: Flow) -> bool {
 /// what the theorem of a whole query gives up of each command.
 ///
 /// - `WHERE`, `SORT`, `LIMIT`, `DEDUP` and `SAMPLE`: nothing.
-/// - `FROM`, `KEEP`, `DROP`, `RENAME`, `MV_EXPAND`, `GROK`, `DISSECT` and `ENRICH`: [`looks_like`].
+/// - `FROM`, `KEEP`, `DROP`, `RENAME`, `MV_EXPAND`, `GROK`, `DISSECT`, `ENRICH` and the
+///   others that set columns: [`looks_like`].
 /// - `STATS`: the order of its groups ([`grouped_like`]).
 /// - `INLINE STATS`: where in the row a column stands ([`inlined_like`]).
 /// - `LOOKUP JOIN`: the columns of the index that no later command names
@@ -1723,7 +1724,7 @@ proof fn lemma_run_more(
 }
 
 /// The source of a query, and the commands behind it up to the first `FORK`.
-proof fn lemma_run(
+pub(super) proof fn lemma_run(
     first: Lower<'_>,
     of: Pipeline,
     been: Seq<Been<'_>>,

@@ -510,7 +510,7 @@ fn by_chars(name: &str, args: Vec<Term>) -> Term {
                 is_one(of.one, v),
             ),
 )]
-fn single(of: &Val) -> Predicate {
+pub(super) fn single(of: &Val) -> Predicate {
     if of.one {
         let same = of.term.again();
         proof_decl! { let ghost copy = same; }

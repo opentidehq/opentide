@@ -2234,6 +2234,68 @@ proof fn lemma_row_where_all(
     assert(said.len() == aggs.len());
 }
 
+/// With no key every row is in one group.
+pub proof fn lemma_one_of_all(
+    rows: Table,
+    keys: spec_fn(Record) -> Seq<Seq<Value>>,
+    groups: Seq<Group>,
+)
+    requires
+        rows.len() > 0,
+        forall|row: Record| #[trigger] keys(row) == seq![Seq::<Value>::empty()],
+        is_grouped(rows, keys, groups),
+    ensures
+        groups.len() == 1,
+        forall|i: int| #[trigger] groups[0].rows.contains(i) <==> 0 <= i < rows.len(),
+        groups[0].rows.no_duplicates(),
+{
+    let none = Seq::<Value>::empty();
+    assert(keys(rows[0].row)[0] == none);
+    assert forall|g: int| 0 <= g < groups.len() implies (#[trigger] groups[g]).values == none by {
+        let first = groups[g].rows[0];
+        assert(keys(rows[first].row).contains(groups[g].values));
+    }
+    if groups.len() > 1 {
+        assert(groups[0].values == none && groups[1].values == none);
+    }
+    assert(in_a_group(groups, keys(rows[0].row)[0]));
+    assert(keys(rows[0].row).contains(none));
+    assert forall|i: int| #[trigger] groups[0].rows.contains(i) <==> 0 <= i < rows.len() by {
+        assert(groups[0].values == none);
+        if 0 <= i < rows.len() {
+            assert(keys(rows[i].row)[0] == none);
+            assert(keys(rows[i].row).contains(none));
+        }
+    }
+    let of = groups[0].rows;
+    assert forall|i: int, j: int| 0 <= i < of.len() && 0 <= j < of.len() && i != j implies of[i]
+        != of[j] by {
+        assert(rises(of));
+        if i < j {
+            assert(of[i] < of[j]);
+        } else {
+            assert(of[j] < of[i]);
+        }
+    }
+}
+
+/// With no key a row has the one key of no values.
+pub proof fn lemma_no_key(row: Record, values: spec_fn(Record) -> Seq<Value>)
+    requires
+        values(row) == Seq::<Value>::empty(),
+    ensures
+        keys_in(MissingKey::Same, ListKey::Whole, values(row)) == seq![Seq::<Value>::empty()],
+{
+    let none = Seq::<Value>::empty();
+    let columns = none.map_values(|v: Value| choices(v, ListKey::Whole));
+    assert(columns =~= Seq::<Seq<Value>>::empty());
+    let ways = product(columns);
+    assert(ways =~= seq![none]);
+    assert(ways.drop_last() =~= Seq::<Seq<Value>>::empty());
+    reveal_with_fuel(different_keys, 2);
+    assert(different_keys(ways) =~= seq![none]);
+}
+
 /// [`lemma_group_tells`] where the terms have their values only on rows of which
 /// `good` holds, as it does of each row that the `group` reads. An aggregate may
 /// have a condition: `only` says of a row whether it reads it.

@@ -43,6 +43,7 @@ mod dates;
 #[cfg(verus_keep_ghost)]
 mod dates_proof;
 mod dedup;
+mod doubted;
 mod evaluated;
 #[cfg(verus_keep_ghost)]
 mod evaluated_proof;
@@ -102,6 +103,15 @@ mod ordered_proof;
 mod others;
 mod outline;
 mod paired;
+mod queried;
+#[cfg(verus_keep_ghost)]
+mod queried_found;
+#[cfg(verus_keep_ghost)]
+mod queried_meant;
+#[cfg(verus_keep_ghost)]
+mod queried_proof;
+#[cfg(verus_keep_ghost)]
+mod queried_told;
 #[cfg(verus_keep_ghost)]
 mod renamed_proof;
 mod result;

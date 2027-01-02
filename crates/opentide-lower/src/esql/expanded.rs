@@ -20,7 +20,7 @@ use super::expanded_proof::{
 };
 use super::expr::{Lower, Stands};
 #[cfg(verus_keep_ghost)]
-use super::fits::{cols_of, column_of, keeps, known_of};
+use super::fits::{cols_of, column_of, extends, keeps, known_of, lemma_extends_refl};
 use super::sorted::Pipe;
 #[cfg(verus_keep_ghost)]
 use super::sorted_proof::{Turns, turned};
@@ -39,6 +39,7 @@ use crate::words::{BoxRows, DropKeep, Maps};
 #[verus_verify]
 impl Lower<'_> {
     /// An `MV_EXPAND` of what is no column: the engine is asked of the whole of it.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
@@ -53,10 +54,13 @@ impl Lower<'_> {
     /// For every table that its input may give, it gives what `stages::expand_command`
     /// says: the rows in any order. The columns of the last `SORT` stay, so the module has
     /// them in one that the engine may give.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         ensures
             final(self).text@ == old(self).text@,
+            old(self).aggs is None ==> final(self).last_cut == old(self).last_cut,
             final(self).aggs is None <==> old(self).aggs is None,
+            extends(*old(self), *final(self)),
             final(pipe).most is None,
             final(pipe).order == old(pipe).order,
             of.says matches Says::Name(Some(name)) ==> {
@@ -81,6 +85,7 @@ impl Lower<'_> {
             },
     )]
     pub(super) fn expand(&mut self, plan: Plan, at: ByteSpan, of: &Expr, pipe: &mut Pipe) -> Plan {
+        proof! { lemma_extends_refl(*self); }
         pipe.most = None;
         let Says::Name(Some(name)) = &of.says else {
             return self.expand_boxed(plan, at, of);

@@ -38,7 +38,8 @@ use super::evaluated_proof::plain;
 use super::expr::Stands;
 #[cfg(verus_keep_ghost)]
 use super::fits::{
-    covered, proved, said_of, said_single, singles_hold, steady, steady_under, typed, written_only,
+    covered, no_query, proved, said_of, said_single, singles_hold, steady, steady_under, typed,
+    written_only,
 };
 use super::meaning::{
     Columns, mapping_id, number_type, row_free, single, stored, type_of, whole_type,
@@ -604,7 +605,7 @@ pub(super) open spec fn only_ok(
     row: Record,
 ) -> bool {
     let q = asked(t, cols, row);
-    &&& covered(q, is_filter, c) && steady_under(q, only_stands(is_filter), c)
+    &&& covered(q, is_filter, c) && steady_under(q, only_stands(is_filter), c) && no_query(c)
     &&& reads_only(
         asked(t, rows_cols(t, cols, of), keyed_row(t, cols, rows, of.by@, row)),
         is_filter,

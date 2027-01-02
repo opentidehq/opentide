@@ -22,9 +22,9 @@ use super::expr::{Lower, Stands};
 use super::fits::{
     agrees_chain, agrees_chain_types, agrees_interval, agrees_number, agrees_opaque, agrees_range,
     agrees_read, bare, calendar, chain_step, cols_of, column_in, const_agrees, const_of,
-    constant_truth, covered, digits_only, everywhere, fits, gives_chain, gives_constant,
-    gives_expr, gives_opaque, keeps, refused, representable, said_of, shaped, steady, steady_under,
-    takes_row, truth_of, typed, unwraps, whole_literal, worth_of, written_only,
+    constant_truth, covered, digits_only, everywhere, finds_in, fits, gives_chain, gives_constant,
+    gives_expr, gives_opaque, keeps, no_query, refused, representable, said_of, shaped, steady,
+    steady_under, takes_row, truth_of, typed, unwraps, whole_literal, worth_of, written_only,
 };
 use super::meaning::{self, Asked};
 use super::value::{Ty, Val};
@@ -391,6 +391,66 @@ pub(super) proof fn lemma_steady_under(q: Asked, stands: Stands, of: Expr)
     }
 }
 
+/// A condition that looks in no query asks nothing of the run.
+pub(super) proof fn lemma_no_query(w: World, of: Expr)
+    requires
+        no_query(of),
+    ensures
+        finds_in(w, of),
+    decreases of,
+{
+    match of.says {
+        Says::All(parts) => {
+            assert forall|i: int| 0 <= i < parts@.len() implies finds_in(
+                w,
+                #[trigger] parts@[i],
+            ) by {
+                lemma_no_query(w, parts@[i]);
+            }
+        },
+        Says::Any(parts) => {
+            assert forall|i: int| 0 <= i < parts@.len() implies finds_in(
+                w,
+                #[trigger] parts@[i],
+            ) by {
+                lemma_no_query(w, parts@[i]);
+            }
+        },
+        Says::Not(x) => lemma_no_query(w, *x),
+        _ => {},
+    }
+}
+
+/// Nor does one that stands in a value.
+pub(super) proof fn lemma_steady_finds(q: Asked, stands: Stands, w: World, of: Expr)
+    requires
+        steady(q, stands, of),
+    ensures
+        finds_in(w, of),
+    decreases of,
+{
+    match of.says {
+        Says::All(parts) => {
+            assert forall|i: int| 0 <= i < parts@.len() implies finds_in(
+                w,
+                #[trigger] parts@[i],
+            ) by {
+                lemma_steady_finds(q, stands, w, parts@[i]);
+            }
+        },
+        Says::Any(parts) => {
+            assert forall|i: int| 0 <= i < parts@.len() implies finds_in(
+                w,
+                #[trigger] parts@[i],
+            ) by {
+                lemma_steady_finds(q, stands, w, parts@[i]);
+            }
+        },
+        Says::Not(x) => lemma_steady_finds(q, stands, w, *x),
+        _ => {},
+    }
+}
+
 /// Whether an expression is a condition, whose value is its truth.
 pub(super) open spec fn is_condition(of: Expr) -> bool {
     of.says is Compare || of.says is All || of.says is Any || of.says is Not || of.says is In
@@ -514,6 +574,7 @@ proof fn lemma_condition_question(
     hide(agrees_range);
     let cleared = Stands { choosing: stands.choosing, several: stands.several, under_not: false };
     lemma_steady_under(q, cleared, of);
+    lemma_steady_finds(q, stands, w, of);
     lemma_said(q, of, stands);
     lemma_condition_is_truth(q, of);
     let truth = meaning::holds(q, of);

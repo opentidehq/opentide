@@ -5,7 +5,6 @@
 use opentide_core::ByteSpan;
 use opentide_esql::Catalog;
 use opentide_esql::reading::{Expr, Says};
-use opentide_mir::Kind as Is;
 #[cfg(verus_keep_ghost)]
 use opentide_mir::json;
 #[cfg(verus_keep_ghost)]
@@ -251,12 +250,6 @@ impl Columns {
         }
     }
 
-    /// Every name with its column, in no order that means anything.
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
-    pub fn list(&self) -> &[(String, Column)] {
-        &self.0
-    }
-
     /// Leaves every name and nothing else that is known of its column.
     #[verus_spec(
         ensures
@@ -343,17 +336,6 @@ pub enum Rank {
     Other,
     /// One or the other: the index mapping says which.
     Open(Unknown),
-}
-
-impl Rank {
-    /// What goes by the values' own order, or the box that stands for it.
-    pub fn choose(&self, own: Term, boxed: Term) -> Term {
-        match self {
-            Self::Own => own,
-            Self::Other => boxed,
-            Self::Open(why) => Term::open(why, own, boxed),
-        }
-    }
 }
 
 /// The aggregates of one `STATS`, while its expressions are read.
@@ -1264,153 +1246,6 @@ pub(super) fn some_of_it(of: Term, ty: Ty) -> Val {
     }
 }
 
-verus! {
-
-/// Whether a list has a name.
-pub open spec fn has_text(names: Seq<String>, name: Text) -> bool {
-    exists|k: int| 0 <= k < names.len() && #[trigger] names[k]@ == name
-}
-
-/// Whether what a module writes names a column: a member `field` that is a text, at any depth,
-/// but in a constant.
-pub open spec fn names_column(of: formal::Json, name: Text) -> bool
-    decreases of, 0nat,
-{
-    match of {
-        formal::Json::List(items) => exists|i: int|
-            0 <= i < items.len() && names_column(#[trigger] items[i], name),
-        formal::Json::Object(members) => exists|i: int|
-            0 <= i < members.len() && member_names((#[trigger] members[i]).0, members[i].1, name),
-        _ => false,
-    }
-}
-
-/// The same of one member of an object.
-pub open spec fn member_names(key: Text, value: formal::Json, name: Text) -> bool
-    decreases value, 1nat,
-{
-    if key == "field"@ && value is Str {
-        value->Str_0 == name
-    } else {
-        key != "const"@ && names_column(value, name)
-    }
-}
-
-/// A list with one more text has that one and those it had.
-proof fn lemma_has_pushed(names: Seq<String>, more: Seq<String>)
-    requires
-        more.len() == names.len() + 1,
-        more.drop_last() == names,
-    ensures
-        forall|name: Text| #[trigger]
-            has_text(more, name) <==> has_text(names, name) || more.last()@ == name,
-{
-    assert forall|name: Text| #[trigger] has_text(more, name) implies has_text(names, name)
-        || more.last()@ == name by {
-        let k = choose|k: int| 0 <= k < more.len() && #[trigger] more[k]@ == name;
-        if k < names.len() {
-            assert(names[k]@ == name);
-        }
-    }
-    assert forall|name: Text|
-        has_text(names, name) || more.last()@ == name implies #[trigger] has_text(more, name) by {
-        if has_text(names, name) {
-            let k = choose|k: int| 0 <= k < names.len() && #[trigger] names[k]@ == name;
-            assert(more[k]@ == name);
-        } else {
-            assert(more[more.len() - 1]@ == name);
-        }
-    }
-}
-
-} // verus!
-/// The names of the columns something reads.
-#[verus_verify]
-#[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
-#[verus_spec(
-    ensures
-        forall|name: Text| #[trigger] has_text(final(out)@, name) <==> (has_text(old(out)@, name)
-            || names_column(json(*of), name)),
-)]
-pub fn read_by(of: &Json, out: &mut Vec<String>) {
-    proof_decl! { let ghost before = out@; }
-    match &of.kind {
-        Is::List(items) => {
-            let mut i = 0;
-            #[cfg_attr(verus_keep_ghost, verus_spec(
-                invariant
-                    i <= items@.len(),
-                    forall|name: Text| #[trigger] has_text(out@, name) <==> (has_text(before, name)
-                        || exists|k: int| 0 <= k < i && names_column(json(#[trigger] items@[k]), name)),
-                decreases items@.len() - i,
-            ))]
-            while i < items.len() {
-                read_by(&items[i], out);
-                i += 1;
-            }
-            proof! {
-                let written = json(*of)->List_0;
-                assert forall|k: int| 0 <= k < items@.len() implies #[trigger] written[k] == json(items@[k]) by {}
-                assert forall|name: Text| #[trigger] has_text(out@, name) <==> (has_text(before, name)
-                    || names_column(json(*of), name)) by {
-                    if exists|k: int| 0 <= k < i && names_column(json(#[trigger] items@[k]), name) {
-                        let k = choose|k: int| 0 <= k < i && names_column(json(#[trigger] items@[k]), name);
-                        assert(names_column(written[k], name));
-                    }
-                    if names_column(json(*of), name) {
-                        let k = choose|k: int| 0 <= k < written.len() && names_column(#[trigger] written[k], name);
-                        assert(names_column(json(items@[k]), name));
-                    }
-                }
-            }
-        }
-        Is::Object(members) => {
-            let mut i = 0;
-            #[cfg_attr(verus_keep_ghost, verus_spec(
-                invariant
-                    i <= members@.len(),
-                    forall|name: Text| #[trigger] has_text(out@, name) <==> (has_text(before, name)
-                        || exists|k: int| 0 <= k < i && member_names((#[trigger] members@[k]).0@, json(members@[k].1), name)),
-                decreases members@.len() - i,
-            ))]
-            while i < members.len() {
-                let (key, value) = &members[i];
-                proof_decl! { let ghost so_far = out@; }
-                let column = match &value.kind {
-                    Is::Str(name) if key.as_str() == "field" => Some(name),
-                    _ => None,
-                };
-                if let Some(name) = column {
-                    out.push(name.clone());
-                    proof! {
-                        assert(out@.drop_last() =~= so_far);
-                        lemma_has_pushed(so_far, out@);
-                    }
-                } else if key.as_str() != "const" {
-                    read_by(value, out);
-                }
-                i += 1;
-            }
-            proof! {
-                let written = json(*of)->Object_0;
-                assert forall|k: int| 0 <= k < members@.len() implies #[trigger] written[k] == (members@[k].0@, json(members@[k].1)) by {}
-                assert forall|name: Text| #[trigger] has_text(out@, name) <==> (has_text(before, name)
-                    || names_column(json(*of), name)) by {
-                    if exists|k: int| 0 <= k < i && member_names((#[trigger] members@[k]).0@, json(members@[k].1), name) {
-                        let k = choose|k: int| 0 <= k < i && member_names((#[trigger] members@[k]).0@, json(members@[k].1), name);
-                        assert(member_names(written[k].0, written[k].1, name));
-                    }
-                    if names_column(json(*of), name) {
-                        let k = choose|k: int| 0 <= k < written.len() && member_names((#[trigger] written[k]).0, written[k].1, name);
-                        assert(member_names(members@[k].0@, json(members@[k].1), name));
-                    }
-                }
-            }
-        }
-        _ => {}
-    }
-}
-
 /// Two texts with a mark between them.
 #[verus_spec(r =>
     ensures
@@ -1508,7 +1343,7 @@ mod tests {
     }
 
     fn names(of: &Columns) -> Vec<&str> {
-        of.list().iter().map(|(name, _)| name.as_str()).collect()
+        of.0.iter().map(|(name, _)| name.as_str()).collect()
     }
 
     /// What the proved contracts of `insert`, `remove` and `forget` say, held to the code.

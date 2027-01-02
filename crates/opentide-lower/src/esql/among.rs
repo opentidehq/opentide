@@ -3,7 +3,7 @@
 //!
 //! Verus: pending #5242
 
-use opentide_esql::reading::{Expr, Pipeline, Says};
+use opentide_esql::reading::{Expr, Says};
 
 #[cfg(verus_keep_ghost)]
 use super::among_proof::{
@@ -139,29 +139,6 @@ impl Lower<'_> {
             }
         }
         r
-    }
-
-    /// `x IN (FROM …)`: whether the value is in the one column that the query gives.
-    // unproved(pending #5242): the values of that column are what the query gives, for which
-    // `in_subquery` (`stats.rs`) writes a plan of its own. The proof needs that plan's
-    // contract (`Lower::subquery`, as `whole` has it of a query) and ties it to
-    // `meaning::one_column`, which is uninterpreted. Until then `fits::waits` leaves every
-    // `InQuery` out of the theorem.
-    #[verus_verify(external_body)]
-    #[verus_spec(r =>
-        ensures
-            keeps(*old(self), *final(self)),
-    )]
-    fn in_queried(
-        &mut self,
-        left: &Expr,
-        negated: bool,
-        sub: &Pipeline,
-        stands: Stands,
-    ) -> Predicate {
-        let left = self.value(left, stands);
-        let of = self.in_subquery(left, sub);
-        negated_if(negated, of)
     }
 
     /// `IN` of values. A casing beside one text, or beside what names no

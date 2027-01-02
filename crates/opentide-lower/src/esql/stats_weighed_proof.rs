@@ -147,6 +147,11 @@ pub(crate) open spec fn value_cast(name: Text) -> bool {
         != "to_timeduration"@
 }
 
+/// Whether an expression is a call of a function of letter case, which a comparison reads past.
+pub(crate) open spec fn cases(of: Expr) -> bool {
+    of.says matches Says::Call(c) && (c.name@ == "to_lower"@ || c.name@ == "to_upper"@)
+}
+
 /// Whether `to` is an expression with a quotient in the place of each `WEIGHTED_AVG`.
 pub(crate) open spec fn rewrote(e: Expr, to: Expr, f: Swaps) -> bool
     decreases e,
@@ -183,6 +188,10 @@ pub(crate) open spec fn rewrote(e: Expr, to: Expr, f: Swaps) -> bool
                 *y,
                 f,
             ),
+            (Says::Compare(op, a, b), Says::Compare(also, c, d)) => {
+                &&& also == op && !cases(*a) && !cases(*b)
+                &&& rewrote(*a, *c, f) && rewrote(*b, *d, f)
+            },
             _ => false,
         }
     }
@@ -274,6 +283,7 @@ pub(crate) open spec fn weighs_in(e: Expr) -> bool
         match e.says {
             Says::Minus(x) => weighs_in(*x),
             Says::Cast(x, _) => weighs_in(*x),
+            Says::Compare(_, left, right) => weighs_in(*left) || weighs_in(*right),
             Says::Chain(first, rest) => weighs_in(*first) || exists|i: int|
                 0 <= i < rest@.len() && weighs_in((#[trigger] rest@[i]).1),
             Says::Call(c) => exists|i: int|
@@ -317,6 +327,14 @@ pub(crate) open spec fn places(e: Expr, seen: Seq<usize>) -> Option<Seq<usize>>
                 places(*x, seen)
             } else {
                 None
+            },
+            Says::Compare(_, left, right) => if cases(*left) || cases(*right) {
+                None
+            } else {
+                match places(*left, seen) {
+                    Some(more) => places(*right, more),
+                    None => None,
+                }
             },
             _ => None,
         }
@@ -479,6 +497,10 @@ proof fn lemma_more(e: Expr, to: Expr, f: Swaps, g: Swaps)
             },
             (Says::Minus(x), Says::Minus(y)) => lemma_more(*x, *y, f, g),
             (Says::Cast(x, _), Says::Cast(y, _)) => lemma_more(*x, *y, f, g),
+            (Says::Compare(_, a, b), Says::Compare(_, c, d)) => {
+                lemma_more(*a, *c, f, g);
+                lemma_more(*b, *d, f, g);
+            },
             _ => {},
         }
     }
@@ -681,6 +703,62 @@ pub(crate) proof fn lemma_join_rest(
     }
 }
 
+/// The same of a comparison.
+pub(crate) proof fn lemma_join_sides(
+    e: Expr,
+    says: Says,
+    f: Swaps,
+    g: Swaps,
+    from: int,
+    mid: Seq<usize>,
+    seen: Seq<usize>,
+)
+    requires
+        0 <= from <= mid.len() <= seen.len(),
+        unlike(seen),
+        forall|i: int| 0 <= i < mid.len() ==> #[trigger] seen[i] == mid[i],
+        !steady(e) && counts(e),
+        dated(f, mid, from) && dated(g, seen, mid.len() as int),
+        match (e.says, says) {
+            (Says::Compare(op, a, b), Says::Compare(also, c, d)) => {
+                &&& also == op && !cases(*a) && !cases(*b)
+                &&& rewrote(*a, *c, f) && swapped(f, *c)
+                &&& rewrote(*b, *d, g) && swapped(g, *d)
+            },
+            _ => false,
+        },
+    ensures
+        ({
+            let h = f.union_prefer_right(g);
+            dated(h, seen, from) && forall|to: Expr| #[trigger]
+                placed(e, to) && to.says == says ==> rewrote(e, to, h) && swapped(h, to)
+        }),
+{
+    let h = f.union_prefer_right(g);
+    lemma_union(f, g, from, mid, seen);
+    match (e.says, says) {
+        (Says::Compare(_, a, b), Says::Compare(_, c, d)) => {
+            lemma_more(*a, *c, f, h);
+            lemma_more(*b, *d, g, h);
+            assert forall|to: Expr| #[trigger] placed(e, to) && to.says == says implies rewrote(
+                e,
+                to,
+                h,
+            ) && swapped(h, to) by {
+                assert forall|x: Expr| #[trigger] h.contains_key(x) implies weighs(x)
+                    && quotient_of(x, h[x]) && part_of(h[x], to) by {
+                    if g.contains_key(x) {
+                        assert(part_of(g[x], *d));
+                    } else {
+                        assert(f.contains_key(x) && part_of(f[x], *c));
+                    }
+                }
+            }
+        },
+        _ => {},
+    }
+}
+
 // What it gives --------------------------------------------------------------------
 /// The parts of a quotient stand in it.
 proof fn lemma_quotient_parts(of: Expr, to: Expr)
@@ -756,6 +834,13 @@ proof fn lemma_part_kept(e: Expr, to: Expr, f: Swaps, a: Expr)
             },
             (Says::Minus(x), Says::Minus(y)) => lemma_part_kept(*x, *y, f, a),
             (Says::Cast(x, _), Says::Cast(y, _)) => lemma_part_kept(*x, *y, f, a),
+            (Says::Compare(_, left, right), Says::Compare(_, start, end)) => {
+                if part_of(a, *left) {
+                    lemma_part_kept(*left, *start, f, a);
+                } else {
+                    lemma_part_kept(*right, *end, f, a);
+                }
+            },
             _ => {},
         }
     }
@@ -820,6 +905,13 @@ proof fn lemma_part_back(e: Expr, to: Expr, f: Swaps, a: Expr)
             },
             (Says::Minus(x), Says::Minus(y)) => lemma_part_back(*x, *y, f, a),
             (Says::Cast(x, _), Says::Cast(y, _)) => lemma_part_back(*x, *y, f, a),
+            (Says::Compare(_, left, right), Says::Compare(_, start, end)) => {
+                if part_of(a, *start) {
+                    lemma_part_back(*left, *start, f, a);
+                } else {
+                    lemma_part_back(*right, *end, f, a);
+                }
+            },
             _ => {},
         }
     }
@@ -1296,6 +1388,11 @@ proof fn lemma_has_both(e: Expr, to: Expr, f: Swaps)
             },
             (Says::Minus(x), Says::Minus(y)) => (*x, *y),
             (Says::Cast(x, _), Says::Cast(y, _)) => (*x, *y),
+            (Says::Compare(_, a, b), Says::Compare(_, c, d)) => if !steady(*a) {
+                (*a, *c)
+            } else {
+                (*b, *d)
+            },
             _ => arbitrary(),
         };
         assert(part_of(x, e) && part_of(y, to)) by {
@@ -1457,6 +1554,7 @@ proof fn lemma_over_out(
         match e.says {
             Says::Call(_) => lemma_call_same(t, cols, row, by, said, e, to, f),
             Says::Chain(_, _) => lemma_chain_same(t, cols, row, by, said, e, to, f),
+            Says::Compare(..) => lemma_sides_same(t, cols, row, by, said, e, to, f),
             _ => lemma_one_same(t, cols, row, by, said, e, to, f),
         }
     }
@@ -1617,7 +1715,8 @@ proof fn lemma_one_same(
     requires
         rewrote(e, to, f),
         forall|a: Expr| #[trigger] f.contains_key(a) ==> weighs(a),
-        !(e.says is Chain) && !(e.says is Call) && !steady(e),
+        e.says is Minus || e.says is Cast,
+        !steady(e),
         has_aggregate(e) && has_aggregate(to),
         key_written(t, by, e) == key_written(t, by, to),
     ensures
@@ -1645,6 +1744,59 @@ proof fn lemma_one_same(
                 over_type(cols, *x),
                 over_value(t, cols, row, by, said, *y),
             );
+        },
+        _ => {},
+    }
+}
+
+/// A side of a comparison is the same text, or none, and is read by the same type.
+proof fn lemma_side_out(q: meaning::Asked, e: Expr, to: Expr, f: Swaps)
+    requires
+        rewrote(e, to, f),
+        !cases(e),
+    ensures
+        meaning::text_literal(e) == meaning::text_literal(to),
+        meaning::mapping_id(q, e) == meaning::mapping_id(q, to),
+        !meaning::is_casing(e) && !meaning::is_casing(to),
+{
+    if !steady(e) {
+        lemma_has_both(e, to, f);
+    }
+}
+
+/// A comparison.
+#[verifier::spinoff_prover]
+proof fn lemma_sides_same(
+    t: Told,
+    cols: Columns,
+    row: Record,
+    by: Seq<Field>,
+    said: spec_fn(Expr) -> Value,
+    e: Expr,
+    to: Expr,
+    f: Swaps,
+)
+    requires
+        rewrote(e, to, f),
+        forall|a: Expr| #[trigger] f.contains_key(a) ==> weighs(a),
+        e.says is Compare && !steady(e),
+        has_aggregate(e) && has_aggregate(to),
+        key_written(t, by, e) == key_written(t, by, to),
+    ensures
+        over_type(cols, e) == over_type(cols, to),
+        operand_name(cols, e) == operand_name(cols, to),
+        key_written(t, by, e) is None ==> over_value(t, cols, row, by, said_of(t, cols, f, said), e)
+            == over_value(t, cols, row, by, said, to),
+    decreases e, 1nat, 0nat,
+{
+    hide(said_of);
+    let q = asked(t, cols, row);
+    match (e.says, to.says) {
+        (Says::Compare(_, a, b), Says::Compare(_, c, d)) => {
+            lemma_over_out(t, cols, row, by, said, *a, *c, f);
+            lemma_over_out(t, cols, row, by, said, *b, *d, f);
+            lemma_side_out(q, *a, *c, f);
+            lemma_side_out(q, *b, *d, f);
         },
         _ => {},
     }

@@ -61,7 +61,7 @@ spec fn known_as(known: Map<Text, meaning::Column>, first: meaning::Columns, nam
 }
 
 /// A name is known where a column of the list has it.
-proof fn lemma_known_at(list: Seq<(String, Column)>, name: Text)
+pub(super) proof fn lemma_known_at(list: Seq<(String, Column)>, name: Text)
     ensures
         known_of(list).contains_key(name) <==> exists|j: int|
             0 <= j < list.len() && (#[trigger] list[j]).0@ == name,
