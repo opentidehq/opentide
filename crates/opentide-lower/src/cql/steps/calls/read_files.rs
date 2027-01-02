@@ -96,9 +96,7 @@ verus! {
 // ---- The stage and the rows
 /// The stage of `readFile()` of lookup files.
 spec fn files_stage(files: Seq<Text>, include: Seq<Text>) -> Stage {
-    in_any_order(
-        read_stage(files.map_values(|f: Text| file_rows(f)), Include::Only(include), None),
-    )
+    in_any_order(read_stage(files.map_values(|f: Text| file_rows(f)), Include::Only(include), None))
 }
 
 /// The records of each file, as a module holds them.
@@ -156,9 +154,7 @@ proof fn lemma_one_gathers(j: formal::Json, file: Text)
         w,
         p,
         at,
-    ) == Ok::<_, opentide_semantics::env::Stop>(
-        unbacked(records(w.env, seq![file]).flatten()),
-    ) by {
+    ) == Ok::<_, opentide_semantics::env::Stop>(unbacked(records(w.env, seq![file]).flatten())) by {
         reference_is(w, p, at);
         let of = records(w.env, seq![file]);
         of.lemma_flatten_one_element();
@@ -366,9 +362,7 @@ proof fn lemma_keeps(
         }
         lemma_each_gives(rows.len(), f, to);
         assert(nodes_map_is(rows, sets, keep, drop, here, f));
-        assert(Seq::new(rows.len(), to) =~= unbacked(
-            all.map_values(|r: Record| kept(r, names)),
-        ));
+        assert(Seq::new(rows.len(), to) =~= unbacked(all.map_values(|r: Record| kept(r, names))));
     }
 }
 
@@ -406,11 +400,12 @@ proof fn lemma_kept_row(g: Ground, query: Text, cols: Layout, row: Record, names
         ),
 {
     let y = kept(row, names);
-    assert forall|c: Text| #[trigger] value_at(y, c) == (if names.contains(c) {
-        value_at(row, c)
-    } else {
-        Value::Missing
-    }) by {
+    assert forall|c: Text| #[trigger]
+        value_at(y, c) == (if names.contains(c) {
+            value_at(row, c)
+        } else {
+            Value::Missing
+        }) by {
         lemma_then_holds(
             row,
             Seq::empty(),
@@ -538,9 +533,9 @@ proof fn lemma_read_flows(
         lemma_some_events(w, at, old_j, plans, s, was);
         let before = choose|before: Events| #[trigger] was(g, before);
         let parts = of.map_values(|of: Seq<Record>| of.map_values(|r: Record| row_event(r)));
-        let from = files.map_values(|f: Text| (w.env.references)(f).map_values(
-            |r: Record| file_row(r),
-        ));
+        let from = files.map_values(
+            |f: Text| (w.env.references)(f).map_values(|r: Record| file_row(r)),
+        );
         assert(from =~= parts) by {
             assert forall|i: int| 0 <= i < files.len() implies #[trigger] from[i] == parts[i] by {
                 let file = (w.env.references)(files[i]);
@@ -553,8 +548,7 @@ proof fn lemma_read_flows(
         }
         lemma_flatten_mapped(of, |r: Record| row_event(r));
         let made = all.map_values(|r: Record| only(row_event(r), Include::Only(include)));
-        assert(from.flatten().map_values(|row: Event| only(row, Include::Only(include)))
-            =~= made);
+        assert(from.flatten().map_values(|row: Event| only(row, Include::Only(include))) =~= made);
         assert forall|order: Seq<int>| #[trigger] in_turn(g, t.by, given, order) implies may(
             g,
             arranged(events(g, t, given), order),
@@ -959,9 +953,8 @@ proof fn lemma_columns_kept(names: Seq<Text>)
         let i = names.index_of(c);
         assert(names[i] == c);
     }
-    assert forall|c: Text| set.map(|name: Text| column_of(name)).contains(c) <==> set.contains(
-        c,
-    ) by {
+    assert forall|c: Text|
+        set.map(|name: Text| column_of(name)).contains(c) <==> set.contains(c) by {
         if set.contains(c) {
             assert(column_of(c) == c);
         }
