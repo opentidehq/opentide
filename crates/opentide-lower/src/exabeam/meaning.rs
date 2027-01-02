@@ -90,7 +90,7 @@ pub ghost struct Named {
     pub name: Text,
     /// What it holds.
     pub holds: Holds,
-    /// Where no page says what a read of the field gives: the name of that answer.
+    /// Where no page says what a read of the field gives: its name, in lower case.
     pub unsaid: Option<Text>,
     /// Where no page says which of two columns it is: what the profile leaves open, and
     /// the other column.
@@ -203,7 +203,7 @@ pub open spec fn before_name(name: Text) -> Text {
 /// the guide writes `SELECT vendor WHERE product:"Exabeam"` as `SELECT vendor |
 /// product:"Exabeam"` too, which reads it as it was, and says of a pipe that it hands on
 /// a result, which has no such field. Which of the two is open. Of a result that groups
-/// rows, or of a SELECT behind another, each such field has an answer of its own.
+/// rows, or of a SELECT behind another, no page says what such a read gives.
 pub open spec fn field_of(q: Asked, name: Text) -> Named {
     match (last_named(q.shown, lower(name)), q.before) {
         (Some(of), _) => of,
@@ -218,7 +218,7 @@ pub open spec fn field_of(q: Asked, name: Text) -> Named {
         (None, _) => {
             let of = field_of_event(name);
             if q.closed {
-                Named { unsaid: Some(open_name("not_selected"@) + ":"@ + lower(name)), ..of }
+                Named { unsaid: Some(lower(name)), ..of }
             } else {
                 of
             }
@@ -226,10 +226,16 @@ pub open spec fn field_of(q: Asked, name: Text) -> Named {
     }
 }
 
+/// What a read of a field that the rows may not have gives in a row. No page says it, so
+/// Exabeam is asked, with the field and the row: it may differ from row to row.
+pub open spec fn unsaid_value(e: Env, name: Text, row: Record) -> Value {
+    answer(e, "field"@, seq![Value::Str(name), Value::Map(visible(row))])
+}
+
 /// What an event has there.
 pub open spec fn value_of(q: Asked, of: Named) -> Value {
     match (of.unsaid, of.other) {
-        (Some(id), _) => one((q.env.opened)(id).value),
+        (Some(name), _) => one(unsaid_value(q.env, name, q.row)),
         (None, Some((id, name))) if (q.env.opened)(id).nth == 1 => one(
             column(Value::Map(q.row), name),
         ),

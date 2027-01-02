@@ -7,6 +7,8 @@ use opentide_exabeam::statements::{Function, Selected, Shows, Statement};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::formed::admits;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
@@ -119,7 +121,7 @@ fn aggregated(function: Function, field: Option<&Column>) -> Agg {
 /// What a row is grouped by, of a field: no page says whether the case of a text counts.
 #[verus_spec(r =>
     ensures
-        forall|w: World, at: Scope| #[trigger] worth(w, r, at, key_term(w.env, key.means(), at.row)),
+        forall|w: World, at: Scope| admits(w.module, w.env) ==> #[trigger] worth(w, r, at, key_term(w.env, key.means(), at.row)),
 )]
 fn grouping(key: &Column) -> Term {
     match key.holds {
@@ -256,8 +258,7 @@ impl Lower<'_, '_> {
         keys
     }
 
-    /// A field as a column of the result of the group. What no page says of a read stays
-    /// so.
+    /// A field as a column of the result of the group.
     #[verus_spec(r =>
         ensures
             match r {
@@ -270,7 +271,6 @@ impl Lower<'_, '_> {
         let found = place_in(keys, &from.name);
         proof! { lemma_found_key(keys@, from, found); }
         match found {
-            Some(_) if from.unsaid.is_some() => Some(from),
             Some(i) => Some(Column::new(keys[i].name.clone(), from.holds)),
             None => None,
         }
@@ -505,11 +505,10 @@ impl Lower<'_, '_> {
                     proof! { assert(shown.means() == field_of(q, name@)); }
                     let from = match self.of_group(&keys, shown) {
                         Some(from) => from,
-                        None => Column::unsaid(name, "not_selected"),
+                        None => Column::unsaid(name),
                     };
                     proof_decl! { let ghost read = from.means(); }
                     proof! {
-                        reveal_strlit("not_selected");
                         assert(is_sorted_from(q, key_columns, name@, read));
                     }
                     let carried = self.carried(&parts.out, from, n, &mut made.set);
@@ -699,7 +698,7 @@ impl Lower<'_, '_> {
                     all@[counted.len() + m].formal(),
                 ),
                 forall|j: int| 0 <= j < i ==> (#[trigger] by@[j]).0@ == grouped_as(read, j),
-                forall|w: World, s: Scope, j: int| 0 <= j < i
+                forall|w: World, s: Scope, j: int| admits(w.module, w.env) && 0 <= j < i
                     ==> #[trigger] worth(w, by@[j].1, s, key_term(w.env, keys@[j].means(), s.row)),
             decreases keys@.len() - i,
         ))]
@@ -944,7 +943,8 @@ mod tests {
     }
 
     /// A key that the result does not show is kept under a name of the module's own
-    /// to sort by; a field that is not handed on is nowhere to read.
+    /// to sort by; of a field that is not handed on Exabeam is asked, for
+    /// each group.
     #[test]
     fn a_sort_reads_a_key_that_is_not_shown() {
         let by_key = module("SELECT COUNT(*) AS n GROUP-BY user ORDER-BY user LIMIT 1");
@@ -953,8 +953,12 @@ mod tests {
         assert_eq!(maps[0]["set"][0][0], "$s0");
         assert_eq!(maps[0]["keep"], json!(["n"]));
         let gone = module("SELECT COUNT(*) AS n ORDER-BY user LIMIT 1");
-        assert!(having(&gone, "node", "map").is_empty());
-        assert!(having(&gone, "field", "$s0").is_empty());
-        assert_eq!(having(&gone, "id", "exabeam:not_selected:user").len(), 1);
+        let maps = having(&gone, "node", "map");
+        assert_eq!(maps.len(), 1);
+        assert_eq!(maps[0]["set"][0][0], "$s0");
+        assert_eq!(
+            maps[0]["set"][0][1]["args"],
+            json!([{"const": "user"}, {"row": true}])
+        );
     }
 }

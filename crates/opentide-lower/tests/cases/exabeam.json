@@ -4394,9 +4394,9 @@
    }
   ],
   "environment": {
-   "open": {
-    "exabeam:not_selected:bytes_in": {
-     "value": null
+   "boxes": {
+    "field": {
+     "else": null
     }
    }
   },
@@ -4487,9 +4487,9 @@
    }
   ],
   "environment": {
-   "open": {
-    "exabeam:not_selected:bytes_in": {
-     "value": null
+   "boxes": {
+    "field": {
+     "else": null
     }
    }
   },
@@ -5195,9 +5195,9 @@
    }
   ],
   "environment": {
-   "open": {
-    "exabeam:not_selected:user": {
-     "value": null
+   "boxes": {
+    "field": {
+     "else": null
     }
    }
   },
@@ -5253,9 +5253,9 @@
    }
   ],
   "environment": {
-   "open": {
-    "exabeam:not_selected:user": {
-     "value": null
+   "boxes": {
+    "field": {
+     "else": null
     }
    }
   },
@@ -7110,7 +7110,7 @@
   ]
  },
  {
-  "name": "a_field_that_groups_leave_out_has_one_answer",
+  "name": "a_field_that_groups_leave_out_is_asked_for",
   "query": "SELECT user, COUNT(*) AS n GROUP-BY user | host:\"a\"",
   "covers": [
    "keyword::GROUP-BY"
@@ -7126,13 +7126,432 @@
    }
   ],
   "environment": {
-   "open": {
-    "exabeam:not_selected:host": {
-     "value": null
+   "boxes": {
+    "field": {
+     "else": null
     }
    }
   },
   "rows": []
+ },
+ {
+  "name": "a_field_that_groups_leave_out_may_differ_for_each_row",
+  "query": "SELECT user, COUNT(*) AS n GROUP-BY user | SELECT host, COUNT(*) AS m GROUP-BY host",
+  "covers": [
+   "keyword::GROUP-BY"
+  ],
+  "says": "hand",
+  "source": "no page says: Exabeam is asked with the row",
+  "events": [
+   {
+    "fields": {
+     "user": "joe",
+     "host": "a",
+     "bytes_in": 7
+    }
+   },
+   {
+    "fields": {
+     "user": "ann",
+     "host": "b",
+     "bytes_in": 3
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "field": {
+     "cases": [
+      {
+       "args": [
+        "host",
+        {
+         "user": "joe",
+         "n": 1
+        }
+       ],
+       "gives": "a"
+      },
+      {
+       "args": [
+        "host",
+        {
+         "user": "ann",
+         "n": 1
+        }
+       ],
+       "gives": "b"
+      }
+     ]
+    }
+   }
+  },
+  "rows": [
+   {
+    "host": "a",
+    "m": 1
+   },
+   {
+    "host": "b",
+    "m": 1
+   }
+  ]
+ },
+ {
+  "name": "a_filter_of_a_field_that_groups_leave_out_finds_some_rows",
+  "query": "SELECT user, COUNT(*) AS n GROUP-BY user | host:\"a\"",
+  "covers": [
+   "keyword::GROUP-BY"
+  ],
+  "says": "hand",
+  "source": "no page says: Exabeam is asked with the row",
+  "events": [
+   {
+    "fields": {
+     "user": "joe",
+     "host": "a",
+     "bytes_in": 7
+    }
+   },
+   {
+    "fields": {
+     "user": "ann",
+     "host": "b",
+     "bytes_in": 3
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "field": {
+     "cases": [
+      {
+       "args": [
+        "host",
+        {
+         "user": "joe",
+         "n": 1
+        }
+       ],
+       "gives": "a"
+      },
+      {
+       "args": [
+        "host",
+        {
+         "user": "ann",
+         "n": 1
+        }
+       ],
+       "gives": "b"
+      }
+     ]
+    }
+   }
+  },
+  "rows": [
+   {
+    "user": "joe",
+    "n": 1
+   }
+  ]
+ },
+ {
+  "name": "groups_are_sorted_by_what_is_said_of_each",
+  "query": "SELECT user, COUNT(*) AS n GROUP-BY user ORDER-BY bytes_in ASC LIMIT 1",
+  "covers": [
+   "keyword::ORDER-BY"
+  ],
+  "says": "hand",
+  "source": "no page says: Exabeam is asked with the row",
+  "events": [
+   {
+    "fields": {
+     "user": "joe",
+     "host": "a",
+     "bytes_in": 7
+    }
+   },
+   {
+    "fields": {
+     "user": "ann",
+     "host": "b",
+     "bytes_in": 3
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "field": {
+     "cases": [
+      {
+       "args": [
+        "bytes_in",
+        {
+         "user": "joe",
+         "n": 1
+        }
+       ],
+       "gives": 7
+      },
+      {
+       "args": [
+        "bytes_in",
+        {
+         "user": "ann",
+         "n": 1
+        }
+       ],
+       "gives": 3
+      }
+     ]
+    }
+   }
+  },
+  "rows": [
+   {
+    "user": "ann",
+    "n": 1
+   }
+  ]
+ },
+ {
+  "name": "a_select_is_sorted_by_what_is_said_of_each_row_it_reads",
+  "query": "SELECT user, COUNT(*) AS n GROUP-BY user | SELECT user AS who ORDER-BY bytes_in ASC LIMIT 1",
+  "covers": [
+   "keyword::ORDER-BY"
+  ],
+  "says": "hand",
+  "source": "no page says: Exabeam is asked with the row",
+  "events": [
+   {
+    "fields": {
+     "user": "joe",
+     "host": "a",
+     "bytes_in": 7
+    }
+   },
+   {
+    "fields": {
+     "user": "ann",
+     "host": "b",
+     "bytes_in": 3
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "field": {
+     "cases": [
+      {
+       "args": [
+        "bytes_in",
+        {
+         "user": "joe",
+         "n": 1
+        }
+       ],
+       "gives": 7
+      },
+      {
+       "args": [
+        "bytes_in",
+        {
+         "user": "ann",
+         "n": 1
+        }
+       ],
+       "gives": 3
+      }
+     ]
+    }
+   }
+  },
+  "rows": [
+   {
+    "who": "ann"
+   }
+  ]
+ },
+ {
+  "name": "a_select_shows_what_is_said_of_each_row",
+  "query": "SELECT user, COUNT(*) AS n GROUP-BY user | SELECT user, host",
+  "covers": [
+   "keyword::SELECT"
+  ],
+  "says": "hand",
+  "source": "no page says: Exabeam is asked with the row",
+  "events": [
+   {
+    "fields": {
+     "user": "joe",
+     "host": "a",
+     "bytes_in": 7
+    }
+   },
+   {
+    "fields": {
+     "user": "ann",
+     "host": "b",
+     "bytes_in": 3
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "field": {
+     "cases": [
+      {
+       "args": [
+        "host",
+        {
+         "user": "joe",
+         "n": 1
+        }
+       ],
+       "gives": "a"
+      },
+      {
+       "args": [
+        "host",
+        {
+         "user": "ann",
+         "n": 1
+        }
+       ],
+       "gives": "b"
+      }
+     ]
+    }
+   }
+  },
+  "rows": [
+   {
+    "user": "joe",
+    "host": "a"
+   },
+   {
+    "user": "ann",
+    "host": "b"
+   }
+  ]
+ },
+ {
+  "name": "a_where_of_a_counts_name_asks_for_each_event",
+  "query": "SELECT user, COUNT(*) AS n WHERE n:5 GROUP-BY user",
+  "covers": [
+   "keyword::WHERE"
+  ],
+  "says": "hand",
+  "source": "no page says: Exabeam is asked with the row",
+  "events": [
+   {
+    "fields": {
+     "user": "joe",
+     "host": "a",
+     "bytes_in": 7
+    }
+   },
+   {
+    "fields": {
+     "user": "ann",
+     "host": "b",
+     "bytes_in": 3
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "field": {
+     "cases": [
+      {
+       "args": [
+        "n",
+        {
+         "user": "joe",
+         "host": "a",
+         "bytes_in": 7
+        }
+       ],
+       "gives": 5
+      },
+      {
+       "args": [
+        "n",
+        {
+         "user": "ann",
+         "host": "b",
+         "bytes_in": 3
+        }
+       ],
+       "gives": 6
+      }
+     ]
+    }
+   }
+  },
+  "rows": [
+   {
+    "user": "joe",
+    "n": 1
+   }
+  ]
+ },
+ {
+  "name": "a_select_behind_two_others_asks_for_what_they_left_out",
+  "query": "SELECT user, host | SELECT user AS who | SELECT who | host:\"a\"",
+  "covers": [
+   "keyword::SELECT"
+  ],
+  "says": "hand",
+  "source": "no page says: Exabeam is asked with the row",
+  "events": [
+   {
+    "fields": {
+     "user": "joe",
+     "host": "a",
+     "bytes_in": 7
+    }
+   },
+   {
+    "fields": {
+     "user": "ann",
+     "host": "b",
+     "bytes_in": 3
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "field": {
+     "cases": [
+      {
+       "args": [
+        "host",
+        {
+         "who": "joe"
+        }
+       ],
+       "gives": "a"
+      },
+      {
+       "args": [
+        "host",
+        {
+         "who": "ann"
+        }
+       ],
+       "gives": "b"
+      }
+     ]
+    }
+   }
+  },
+  "rows": [
+   {
+    "who": "joe"
+   }
+  ]
  },
  {
   "name": "two_counts_without_a_name_keep_the_groups",
