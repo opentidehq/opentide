@@ -1154,6 +1154,11 @@ fn without_listed_nulls(of: &mut Expr) {
         Says::Not(of) => without_listed_nulls(of),
         Says::In(_, false, values) if values.iter().any(|value| !is_null(value, 0)) => {
             values.retain(|value| !is_null(value, 0));
+            // One value is a `==` to the translation, which looks for another that it excludes.
+            // The engine has an `IN` with a null there, and looks for none.
+            if let [value] = values.as_slice() {
+                values.push(value.clone());
+            }
         }
         _ => {}
     }
@@ -2220,7 +2225,7 @@ impl Reader<'_> {
                 if (self.text(&of).eq_ignore_ascii_case("true") != denies) != is_and {
                     return None;
                 }
-                gone.push(at(&of));
+                gone.push(at(&bare(&side)));
                 continue;
             }
             let (of, denies) = self
@@ -2234,7 +2239,7 @@ impl Reader<'_> {
                     if !seen.is_of(&test) || seen.is_not != test.is_not {
                         return None;
                     }
-                    gone.push(at(&of));
+                    gone.push(at(&bare(&side)));
                 }
             }
         }
@@ -2626,7 +2631,8 @@ impl Reader<'_> {
             },
             Sides::Constant(of) => (within, Says::Bool(*of)),
             Sides::Not(of) => {
-                let of = self.side(of, told, within);
+                let mut of = self.side(of, told, within);
+                self.null_under_not(&mut of);
                 (of.outer, Says::Not(Box::new(of)))
             }
             Sides::Two(and, ..) | Sides::Taken(_, _, and, ..) => {
@@ -2846,6 +2852,7 @@ impl Reader<'_> {
                 let things: Option<Vec<&[Word<'_>]>> = things.collect();
                 let is_one = things.is_some_and(|of| of.windows(2).all(|two| two[0] == two[1]));
                 if is_one && has_null {
+                    self.dropped.borrow_mut().push(of.at);
                     *of = made(of.at, Says::Null);
                 }
             }
@@ -2880,6 +2887,17 @@ impl Reader<'_> {
                 let values = self.each(rest.into_iter(), depth);
                 if is_not {
                     null_beside_null(&mut of, &values);
+                }
+                // `n IN (2, 2)` is `n == 2` to the engine.
+                let is_one = matches!(of.says, Says::Name(_))
+                    && values.windows(2).all(|two| {
+                        !two[0].has_parameter
+                            && !two[0].has_name
+                            && self.words(two[0].at) == self.words(two[1].at)
+                    });
+                if is_one && values.len() > 1 && !is_null(&values[0], 0) {
+                    let gone = values.drain(1..).map(|value| value.at);
+                    self.dropped.borrow_mut().extend(gone);
                 }
                 Says::In(of, is_not, values)
             }
