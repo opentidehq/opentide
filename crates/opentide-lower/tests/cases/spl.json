@@ -11572,5 +11572,22 @@
       {"id": "2", "u": 1767225601.0},
       {"id": "1", "u": 1767225600.0}
     ]
+  },
+  {
+    "name": "append: a copy of the time beside a table that has _indextime",
+    "query": "index=main id=1 | eval t=_time | table id, t, _indextime | append [search index=main id=2 | eval t=_time-3600] | eval u=t-id | table id, t, u",
+    "covers": ["command::append", "command::search", "command::eval", "option::eval:assignment", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1"}, "time": "2026-01-01T00:00:01Z"},
+      {"fields": {"index": "main", "id": "2"}, "time": "2026-01-01T00:00:02Z"},
+      {"fields": {"index": "main", "id": "3"}, "time": "2026-01-01T00:00:03Z"},
+      {"fields": {"index": "main", "id": "4"}, "time": "2026-01-01T00:00:04Z"}
+    ],
+    "rows": [
+      {"id": "1", "t": "2026-01-01T00:00:01Z", "u": "2026-01-01T00:00:00Z"},
+      {"id": "2", "t": "2025-12-31T23:00:02Z", "u": "2025-12-31T23:00:00Z"}
+    ]
   }
 ]
