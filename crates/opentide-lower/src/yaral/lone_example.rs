@@ -129,9 +129,14 @@ use crate::told::second;
 
 verus! {
 
-/// Whether a path is these two names.
+/// Whether a path is these two names, of any variable.
+pub(super) open spec fn has_names(path: Path, a: Text, b: Text) -> bool {
+    path.known && steps_of(path) == seq![Step::Name(a), Step::Name(b)]
+}
+
+/// Whether a path is these two names of `$e`.
 pub(super) open spec fn is_named(path: Path, a: Text, b: Text) -> bool {
-    path.known && path.of@ == "e"@ && steps_of(path) == seq![Step::Name(a), Step::Name(b)]
+    path.of@ == "e"@ && has_names(path, a, b)
 }
 
 /// Whether the schema says of each of the three fields that it is a text, and of no step to it that

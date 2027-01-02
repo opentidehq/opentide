@@ -98,9 +98,15 @@ mod having;
 #[cfg(verus_keep_ghost)]
 mod headed;
 #[cfg(verus_keep_ghost)]
+mod joined_answers;
+#[cfg(verus_keep_ghost)]
+mod joined_example;
+#[cfg(verus_keep_ghost)]
 mod joined_fed;
 #[cfg(verus_keep_ghost)]
 mod joined_grouped;
+#[cfg(verus_keep_ghost)]
+mod joined_met;
 mod joins;
 #[cfg(verus_keep_ghost)]
 mod joint;
