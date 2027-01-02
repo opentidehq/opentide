@@ -1,11 +1,14 @@
 //! The subquery that `array:sort()` reads its elements in order with. [`lemma_elements_table`]
 //! is its table before the aggregate: one row for each element, in the place that it has.
 //! [`lemma_sorted_list`] is what the aggregate reads of such a table: one item for each row,
-//! none after a later one.
+//! none after a later one. [`lemma_sorted_group`] is the one row of the `group` that holds
+//! that aggregate.
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
 use crate::told::{gives, lemma_is_order};
+#[cfg(verus_keep_ghost)]
+use crate::told::folded::{every, group_at, group_own, lemma_one_row, row_said};
 #[cfg(verus_keep_ghost)]
 use crate::told::groups::ended::{
     are_sorted, item_of, item_order, lemma_items_placed, lemma_items_sorted, orders_by,
@@ -19,7 +22,9 @@ use crate::told::expanded::{
 #[cfg(verus_keep_ghost)]
 use crate::words::{DropKeep, Maps};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::aggregate::{Item, values_in_turn};
+use opentide_semantics::aggregate::{Item, values_in_turn, when_empty};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::function::present;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Scope, Site, Stop, Table, Tuple, is_order, picked, taken};
 #[cfg(verus_keep_ghost)]
@@ -158,6 +163,117 @@ pub(in crate::cql) proof fn lemma_sorted_list(
     lemma_items_sorted(order, table, members, read, value, by);
     let out = opentide_semantics::function::sorted(read.map_values(of), item_order(order));
     assert(are_sorted(order, table, members, value, by, out));
+}
+
+/// What such an aggregate says of the values that it reads: the list of those that are not
+/// missing, and where there is none what the node says of an empty one.
+pub(in crate::cql) open spec fn listed_said(a: means::Aggregate, values: Seq<Value>) -> Value {
+    let read = present(values);
+    if read.len() == 0 {
+        when_empty(a)
+    } else {
+        Value::List(read)
+    }
+}
+
+/// A `group` without keys whose one aggregate lists a value of each row in an order, and
+/// which gives its row also where it reads none: one row, whose column lists the values of
+/// a sequence that has one item for each row read, none after a later one.
+pub(in crate::cql) proof fn lemma_sorted_group(
+    w: World,
+    p: means::Plan,
+    at: Scope,
+    rows: Table,
+    value: spec_fn(Record) -> Value,
+    by: spec_fn(Record) -> Seq<Value>,
+    good: spec_fn(Record) -> bool,
+)
+    requires
+        p matches means::Plan::Group { input, names, keys, aggs, max_groups, on_empty, .. } && {
+            &&& names.len() == 0
+            &&& keys.terms.len() == 0
+            &&& max_groups is None
+            &&& on_empty matches Some(c) && taken(w.env, c) is Row
+            &&& table(w, *input, at.part(0)) == Ok::<Table, Stop>(rows)
+            &&& aggs.len() == 1
+            &&& aggs[0].agg is List && !aggs[0].each && aggs[0].condition is None
+            &&& aggs[0].max is None && aggs[0].estimate is None
+            &&& aggs[0].of matches Some(x) && forall|there: Scope|
+                #![trigger gives(w, x, there, value(there.row))]
+                good(there.row) ==> gives(w, x, there, value(there.row))
+            &&& aggs[0].order matches Some(means::Choice::Set(order)) && forall|here: Scope|
+                #[trigger] orders_by(w, order, here, by, good)
+        },
+        forall|k: int| 0 <= k < rows.len() ==> good(#[trigger] rows[k].row),
+    ensures
+        p matches means::Plan::Group { aggs, .. } && aggs[0].order matches Some(
+            means::Choice::Set(order),
+        ) && (exists|out| #[trigger]
+            are_sorted(
+                opentide_semantics::meaning::by(w, order),
+                rows,
+                every(rows.len()),
+                value,
+                by,
+                out,
+            ) && (table(w, p, at) matches Ok(got) && got.len() == 1 && got[0].row == row_said(
+                aggs,
+                seq![
+                    listed_said(
+                        opentide_semantics::meaning::agg(w, aggs[0]).agg,
+                        out.map_values(|i: Item| i.value),
+                    ),
+                ],
+            ))),
+{
+    if let means::Plan::Group { aggs, .. } = p {
+        let a = aggs[0];
+        let keys = a.order->Some_0->Set_0;
+        let members = every(rows.len());
+        let turn = group_at(at).site;
+        let made = opentide_semantics::meaning::agg(w, a);
+        let here = opentide_semantics::aggregate::own_scope(made.agg, group_own(at));
+        assert(orders_by(w, keys, here, by, good));
+        assert(members.no_duplicates());
+        lemma_sorted_list(w, a, rows, members, turn, here, value, by, good);
+        let out = choose|out| #[trigger]
+            are_sorted(opentide_semantics::meaning::by(w, keys), rows, members, value, by, out)
+                && values_in_turn(w.env, made, rows, members, turn, here) == Ok::<Seq<Value>, Stop>(
+                out.map_values(|i: Item| i.value),
+            );
+        let said = listed_said(made.agg, out.map_values(|i: Item| i.value));
+        assert(opentide_semantics::aggregate::aggregate(
+            w.env,
+            made,
+            rows,
+            members,
+            turn,
+            group_own(at),
+        ) == Ok::<Value, Stop>(said)) by {
+            reveal(opentide_semantics::meaning::agg);
+            reveal(opentide_semantics::meaning::says);
+            assert(made.agg == a && made.condition is None && made.of is Some);
+            let own = opentide_semantics::aggregate::own_scope(a, group_own(at));
+            assert(opentide_semantics::aggregate::rows_in(made, rows, members, own) == Ok::<
+                Seq<int>,
+                Stop,
+            >(members));
+            assert(values_in_turn(w.env, made, rows, members, turn, own) == Ok::<Seq<Value>, Stop>(
+                out.map_values(|i: Item| i.value),
+            ));
+        }
+        assert forall|k: int| 0 <= k < aggs.len() implies #[trigger] opentide_semantics::aggregate::aggregate(
+            w.env,
+            opentide_semantics::meaning::agg(w, aggs[k]),
+            rows,
+            every(rows.len()),
+            group_at(at).site,
+            group_own(at),
+        ) == Ok::<Value, Stop>(seq![said][k]) by {
+            assert(k == 0);
+        }
+        lemma_one_row(w, p, at, rows, seq![said]);
+    }
 }
 
 } // verus!
