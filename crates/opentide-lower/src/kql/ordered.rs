@@ -101,11 +101,7 @@ pub(in crate::kql) proof fn lemma_placed(
 // ------------------------------------------------------------------ row by row
 /// Whether what a row gives with its place is what it gives without, with that place: the same
 /// stop, no row, or one.
-pub(in crate::kql) open spec fn lifts(
-    f: Fate<Seq<Record>>,
-    g: Fate<Seq<Record>>,
-    n: int,
-) -> bool {
+pub(in crate::kql) open spec fn lifts(f: Fate<Seq<Record>>, g: Fate<Seq<Record>>, n: int) -> bool {
     match (f, g) {
         (Err(a), Err(b)) => a == b,
         (Ok(x), Ok(y)) => x.len() == y.len() && y.len() <= 1 && (y.len() == 1 ==> x[0] == put(
@@ -121,15 +117,40 @@ pub(in crate::kql) open spec fn lifts(
 spec fn lifts_all(f: Fate<Seq<Record>>, g: Fate<Seq<Record>>, nums: Seq<int>, k: nat) -> bool {
     match (f, g) {
         (Err(a), Err(b)) => a == b,
-        (Ok(x), Ok(y)) => exists|ns: Seq<int>| #[trigger]
-            are_put(x, y, ns) && goes_up(ns) && are_by(ns, nums, k),
+        (Ok(x), Ok(y)) => some_lifted(x, y, nums, k),
         _ => false,
     }
+}
+
+/// Whether rows are others with some such places.
+spec fn some_lifted(out: Seq<Record>, rows: Seq<Record>, nums: Seq<int>, k: nat) -> bool {
+    exists|ns: Seq<int>| #[trigger] are_lifted(out, rows, ns, nums, k)
+}
+
+/// Whether rows are others with these places, none after the last of the first `k`.
+spec fn are_lifted(
+    out: Seq<Record>,
+    rows: Seq<Record>,
+    ns: Seq<int>,
+    nums: Seq<int>,
+    k: nat,
+) -> bool {
+    are_put(out, rows, ns) && goes_up(ns) && are_by(ns, nums, k)
 }
 
 /// Whether none of some numbers is after the last of the first `k` of others.
 spec fn are_by(ns: Seq<int>, nums: Seq<int>, k: nat) -> bool {
     forall|i: int| 0 <= i < ns.len() ==> k > 0 && #[trigger] ns[i] <= nums[k - 1]
+}
+
+/// Such rows are all that it asks for.
+proof fn lemma_lifted_so(out: Seq<Record>, rows: Seq<Record>, ns: Seq<int>, nums: Seq<int>, k: nat)
+    requires
+        are_lifted(out, rows, ns, nums, k),
+    ensures
+        lifts_all(Ok(out), Ok(rows), nums, k),
+{
+    assert(some_lifted(out, rows, nums, k));
 }
 
 proof fn lemma_lifts_all(
@@ -149,7 +170,7 @@ proof fn lemma_lifts_all(
     reveal_with_fuel(each_row, 2);
     if k == 0 {
         let (rows, none) = (Seq::<Record>::empty(), Seq::<int>::empty());
-        assert(are_put(rows, rows, none) && goes_up(none));
+        lemma_lifted_so(rows, rows, none, nums, k);
         assert(each_row(k, f) =~= Ok::<Seq<Record>, Stop>(rows));
         assert(each_row(k, g) =~= Ok::<Seq<Record>, Stop>(rows));
     } else {
@@ -157,22 +178,17 @@ proof fn lemma_lifts_all(
         lemma_lifts_all(nums, m, f, g);
         assert(lifts(f(k - 1), g(k - 1), nums[k - 1]));
         if let (Ok(done), Ok(other)) = (each_row(m, f), each_row(m, g)) {
-            let ns = choose|ns: Seq<int>| #[trigger]
-                are_put(done, other, ns) && goes_up(ns) && are_by(ns, nums, m);
+            let ns = choose|ns: Seq<int>| #[trigger] are_lifted(done, other, ns, nums, m);
             assert forall|i: int| 0 <= i < ns.len() implies #[trigger] ns[i] < nums[k - 1] by {
                 assert(nums[m - 1] < nums[k - 1]);
             }
-            assert(are_put(done, other, ns));
-            assert(lifts_all(Ok(done), Ok(other), nums, k));
+            lemma_lifted_so(done, other, ns, nums, k);
             if let (Ok(x), Ok(y)) = (f(k - 1), g(k - 1)) {
                 if y.len() == 1 {
                     let more = ns.push(nums[k - 1]);
                     assert(are_put(done + x, other + y, more)) by {
-                        assert forall|i: int|
-                            0 <= i < (other + y).len() implies #[trigger] (done + x)[i] == put(
-                            (other + y)[i],
-                            more[i],
-                        ) by {
+                        assert forall|i: int| 0 <= i < (other + y).len() implies #[trigger] (done
+                            + x)[i] == put((other + y)[i], more[i]) by {
                             if i < other.len() {
                                 assert(done[i] == put(other[i], ns[i]));
                             }
@@ -181,15 +197,14 @@ proof fn lemma_lifts_all(
                     assert(goes_up(more));
                     assert(each_row(k, f) == Ok::<Seq<Record>, Stop>(done + x));
                     assert(each_row(k, g) == Ok::<Seq<Record>, Stop>(other + y));
-                    assert forall|i: int| 0 <= i < more.len() implies #[trigger] more[i]
-                        <= nums[k - 1] by {
+                    assert forall|i: int| 0 <= i < more.len() implies #[trigger] more[i] <= nums[k
+                        - 1] by {
                         if i < ns.len() {
                             assert(more[i] == ns[i]);
                         }
                     }
                     assert(are_by(more, nums, k));
-                    assert(are_put(done + x, other + y, more) && goes_up(more));
-                    assert(lifts_all(Ok(done + x), Ok(other + y), nums, k));
+                    lemma_lifted_so(done + x, other + y, more, nums, k);
                 } else {
                     assert(done + x =~= done);
                     assert(other + y =~= other);
@@ -248,6 +263,10 @@ pub(in crate::kql) proof fn lemma_lifted(
     let g = each_row(n, other);
     assert(picks(n, b, other, g));
     assert(row_by_row(n, b)(g));
+    if let (Ok(x), Ok(y)) = (each_row(n, one), g) {
+        let ns = choose|ns: Seq<int>| #[trigger] are_lifted(x, y, ns, nums, n);
+        assert(are_put(x, y, ns) && goes_up(ns));
+    }
 }
 
 /// The same of a stage, over every outcome of the rows before it.
@@ -259,8 +278,9 @@ pub(in crate::kql) proof fn lemma_then_lifted(
 )
     requires
         forall|out: Seq<Record>, rows: Seq<Record>, nums: Seq<int>, x: Fate<Seq<Record>>|
-            may(Ok(rows)) && #[trigger] are_put(out, rows, nums) && goes_up(nums)
-                && #[trigger] a(out)(x) ==> placed(b(rows))(x),
+            may(Ok(rows)) && #[trigger] are_put(out, rows, nums) && goes_up(nums) && #[trigger] a(
+                out,
+            )(x) ==> placed(b(rows))(x),
         then(placed(may), a)(f),
     ensures
         placed(then(may, b))(f),
@@ -380,12 +400,7 @@ proof fn lemma_are_paired(
 
 // ------------------------------------------------------------------ `where`
 /// `where` of rows with their places is `where` of the rows.
-pub(in crate::kql) proof fn lemma_where_placed(
-    q: Asked,
-    t: Tabled,
-    e: Expr,
-    f: Fate<Seq<Record>>,
-)
+pub(in crate::kql) proof fn lemma_where_placed(q: Asked, t: Tabled, e: Expr, f: Fate<Seq<Record>>)
     requires
         t.stored == Map::<Text, Text>::empty(),
         has_no_place(t.may),
@@ -404,10 +419,10 @@ pub(in crate::kql) proof fn lemma_where_placed(
     ) by {
         lemma_are_paired(out, rows, nums, t.stored);
         let (a, b) = (where_at(q, u, e, out), where_at(q, t, e, rows));
-        assert forall|i: int, x: Fate<Seq<Record>>| 0 <= i < rows.len() && #[trigger] a(
-            i,
-            x,
-        ) implies exists|y: Fate<Seq<Record>>| #[trigger] b(i, y) && lifts(x, y, nums[i]) by {
+        assert forall|i: int, x: Fate<Seq<Record>>|
+            0 <= i < rows.len() && #[trigger] a(i, x) implies exists|y: Fate<Seq<Record>>|
+         #[trigger]
+            b(i, y) && lifts(x, y, nums[i]) by {
             let (l, r) = (at_row(q, u, out, i), at_row(q, t, rows, i));
             assert(rows_alike(out[i], rows[i], t.stored, n));
             assert(like_for(l, r, n));
@@ -434,13 +449,7 @@ pub(in crate::kql) proof fn lemma_where_placed(
 
 // ------------------------------------------------------------------ `extend`
 /// Columns set in a row with its place are set in the row, which then gets its place.
-proof fn lemma_put_items(
-    row: Record,
-    n: int,
-    names: Seq<Text>,
-    vs: Seq<Fate<Value>>,
-    k: nat,
-)
+proof fn lemma_put_items(row: Record, n: int, names: Seq<Text>, vs: Seq<Fate<Value>>, k: nat)
     requires
         in_order(row),
         k <= names.len(),
@@ -462,26 +471,21 @@ proof fn lemma_put_items(
         assert(kept_as(Map::empty(), names[k - 1]) == names[k - 1]);
         let (name, v) = (names[k - 1], vs[k - 1]->Ok_0);
         assert(one == with(made, name, v));
-            lemma_with_in_order(made, name, v);
-            lemma_with_map(made, name, v);
-            lemma_with_in_order(made, place(), Value::Int(n));
-            lemma_with_map(made, place(), Value::Int(n));
-            lemma_with_in_order(put(made, n), name, v);
-            lemma_with_map(put(made, n), name, v);
-            lemma_with_in_order(one, place(), Value::Int(n));
-            lemma_with_map(one, place(), Value::Int(n));
-            assert(as_map(with(put(made, n), name, v)) =~= as_map(put(one, n)));
-            lemma_same_columns(with(put(made, n), name, v), put(one, n));
+        lemma_with_in_order(made, name, v);
+        lemma_with_map(made, name, v);
+        lemma_with_in_order(made, place(), Value::Int(n));
+        lemma_with_map(made, place(), Value::Int(n));
+        lemma_with_in_order(put(made, n), name, v);
+        lemma_with_map(put(made, n), name, v);
+        lemma_with_in_order(one, place(), Value::Int(n));
+        lemma_with_map(one, place(), Value::Int(n));
+        assert(as_map(with(put(made, n), name, v)) =~= as_map(put(one, n)));
+        lemma_same_columns(with(put(made, n), name, v), put(one, n));
     }
 }
 
 /// `extend` of rows with their places is `extend` of the rows.
-pub(in crate::kql) proof fn lemma_extend_placed(
-    q: Asked,
-    t: Tabled,
-    s: Stage,
-    f: Fate<Seq<Record>>,
-)
+pub(in crate::kql) proof fn lemma_extend_placed(q: Asked, t: Tabled, s: Stage, f: Fate<Seq<Record>>)
     requires
         s.is is Extend,
         t.stored == Map::<Text, Text>::empty(),
@@ -498,13 +502,15 @@ pub(in crate::kql) proof fn lemma_extend_placed(
     let names = made_names(t.columns, s);
     assert forall|out: Seq<Record>, rows: Seq<Record>, nums: Seq<int>, x: Fate<Seq<Record>>|
         (t.may)(Ok(rows)) && #[trigger] are_put(out, rows, nums) && goes_up(nums)
-            && #[trigger] made_rows(q, u, s)(out)(x) implies placed(made_rows(q, t, s)(rows))(x) by {
+            && #[trigger] made_rows(q, u, s)(out)(x) implies placed(made_rows(q, t, s)(rows))(
+        x,
+    ) by {
         lemma_are_paired(out, rows, nums, t.stored);
         let (a, b) = (made_at(q, u, s, out), made_at(q, t, s, rows));
-        assert forall|i: int, x: Fate<Seq<Record>>| 0 <= i < rows.len() && #[trigger] a(
-            i,
-            x,
-        ) implies exists|y: Fate<Seq<Record>>| #[trigger] b(i, y) && lifts(x, y, nums[i]) by {
+        assert forall|i: int, x: Fate<Seq<Record>>|
+            0 <= i < rows.len() && #[trigger] a(i, x) implies exists|y: Fate<Seq<Record>>|
+         #[trigger]
+            b(i, y) && lifts(x, y, nums[i]) by {
             let vs = choose|vs: Seq<Fate<Value>>|
                 items_at(q, u, s, out, i, vs) && x == #[trigger] item_row(u, s, out[i], vs);
             lemma_items_at(q, u, t, s, n, out, rows, i, vs);

@@ -15,7 +15,7 @@ use super::{
 };
 use crate::form::Value as _;
 use crate::kql::Kql;
-use crate::kql::frame::had_room;
+use crate::kql::frame::{given_everywhere, had_room};
 use crate::kql::meaning::tables::finds::{searched_name, tags};
 use crate::kql::meaning::tables::shapes::{shape_source, shape_staged, shape_step};
 use crate::kql::meaning::tables::{source, staged, step, tabled};
@@ -98,55 +98,193 @@ pub(in crate::kql) proof fn lemma_ordered_pipeline(
             of.stages@.len(),
         ),
         after.s.large().len() >= mid.s.large().len(),
+        mid.work >= crate::kql::MOST_WORK ==> after.work >= crate::kql::MOST_WORK,
     ensures
         walks_ordered(k, after, r, of),
 {
-    hide(real_stages);
-    hide(covers_run);
-    hide(stands);
-    reveal(walks_run);
-    let n = of.stages@.len();
-    let places = in_run(true, of.stages@, n);
+    hide(covers_ordered);
+    hide(gives_ordered);
+    hide(walks_source);
     assert forall|q: Asked, w: World|
         #![trigger knows(k, q), sees(q, w)]
         knows(k, q) && sees(q, w) && all_apart(k.s.named()) && covers_ordered(q, of) && had_room(
             k,
             after,
         ) implies exists|none: By| #[trigger] gives_ordered(k, after, r, of, q, none) by {
-        // The table that the pipeline begins with has no order.
-        let none = first.order;
-        let t = source(q, *of.source);
-        assert(makes(k, mid, first, q, t));
-        lemma_real_staged(q, of, n);
-        lemma_source_beside(q, *of.source);
-        assert(works(mid, first, q, t));
-        assert(at_work(mid, first, q, t));
-        assert(carries_at(
+        lemma_ordered_at(k, mid, first, after, r, of, q, w);
+        assert(gives_ordered(k, after, r, of, q, first.order));
+    }
+}
+
+/// What the walk of the table says of one query.
+proof fn lemma_source_made(k: Kql, mid: Kql, first: Table, of: Tabular, q: Asked, w: World)
+    requires
+        walks_source(k, mid, first, *of.source),
+        knows(k, q),
+        sees(q, w),
+        all_apart(k.s.named()),
+        covers_source(q, *of.source),
+    ensures
+        makes(k, mid, first, q, source(q, *of.source)),
+{
+    hide(covers_source);
+    hide(source);
+    hide(knows);
+}
+
+/// What the walk of the stages says of one.
+proof fn lemma_run_made(
+    mid: Kql,
+    first: Table,
+    after: Kql,
+    r: Table,
+    of: Seq<Stage>,
+    q: Asked,
+    w: World,
+    t: Tabled,
+    none: By,
+)
+    requires
+        ({
+            let places = in_run(true, of, of.len());
+            &&& walks_run(true, mid, first, after, r, places, of, of.len())
+        }),
+        works(mid, first, q, t),
+        sees(q, w),
+        none@.len() == 0,
+        covers_run(true, q, t, of, of.len()),
+        order_is_read(q.names),
+    ensures
+        ({
+            let places = in_run(true, of, of.len());
+            carries_at(
+                mid,
+                first,
+                false,
+                after,
+                r,
+                places,
+                q,
+                t,
+                real_stages(q, t, of, of.len()),
+                none,
+            )
+        }),
+{
+    hide(real_stages);
+    hide(covers_run);
+    hide(works);
+    hide(carries_at);
+    hide(in_run);
+    reveal(walks_run);
+}
+
+/// The stages after its table, of one query: the table that the pipeline begins with has no
+/// order.
+#[verifier::spinoff_prover]
+proof fn lemma_ordered_at(
+    k: Kql,
+    mid: Kql,
+    first: Table,
+    after: Kql,
+    r: Table,
+    of: Tabular,
+    q: Asked,
+    w: World,
+)
+    requires
+        walks_source(k, mid, first, *of.source),
+        after.work < crate::kql::MOST_WORK ==> walks_run(
+            k.ordered,
             mid,
             first,
-            false,
             after,
             r,
-            places,
-            q,
-            t,
-            real_stages(q, t, of.stages@, n),
-            none,
-        ));
-        assert(gives_ordered(k, after, r, of, q, none));
-    }
+            in_run(k.ordered, of.stages@, of.stages@.len()),
+            of.stages@,
+            of.stages@.len(),
+        ),
+        after.s.large().len() >= mid.s.large().len(),
+        mid.work >= crate::kql::MOST_WORK ==> after.work >= crate::kql::MOST_WORK,
+        knows(k, q),
+        sees(q, w),
+        all_apart(k.s.named()),
+        covers_ordered(q, of),
+        had_room(k, after),
+    ensures
+        gives_ordered(k, after, r, of, q, first.order),
+{
+    hide(real_stages);
+    hide(covers_run);
+    hide(covers_source);
+    hide(source);
+    hide(staged);
+    hide(walks_source);
+    hide(makes);
+    hide(carries_at);
+    hide(knows);
+    let n = of.stages@.len();
+    let places = in_run(true, of.stages@, n);
+    let none = first.order;
+    let t = source(q, *of.source);
+    lemma_source_made(k, mid, first, of, q, w);
+    lemma_real_staged(q, of, n);
+    lemma_source_beside(q, *of.source);
+    lemma_first_works(k, mid, first, after, q, t);
+    lemma_run_made(mid, first, after, r, of.stages@, q, w, t, none);
+    let u = real_stages(q, t, of.stages@, n);
+    assert(tabled(q, of) == u);
+    lemma_then_made(k, mid, first, after, r, q, t, u, places, none);
+}
+
+/// The table that a pipeline begins with is one that its stages can go on from.
+#[verifier::spinoff_prover]
+proof fn lemma_first_works(k: Kql, mid: Kql, first: Table, after: Kql, q: Asked, t: Tabled)
+    requires
+        makes(k, mid, first, q, t),
+        had_room(k, after),
+        after.s.large().len() >= mid.s.large().len(),
+        mid.work >= crate::kql::MOST_WORK ==> after.work >= crate::kql::MOST_WORK,
+    ensures
+        works(mid, first, q, t),
+        first.order@.len() == 0,
+{
+    hide(stands);
+    hide(given_everywhere);
+}
+
+/// What is made by the walk of a beginning, and then of stages.
+#[verifier::spinoff_prover]
+proof fn lemma_then_made(
+    k: Kql,
+    mid: Kql,
+    first: Table,
+    after: Kql,
+    r: Table,
+    q: Asked,
+    t: Tabled,
+    u: Tabled,
+    places: bool,
+    none: By,
+)
+    requires
+        makes(k, mid, first, q, t),
+        carries_at(mid, first, false, after, r, places, q, t, u, none),
+        had_room(k, after),
+        after.s.large().len() >= mid.s.large().len(),
+        t.beside is None,
+    ensures
+        makes(k, after, at(r, none, places), q, rows_at(u, places)),
+        places ==> has_place(r),
+{
+    hide(stands);
+    hide(works);
+    hide(has_place);
 }
 
 /// A stage's shape is asked of the columns alone, and is what the walk makes of them.
 #[verifier::spinoff_prover]
-proof fn lemma_shape_asks(
-    ordered: bool,
-    had: bool,
-    q: Asked,
-    was: Tabled,
-    t: Tabled,
-    s: Stage,
-)
+proof fn lemma_shape_asks(ordered: bool, had: bool, q: Asked, was: Tabled, t: Tabled, s: Stage)
     requires
         same_columns(was, t),
         covers_way(ordered, had, q, t, s),
@@ -248,27 +386,83 @@ pub(in crate::kql) proof fn lemma_real_staged(q: Asked, of: Tabular, n: nat)
     hide(shape_step);
     hide(real_stage);
     hide(covers_way);
+    hide(covers_source);
     hide(source);
     hide(shape_source);
+    hide(staged);
+    hide(shape_staged);
+    hide(real_stages);
+    hide(covers_run);
+    hide(in_run);
+    hide(forgets_order);
     let t = source(q, *of.source);
     lemma_source_beside(q, *of.source);
     if n == 0 {
-        lemma_source_shape(q, *of.source);
+        lemma_none_real(q, of);
     } else {
         let m = (n - 1) as nat;
         lemma_real_staged(q, of, m);
         let s = of.stages@[m as int];
-        assert(covers_at(true, q, t, of.stages@, m));
         let had = in_run(true, of.stages@, m) && !forgets_order(s);
         let u = staged(q, of, m);
+        lemma_covered_at(q, t, of.stages@, n);
         if s.is is Search {
             lemma_no_tags(true, had, q, u, s);
         }
         lemma_staged_step(q, of, n);
         lemma_shape_asks(true, had, q, shape_staged(q, of, m), u, s);
         lemma_real_step(q, u, s);
+        lemma_one_real(q, t, of.stages@, n);
         lemma_run_beside(true, q, t, of.stages@, n);
     }
+}
+
+/// Of stages that are covered so are the first, and each by itself.
+#[verifier::spinoff_prover]
+proof fn lemma_covered_at(q: Asked, t: Tabled, of: Seq<Stage>, n: nat)
+    requires
+        covers_run(true, q, t, of, of.len()),
+        0 < n <= of.len(),
+    ensures
+        covers_run(true, q, t, of, n),
+        ({
+            let m = (n - 1) as nat;
+            let had = in_run(true, of, m) && !forgets_order(of[m as int]);
+            covers_way(true, had, q, real_stages(q, t, of, m), of[m as int])
+        }),
+{
+    hide(covers_way);
+    hide(real_stages);
+    hide(in_run);
+    hide(is_apart);
+    let m = (n - 1) as nat;
+    assert(covers_at(true, q, t, of, m));
+}
+
+/// One stage more.
+proof fn lemma_one_real(q: Asked, t: Tabled, of: Seq<Stage>, n: nat)
+    requires
+        0 < n <= of.len(),
+    ensures
+        real_stages(q, t, of, n) == real_stage(q, real_stages(q, t, of, (n - 1) as nat), of[n - 1]),
+{
+    hide(real_stage);
+}
+
+/// With no stage a pipeline gives what it begins with.
+#[verifier::spinoff_prover]
+proof fn lemma_none_real(q: Asked, of: Tabular)
+    requires
+        covers_source(q, *of.source),
+    ensures
+        real_stages(q, source(q, *of.source), of.stages@, 0) == staged(q, of, 0),
+        same_columns(shape_staged(q, of, 0), staged(q, of, 0)),
+{
+    hide(covers_source);
+    hide(source);
+    hide(shape_source);
+    lemma_source_shape(q, *of.source);
+    lemma_source_beside(q, *of.source);
 }
 
 /// What the whole query's plan gives, once the places are gone.
@@ -299,7 +493,6 @@ pub(in crate::kql) proof fn lemma_ordered_over(
 {
     hide(real_stages);
     hide(covers_run);
-    hide(gives);
     let n = of.stages@.len();
     let places = in_run(true, of.stages@, n);
     let t = tabled(q, of);

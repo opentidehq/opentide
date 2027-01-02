@@ -57,6 +57,7 @@ use crate::session::{is_named, refers};
 use crate::told::applied::{lemma_staying_dropped, lemma_with_map, less};
 use crate::told::rows::{lemma_map_on, set_on};
 
+pub(in crate::kql) mod first;
 pub(in crate::kql) mod whole;
 
 verus! {
@@ -76,6 +77,7 @@ pub(in crate::kql) open spec fn goes_within(s: Stage) -> bool {
         Does::Where(e) => e is Some,
         Does::Extend(items) => all_new(items@),
         Does::Serialize => true,
+        Does::Take(word, _) => word@ != "sample"@,
         _ => false,
     }
 }
@@ -133,12 +135,13 @@ pub(in crate::kql) open spec fn covers_within(q: Asked, t: Tabled, s: Stage) -> 
     &&& is_apart(t)
     &&& t.stored == Map::<Text, Text>::empty()
     &&& match s.is {
-        Does::Where(Some(e)) => covers_where(q, with_places(t), e)
-            && writes(e, beyond_place())
+        Does::Where(Some(e)) => covers_where(q, with_places(t), e) && writes(e, beyond_place())
             && valued(e),
-        Does::Extend(items) => covers_extend(q, with_places(t), items@)
-            && plain_items(s, beyond_place())
-            && !made_names(t.columns, s).contains(place()),
+        Does::Extend(items) => covers_extend(q, with_places(t), items@) && plain_items(
+            s,
+            beyond_place(),
+        ) && !made_names(t.columns, s).contains(place()),
+        Does::Take(_, n) => super::cut::keeps_so_many(n) && t.sorted,
         _ => true,
     }
 }
@@ -211,7 +214,7 @@ pub(in crate::kql) open spec fn rows_at(t: Tabled, places: bool) -> Tabled {
 
 /// Whether the one column that a table's rows are sorted by is that of their places.
 pub(in crate::kql) open spec fn has_place(table: Table) -> bool {
-    table.order@.len() == 1 && table.order@[0].0@ == place()
+    table.order@.len() == 1 && table.order@[0].0@ == place() && table.order@[0].1 is Asc
 }
 
 /// What a step from one table to another says where rows have their places before it, after it
@@ -289,8 +292,8 @@ pub(in crate::kql) open spec fn walks_run(
             t,
             of,
             n,
-        ) && (!places && in_run(ordered, of, n) ==> is_apart(real_stages(q, t, of, n)))
-            && ordered == order_is_read(q.names) ==> carries_at(
+        ) && (!places && in_run(ordered, of, n) ==> is_apart(real_stages(q, t, of, n))) && ordered
+            == order_is_read(q.names) ==> carries_at(
             before,
             from,
             false,
@@ -303,7 +306,6 @@ pub(in crate::kql) open spec fn walks_run(
             none,
         )
 }
-
 
 // ------------------------------------------------------------------ the stages and the meaning
 /// A stage that is covered leaves what is beside its table, or nothing.
@@ -460,8 +462,9 @@ pub(in crate::kql) proof fn lemma_way_eased(
     assert forall|q: Asked, w: World, t: Tabled, none: By|
         #![trigger at_work(k, at(given, none, had), q, rows_at(t, had)), sees(q, w)]
         at_work(k, at(given, none, had), q, rows_at(t, had)) && sees(q, w) && none@.len() == 0 && (
-        had ==> has_place(given)) && covers_way(ordered, had, q, t, of) && ordered
-            == order_is_read(q.names) implies carries_at(
+        had ==> has_place(given)) && covers_way(ordered, had, q, t, of) && ordered == order_is_read(
+            q.names,
+        ) implies carries_at(
         k,
         given,
         had,
@@ -729,13 +732,8 @@ pub(in crate::kql) proof fn lemma_run_dropped(
     reveal(walks_run);
     assert forall|q: Asked, w: World, t: Tabled, none: By|
         #![trigger works(k, from, q, t), sees(q, w), none@.len()]
-        works(k, from, q, t) && sees(q, w) && none@.len() == 0 && covers_run(
-            ordered,
-            q,
-            t,
-            of,
-            n,
-        ) && is_apart(real_stages(q, t, of, n)) && ordered == order_is_read(
+        works(k, from, q, t) && sees(q, w) && none@.len() == 0 && covers_run(ordered, q, t, of, n)
+            && is_apart(real_stages(q, t, of, n)) && ordered == order_is_read(
             q.names,
         ) implies carries_at(
         k,
@@ -940,13 +938,8 @@ pub(in crate::kql) proof fn lemma_run_ended(
     reveal(walks_run);
     assert forall|q: Asked, w: World, t: Tabled, none: By|
         #![trigger works(k, from, q, t), sees(q, w), none@.len()]
-        works(k, from, q, t) && sees(q, w) && none@.len() == 0 && covers_run(
-            ordered,
-            q,
-            t,
-            of,
-            n,
-        ) && (!places && in_run(ordered, of, n) ==> is_apart(real_stages(q, t, of, n))) && ordered
+        works(k, from, q, t) && sees(q, w) && none@.len() == 0 && covers_run(ordered, q, t, of, n)
+            && (!places && in_run(ordered, of, n) ==> is_apart(real_stages(q, t, of, n))) && ordered
             == order_is_read(q.names) implies carries_at(
         k,
         from,
@@ -966,7 +959,6 @@ pub(in crate::kql) proof fn lemma_run_ended(
         }
     }
 }
-
 
 // ------------------------------------------------------------------ what each stage promises
 /// What the walk of a stage promises of rows with their places and of ones without.
@@ -1111,7 +1103,16 @@ pub(in crate::kql) proof fn lemma_where_within(
             ) by {
                 lemma_where_placed(q, t, e, f);
             }
-            lemma_wider_step(k, at(from, none, true), after, b, q, u, with_rows(u, may), with_places(v));
+            lemma_wider_step(
+                k,
+                at(from, none, true),
+                after,
+                b,
+                q,
+                u,
+                with_rows(u, may),
+                with_places(v),
+            );
         }
     }
 }
@@ -1214,18 +1215,7 @@ pub(in crate::kql) proof fn lemma_extend_within(
         at_work(k, at(from, none, true), q, rows_at(t, true)) && sees(q, w) && none@.len() == 0
             && has_place(from) && covers_way(ordered, true, q, t, s) && ordered == order_is_read(
             q.names,
-        ) implies carries_at(
-        k,
-        from,
-        true,
-        after,
-        to,
-        true,
-        q,
-        t,
-        real_stage(q, t, s),
-        none,
-    ) by {
+        ) implies carries_at(k, from, true, after, to, true, q, t, real_stage(q, t, s), none) by {
         let (u, v) = (with_places(t), real_stage(q, t, s));
         let (a, b) = (at(from, none, true), at(to, none, true));
         assert(walks_stage(k, a, after, b, s));
@@ -1290,18 +1280,7 @@ pub(in crate::kql) proof fn lemma_starts(
         ordered && at_work(k, at(from, none, false), q, rows_at(t, false)) && sees(q, w)
             && none@.len() == 0 && covers_way(ordered, false, q, t, s) && ordered == order_is_read(
             q.names,
-        ) implies carries_at(
-        k,
-        from,
-        false,
-        after,
-        to,
-        true,
-        q,
-        t,
-        real_stage(q, t, s),
-        none,
-    ) by {
+        ) implies carries_at(k, from, false, after, to, true, q, t, real_stage(q, t, s), none) by {
         assert(walks_placed(k, from, after, at(to, none, true), s));
         assert(real_stage(q, t, s) == sorted(q, t, s));
     }
@@ -1492,7 +1471,17 @@ pub(in crate::kql) proof fn lemma_run_over(
     lists: bool,
 )
     requires
-        run_so_far(ordered, k, from, after, last, in_run(ordered, of, of.len()), of, of.len(), lists),
+        run_so_far(
+            ordered,
+            k,
+            from,
+            after,
+            last,
+            in_run(ordered, of, of.len()),
+            of,
+            of.len(),
+            lists,
+        ),
         lists ==> expands(of),
         after.work < super::MOST_WORK,
         last.copies.keeps_none() ==> to == last,

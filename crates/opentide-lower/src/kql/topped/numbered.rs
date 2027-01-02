@@ -108,9 +108,11 @@ proof fn lemma_reads_window(
         ),
     ensures
         p matches means_as::Plan::Window { input: q, partition, order: by, before, after, aggs, .. }
-            && says_plan(input, *q) && partition.terms.len() == 0
-            && crate::made::nodes::says_order(order, by) && before is None && after is None
-            && aggs.len() == 1 && aggs[0].agg is RowNumber && aggs[0].name == place(),
+            && says_plan(input, *q) && partition.terms.len() == 0 && crate::made::nodes::says_order(
+            order,
+            by,
+        ) && before is None && after is None && aggs.len() == 1 && aggs[0].agg is RowNumber
+            && aggs[0].name == place(),
 {
     letters!["node" "input" "partition" "order" "frame" "aggs" "reset" "window" "name" "agg"];
     let one = aggregate_json(place(), Agg::RowNumber);
@@ -190,10 +192,9 @@ proof fn lemma_keys_go(row: Record, vs: Seq<Value>, n: int)
             ) by {
             assert(as_map(less(more, gone)).contains_key(m) == as_map(row).contains_key(m));
         }
-        assert forall|m: Text| #[trigger]
-            as_map(less(all, gone)).contains_key(m) implies as_map(less(all, gone))[m] == as_map(
-            put(row, n),
-        )[m] by {
+        assert forall|m: Text| #[trigger] as_map(less(all, gone)).contains_key(m) implies as_map(
+            less(all, gone),
+        )[m] == as_map(put(row, n))[m] by {
             if m != place() {
                 assert(as_map(less(more, gone)).contains_key(m));
                 assert(as_map(less(more, gone))[m] == as_map(more)[m]);
@@ -216,8 +217,15 @@ spec fn is_placed(
     p matches means_as::Plan::Map { input: k, set: none, keep, drop } && {
         &&& none.len() == 0 && keep is None
         &&& drop.names == key_names(es.len()) && drop.like.len() == 0
-        &&& *k matches means_as::Plan::Window { input: m, partition, order, before, after, aggs, .. }
-            && {
+        &&& *k matches means_as::Plan::Window {
+            input: m,
+            partition,
+            order,
+            before,
+            after,
+            aggs,
+            ..
+        } && {
             &&& partition.terms.len() == 0
             &&& before is None && after is None
             &&& aggs.len() == 1 && aggs[0].agg is RowNumber && aggs[0].name == place()
@@ -246,10 +254,7 @@ spec fn placed_input(p: means_as::Plan) -> means_as::Plan {
 
 /// The rows in this order, each with its place.
 spec fn in_places(rows: Tuples, turn: Seq<int>) -> Tuples {
-    Seq::new(
-        rows.len(),
-        |i: int| Tuple { row: put(rows[turn[i]].row, i + 1), ..rows[turn[i]] },
-    )
+    Seq::new(rows.len(), |i: int| Tuple { row: put(rows[turn[i]].row, i + 1), ..rows[turn[i]] })
 }
 
 /// The last `map` takes the keys away again, and leaves the places.
@@ -311,14 +316,7 @@ proof fn lemma_only_places(
 
 /// Such plans give the rows of the sort with their places, at one place of the module.
 #[verifier::spinoff_prover]
-proof fn lemma_placed_here(
-    q: Asked,
-    t: Tabled,
-    s: Stage,
-    w: World,
-    p: means_as::Plan,
-    at: Scope,
-)
+proof fn lemma_placed_here(q: Asked, t: Tabled, s: Stage, w: World, p: means_as::Plan, at: Scope)
     requires
         s.is matches Does::Sort(by) && covers_placed(q, t, by@),
         is_placed(q, t, keys_of(sorts_of(s)), ways_of(sorts_of(s)), w, p),
@@ -495,9 +493,8 @@ proof fn lemma_placed_node(
         lemma_set::<Place>(by.2, keys[j].missing);
     }
     assert(directions(w.env, keys) =~= by_ways(ways)) by {
-        assert forall|j: int| 0 <= j < keys.len() implies #[trigger] directions(w.env, keys)[j] == by_ways(
-            ways,
-        )[j] by {
+        assert forall|j: int| 0 <= j < keys.len() implies #[trigger] directions(w.env, keys)[j]
+            == by_ways(ways)[j] by {
             assert(keys[j].by == means_as::Term::Field(key_name(j), None));
         }
     }

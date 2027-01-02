@@ -41,6 +41,8 @@ use super::placed::{lemma_kept_placed, lemma_resolved, lemma_spread_names, lemma
 #[cfg(verus_keep_ghost)]
 use super::renamed::lemma_renamed;
 #[cfg(verus_keep_ghost)]
+use super::runs::first::lemma_take_within;
+#[cfg(verus_keep_ghost)]
 use super::runs::whole::{lemma_ordered_pipeline, walks_ordered};
 #[cfg(verus_keep_ghost)]
 use super::runs::{
@@ -184,6 +186,7 @@ impl Kql<'_> {
                 of@.len(),
             ),
             final(self).s.large().len() >= old(self).s.large().len(),
+            old(self).work >= super::MOST_WORK ==> final(self).work >= super::MOST_WORK,
         decreases *of, 9nat,
     )]
     #[expect(clippy::ptr_arg, reason = "a proof that the walk ends reads the `Vec`")]
@@ -199,6 +202,7 @@ impl Kql<'_> {
             invariant
                 i <= of@.len(),
                 self.s.large().len() >= old(self).s.large().len(),
+                old(self).work >= super::MOST_WORK ==> *self == *old(self),
                 so_far(ordered, *old(self), table, *self, made, of@, i as nat, wanted is Some),
                 wanted is Some ==> expands(of@),
                 run_so_far(
@@ -610,6 +614,7 @@ impl Kql<'_> {
                 proof! {
                     lemma_cut(*old(self), was, *self, r, word@, *count, *of);
                     lemma_walked(ordered, *old(self), was, *self, r, *of);
+                    lemma_take_within(ordered, *old(self), was, *self, r, word@, *count, *of);
                 }
                 r
             }

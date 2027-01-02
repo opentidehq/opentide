@@ -103,6 +103,8 @@ impl Kql<'_> {
         ensures
             (n matches Some(e) && keeps_so_many(Some(*e))) && table.copies.keeps_none() && table.order@.len() == 0
                 ==> *final(self) == *old(self) && is_cut(table, r, written_count(*n->0)->0 as u32),
+            (n matches Some(e) && keeps_so_many(Some(*e))) && word@ != "sample"@
+                ==> *final(self) == *old(self) && is_cut(table, r, written_count(*n->0)->0 as u32),
     )]
     pub(super) fn taken(
         &mut self,

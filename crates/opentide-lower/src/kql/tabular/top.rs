@@ -203,7 +203,7 @@ impl Kql<'_> {
         requires
             s.is matches Does::Sort(by) && has_keys(by@) && are_named(named@, by@),
         ensures
-            r.order@.len() == 1 && r.order@[0].0@ == place(),
+            r.order@.len() == 1 && r.order@[0].0@ == place() && r.order@[0].1 is Asc,
             forall|none: By| none@.len() == 0 ==> walks_placed(
                 *old(self), table, *final(self), #[trigger] at(r, none, true), *s,
             ),
