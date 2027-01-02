@@ -1399,14 +1399,29 @@ pub open spec fn cell_events(
     events.filter(|e: Event| in_cell(e, cell, fields, origin, width))
 }
 
-/// The span reaches into the window of the query.
-pub open spec fn in_window(q: Asked, start: int, width: int) -> bool {
-    start * 1000000 <= q.now && (q.start matches Some(from) ==> (start + width) * 1000000 > from)
+/// Where the search's interval ends: at the window's end, or at the time the query was
+/// issued where the run says none.
+pub open spec fn until(q: Asked) -> int {
+    match q.end {
+        Some(end) => end,
+        None => q.now,
+    }
 }
 
-/// The rows of `bucket()`, one cell for a span and a series: those with events,
-/// and, where the engine gives empty spans (`empty_bucket`: not, or so), those of
-/// the window too, with none left out between the first event and the last.
+/// The span reaches into the search's interval. A run without a window has no interval,
+/// so no span of it does.
+pub open spec fn in_interval(q: Asked, start: int, width: int) -> bool {
+    q.start matches Some(from) && (start + width) * 1000000 > from && start * 1000000 < until(q)
+}
+
+/// The rows of `bucket()`, one cell for a span and a series: those with events, and, where
+/// the engine gives empty spans (`empty_bucket`: not, or so), those of the search's
+/// interval too, every one of them.
+///
+/// That the empty spans are those of the interval is a reading of ours. The page says that
+/// `bucket()` "Divides the search time interval into buckets" and says nothing of a span
+/// without events. So a run with no window, which has no interval, gives no empty row, and
+/// no span between two events is asked for beyond those of the interval.
 pub open spec fn cells_of(
     q: Asked,
     events: Events,
@@ -1436,29 +1451,29 @@ pub open spec fn cells_of(
             fields,
             origin,
             width,
-        ).len() > 0 || (empties && in_window(q, cells[c].0, width) && (fields.len() == 0
-            || of_a_series(events, cells[c].1, fields)))
-    &&& empties ==> forall|k: int, l: int, m: int, start: int| #[trigger]
-        between(events, k, l, start, origin, width) && 0 <= m < events.len() ==> exists|c: int|
+        ).len() > 0 || (empties && in_interval(q, cells[c].0, width) && (fields.len() == 0
+            || of_a_series(
+            events,
+            cells[c].1,
+            fields,
+        )))
+        // With no field there is one series, also of no events.
+    &&& empties && fields.len() == 0 ==> forall|start: int| #[trigger]
+        asked_span(q, start, origin, width) ==> exists|c: int|
+            0 <= c < cells.len() && (#[trigger] cells[c]).0 == start
+    &&& empties ==> forall|start: int, m: int|
+        #![trigger asked_span(q, start, origin, width), events[m]]
+        asked_span(q, start, origin, width) && 0 <= m < events.len() ==> exists|c: int|
             0 <= c < cells.len() && (#[trigger] cells[c]).0 == start && same_keys(
                 cells[c].1,
-                #[trigger] events[m],
+                events[m],
                 fields,
             )
 }
 
-/// `start` is a span's start from that of event `k` to that of event `l`.
-pub open spec fn between(
-    events: Events,
-    k: int,
-    l: int,
-    start: int,
-    origin: int,
-    width: int,
-) -> bool {
-    &&& 0 <= k < events.len() && 0 <= l < events.len()
-    &&& (start - origin) % width == 0
-    &&& start_of(events[k], origin, width) <= start <= start_of(events[l], origin, width)
+/// `start` is the start of a span of the search's interval.
+pub open spec fn asked_span(q: Asked, start: int, origin: int, width: int) -> bool {
+    (start - origin) % width == 0 && in_interval(q, start, width)
 }
 
 /// Some event has this series' key.

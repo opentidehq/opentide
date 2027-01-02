@@ -24,7 +24,7 @@ verus! {
 // ---- Arguments
 /// What the stages of rows are asked of, in a run.
 pub open spec fn rows_asked(g: Ground) -> Asked {
-    Asked { env: g.env, now: g.run.now, start: g.run.start }
+    Asked { env: g.env, now: g.run.now, start: g.run.start, end: g.run.end }
 }
 
 /// The text that an argument writes out. A parameter has none here: what it holds is

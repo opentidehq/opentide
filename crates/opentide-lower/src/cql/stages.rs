@@ -45,6 +45,9 @@ pub ghost struct Asked {
     /// Where its window begins, in nanoseconds since the epoch; none where it has no
     /// start.
     pub start: Option<int>,
+    /// Where its window ends, in nanoseconds since the epoch; none where the run says no
+    /// end, and then it ends when it was issued.
+    pub end: Option<int>,
 }
 
 /// The text that a value is: "values have no types: they are strings, read as the

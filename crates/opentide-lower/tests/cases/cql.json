@@ -33406,5 +33406,90 @@
     "_count": 1
    }
   ]
+ },
+ {
+  "name": "empty spans given are those of the search interval, to its ends",
+  "query": "bucket(span=5min)",
+  "covers": [
+   "function::bucket"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-bucket.html",
+  "events": [
+   {
+    "time": "2026-01-01T23:40:10Z",
+    "fields": {}
+   },
+   {
+    "time": "2026-01-01T23:52:00Z",
+    "fields": {}
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:empty_bucket": 1
+   }
+  },
+  "rows": [
+   {
+    "_bucket": 1767310200000,
+    "_count": 0
+   },
+   {
+    "_bucket": 1767310500000,
+    "_count": 0
+   },
+   {
+    "_bucket": 1767310800000,
+    "_count": 1
+   },
+   {
+    "_bucket": 1767311100000,
+    "_count": 0
+   },
+   {
+    "_bucket": 1767311400000,
+    "_count": 1
+   },
+   {
+    "_bucket": 1767311700000,
+    "_count": 0
+   }
+  ],
+  "window": "30m"
+ },
+ {
+  "name": "a run with no window has no interval and gives no empty span",
+  "query": "bucket(span=5min)",
+  "covers": [
+   "function::bucket"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-bucket.html",
+  "events": [
+   {
+    "time": "2026-01-01T23:40:10Z",
+    "fields": {}
+   },
+   {
+    "time": "2026-01-01T23:52:00Z",
+    "fields": {}
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:empty_bucket": 1
+   }
+  },
+  "rows": [
+   {
+    "_bucket": 1767310800000,
+    "_count": 1
+   },
+   {
+    "_bucket": 1767311400000,
+    "_count": 1
+   }
+  ]
  }
 ]
