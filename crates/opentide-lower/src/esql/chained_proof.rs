@@ -29,8 +29,9 @@ use vstd::prelude::*;
 use super::among_proof::tests_casing;
 use super::columns_proof::{
     apart, cols_stand, flat, flat_row, known_to, lemma_flat_reads, lemma_same_keys,
-    lemma_same_turns, lemma_sort_own, lemma_stored_kinds, lemma_unsorted_at, lemma_with_flat,
-    named_turns, no_other, row_stands, seen, standing, stands_for, tidy, tidy_row,
+    lemma_same_turns, lemma_sort_own, lemma_stored_kinds, lemma_unmarked_names, lemma_unsorted_at,
+    lemma_with_flat, lemma_with_unmarked, named_turns, no_other, row_stands, seen, standing,
+    stands_for, tidy, tidy_row,
 };
 use super::evaluated_proof::{
     chained, cols_at, field_cols, field_row, field_step, field_tuple, named_by,
@@ -751,6 +752,17 @@ pub(super) proof fn lemma_where_turned(
     lemma_tidy_given(node, h, cols, series, had);
 }
 
+/// One field of an `EVAL` up to where a column is stored: what stands for it has the columns
+/// that the field leaves, so nothing is lost of what is known of them.
+pub(super) open spec fn standing_same(step: spec_fn(Flow, Flow) -> bool) -> spec_fn(
+    Flow,
+    Flow,
+) -> bool {
+    |before: Flow, after: Flow|
+        exists|meant: Flow| #[trigger]
+            step(before, meant) && stands_for(meant, after) && after.cols == meant.cols
+}
+
 // EVAL --------------------------------------------------------------------------------
 /// What comes of the tables that may come before by the first `n` fields, each up to
 /// what stands for what it gives.
@@ -768,7 +780,9 @@ pub(super) open spec fn stood(
     } else {
         then(
             stood(may, t, fields, flags, (n - 1) as nat),
-            standing(field_step(t, named_by(t, fields[n - 1]), fields[n - 1].value, flags[n - 1])),
+            standing_same(
+                field_step(t, named_by(t, fields[n - 1]), fields[n - 1].value, flags[n - 1]),
+            ),
         )
     }
 }
@@ -958,6 +972,8 @@ pub(super) proof fn lemma_field_tidy(
     lemma_field_at(t, cols, name, e, row);
     lemma_field_apart(cols, name, e, single);
     lemma_with_flat(row, doubled(name), value(asked(t, cols, row), e));
+    lemma_unmarked_names();
+    lemma_with_unmarked(row, doubled(name), value(asked(t, cols, row), e));
     assert forall|k: int| 0 <= k < by.len() implies value_at(out, (#[trigger] by[k]).0) == value_at(
         row,
         by[k].0,
@@ -1036,7 +1052,7 @@ proof fn lemma_field_flow(
         turned(by, prior)(before),
     ensures
         tidy_flow(after),
-        turned(by, then(prior, standing(field_step(t, name, e, single))))(after),
+        turned(by, then(prior, standing_same(field_step(t, name, e, single))))(after),
 {
     hide(stands);
     hide(row_stands);
@@ -1063,7 +1079,7 @@ proof fn lemma_field_flow(
     }
     assert forall|found: Seq<int>| #[trigger] allowed(by, out, found) implies then(
         prior,
-        standing(step),
+        standing_same(step),
     )(Flow { rows: in_turn(out, found), ..after }) by {
         lemma_same_turns(by, rows, out, found);
         let mine = in_turn(rows, found);
@@ -1091,7 +1107,7 @@ proof fn lemma_field_flow(
                 lemma_field_stands(t, cols, name, e, single, rows[m].row);
             }
         }
-        assert(standing(step)(first, last));
+        assert(standing_same(step)(first, last));
     }
 }
 

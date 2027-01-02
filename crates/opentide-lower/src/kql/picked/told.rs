@@ -45,6 +45,7 @@ use super::super::tabular::picked::{
 use super::super::tree::{Expr, Gives, Item, Says, Stage};
 use super::super::types::{Table, Type};
 use super::columns::*;
+use super::picks_some;
 use super::rows::*;
 use super::*;
 use crate::cql::flow::maps::lemma_projects;
@@ -148,7 +149,7 @@ pub(in crate::kql) proof fn lemma_told_picks_none(keys: Seq<Item>, aggs: Seq<Ite
 /// What is walked is the keys, then the value picked by, each a column by its name.
 pub(super) proof fn lemma_ends_said(keys: Seq<Item>, aggs: Seq<Item>)
     requires
-        picks_rows(keys, aggs),
+        picks_some(keys, aggs),
     ensures
         values_in(ends(keys, aggs)) == picked_values(keys, aggs),
         ends(keys, aggs).len() == picked_by(keys, aggs).len(),
@@ -175,7 +176,7 @@ pub(super) proof fn lemma_ends_said(keys: Seq<Item>, aggs: Seq<Item>)
 /// At a covered row what is walked comes to the row's cells.
 proof fn lemma_cells(q: Asked, t: Tabled, keys: Seq<Item>, aggs: Seq<Item>, row: Record)
     requires
-        picks_rows(keys, aggs),
+        picks_some(keys, aggs),
         picks_from(t, picked_by(keys, aggs), shown_of(aggs)),
         is_good(q, t, ends(keys, aggs))(row),
         picks_at(t, row, picked_by(keys, aggs), shown_of(aggs)),
@@ -415,10 +416,10 @@ pub(super) proof fn lemma_pick_is_best(
 }
 
 /// A row of the table has, for the stage after, the texts that its columns say.
-proof fn lemma_picked_fits(q: Asked, t: Tabled, s: Stage, row: Record)
+pub(super) proof fn lemma_picked_fits(q: Asked, t: Tabled, s: Stage, row: Record)
     requires
         s.is is Summarize,
-        picks_rows(keys_of(s), aggregates_of(s)),
+        picks_some(keys_of(s), aggregates_of(s)),
         picks_from(t, picked_by(keys_of(s), aggregates_of(s)), shown_of(aggregates_of(s))),
         fits_row(q, t, row),
         after_stage(q, t, s).columns == summary_columns(q, t, s),
@@ -444,7 +445,7 @@ proof fn lemma_picked_fits(q: Asked, t: Tabled, s: Stage, row: Record)
 pub(super) proof fn lemma_picked_plainly(s: Stage)
     requires
         s.is is Summarize,
-        picks_rows(keys_of(s), aggregates_of(s)),
+        picks_some(keys_of(s), aggregates_of(s)),
     ensures
         keyed_plainly(s),
 {
@@ -463,7 +464,7 @@ pub(super) proof fn lemma_rows_cells(
     rows: Tuples,
 )
     requires
-        picks_rows(keys, aggs),
+        picks_some(keys, aggs),
         picks_from(t, picked_by(keys, aggs), shown_of(aggs)),
         forall|i: int|
             0 <= i < rows.len() ==> picked_good(
@@ -831,10 +832,11 @@ proof fn lemma_cut_row_is(
 
 /// Of a row cut to the columns given, each of them is as it was, and the texts are there.
 #[verifier::spinoff_prover]
-proof fn lemma_cut_shows(q: Asked, t: Tabled, s: Stage, row: Record, names: Seq<Text>)
+pub(super) proof fn lemma_cut_shows(q: Asked, t: Tabled, s: Stage, row: Record, names: Seq<Text>)
     requires
         s.is is Summarize,
-        covers_picked(q, t, keys_of(s), aggregates_of(s)),
+        picks_some(keys_of(s), aggregates_of(s)),
+        picks_from(t, picked_by(keys_of(s), aggregates_of(s)), shown_of(aggregates_of(s))),
         shown_of(aggregates_of(s)).names is Some,
         names == picked_by(keys_of(s), aggregates_of(s)) + named_in(shown_of(aggregates_of(s))),
         fits_row(q, t, row),
@@ -897,7 +899,8 @@ proof fn lemma_cut_shows(q: Asked, t: Tabled, s: Stage, row: Record, names: Seq<
 proof fn lemma_names_given(q: Asked, t: Tabled, s: Stage)
     requires
         s.is is Summarize,
-        covers_picked(q, t, keys_of(s), aggregates_of(s)),
+        picks_some(keys_of(s), aggregates_of(s)),
+        picks_from(t, picked_by(keys_of(s), aggregates_of(s)), shown_of(aggregates_of(s))),
         shown_of(aggregates_of(s)).names is Some,
     ensures
         ({
@@ -1631,7 +1634,7 @@ pub(super) proof fn lemma_long_covered(q: Asked, t: Tabled, row: Record, e: Expr
         found(t.columns, name) == Some(Type::Long),
         t.stored == Map::<Text, Text>::empty(),
         column(Value::Map(row), name) is Int,
-        kept_as(t.stored, name) == name,
+        doubled(name) == name,
     ensures
         covers_key(on_row(q, t, row), on_row(q, t, Seq::empty()), e),
 {
@@ -1686,8 +1689,8 @@ proof fn check_a_picked_row_is_covered(
     assert(found(t.columns, "t"@) == Some(Type::Long)) by {
         reveal_with_fuel(found, 3);
     }
-    assert(kept_as(t.stored, "a"@) == "a"@);
-    assert(kept_as(t.stored, "t"@) == "t"@);
+    assert(doubled("a"@) == "a"@);
+    assert(doubled("t"@) == "t"@);
     assert(by + named_in(shown_of(aggs)) =~= by);
     assert(picks_rows(keys, aggs));
     assert(picks_from(t, by, shown_of(aggs)));
@@ -1761,8 +1764,8 @@ proof fn check_a_picked_named_column_is_covered(
         && found(t.columns, "t"@) == Some(Type::Long)) by {
         reveal_with_fuel(found, 4);
     }
-    assert(kept_as(t.stored, "a"@) == "a"@);
-    assert(kept_as(t.stored, "t"@) == "t"@);
+    assert(doubled("a"@) == "a"@);
+    assert(doubled("t"@) == "t"@);
     assert(picks_rows(keys, aggs));
     assert(picks_from(t, by, shown));
     lemma_ends_said(keys, aggs);
@@ -1842,7 +1845,7 @@ proof fn check_a_taken_row_is_covered(
         && found(t.columns, "c"@) == Some(Type::Long)) by {
         reveal_with_fuel(found, 4);
     }
-    assert(kept_as(t.stored, "a"@) == "a"@);
+    assert(doubled("a"@) == "a"@);
     assert(picks_rows(keys, aggs));
     assert(picks_from(t, by, shown));
     lemma_ends_said(keys, aggs);

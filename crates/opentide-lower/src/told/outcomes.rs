@@ -14,7 +14,9 @@ use opentide_semantics::function::call;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::lineage::each_same;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::meaning::{World, first_case, pred, reply, term, time_or_missing, visible};
+use opentide_semantics::meaning::{
+    World, each_value, first_case, pred, reply, term, time_or_missing, visible,
+};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
@@ -192,6 +194,7 @@ pub open spec fn plain_value(w: World, x: means::Term, at: Scope) -> Option<Valu
         means::Term::Row => Some(
             Value::List(leaves(Value::Map(at.row.filter(|c: (Text, Value)| !own(c.0))))),
         ),
+        means::Term::Columns => Some(Value::List(each_value(visible(at.row)))),
         _ => None,
     }
 }

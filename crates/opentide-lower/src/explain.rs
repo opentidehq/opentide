@@ -614,7 +614,7 @@ fn plain(of: &Json) -> String {
             .collect();
         all.join(by)
     };
-    if let Some(name) = word(of, "field") {
+    if let Some(name) = word(of, "field").or(word(of, "held")) {
         let side = word(of, "of")
             .map(|side| format!("{side}."))
             .unwrap_or_default();
@@ -676,11 +676,36 @@ fn plain(of: &Json) -> String {
         };
         return format!("{}{down}{}", plain(by), rest(of, &["by", "dir"]));
     }
+    if let Some(it) = of_a_list(of) {
+        return it;
+    }
     let more = rest(of, &[]);
     format!(
         "{{{}}}",
         more.trim_start_matches(" (").trim_end_matches(')')
     )
+}
+
+/// A condition on the elements of a list, one of them, and the list of every column of the row.
+fn of_a_list(of: &Json) -> Option<String> {
+    for which in ["some", "every"] {
+        if let (Some(list), Some(each), Some(test)) =
+            (json_get(of, which), word(of, "as"), json_get(of, "where"))
+        {
+            let test = match plain(test) {
+                // Brackets say where the condition of one element ends.
+                several if listed(test, "all").len() + listed(test, "any").len() > 1 => {
+                    format!("({several})")
+                }
+                one => one,
+            };
+            return Some(format!("{which} {each} of {} where {test}", plain(list)));
+        }
+    }
+    if let Some(each) = word(of, "element") {
+        return Some(each.to_string());
+    }
+    (word(of, "row") == Some("columns")).then(|| "the row's columns".to_string())
 }
 
 /// A value that no document of the vendor gives.
@@ -740,7 +765,9 @@ fn conversion(of: &Json) -> Option<(&Json, &str)> {
         return None;
     };
     let tested = json_get(two.first()?, "test")?;
-    let [read] = (word(tested, "call") == Some("type_of")).then(|| listed(tested, "args"))? else {
+    // It asks for the type, or for the JSON of a list that it writes as a text.
+    let asks = matches!(word(tested, "call"), Some("type_of" | "to_json"));
+    let [read] = asks.then(|| listed(tested, "args"))? else {
         return None;
     };
     let same = plain(read);

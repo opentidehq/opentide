@@ -2,9 +2,9 @@
 //! KQL's meaning does ([`super::meaning::tables::finds`]).
 //!
 //! What is covered is one word as the whole of what is looked for, where nobody reads
-//! `$table` ([`tags`]) and the rows have no field but their columns' ([`of_plain`]). The walk
-//! keeps `$table` under that name, which is the module's own and no part of a result, so what it
-//! holds is left open and a query that writes the name is not covered.
+//! `$table` ([`tags`]) and the rows have no field but their columns' ([`of_plain`]). The rows
+//! have `$table` in the result, and what it holds is left open: a query that writes the name is
+//! not covered.
 //!
 //! Only ghost code: a normal build has none of it.
 //!
@@ -134,12 +134,13 @@ pub(in crate::kql) open spec fn looks_by_name(s: Stage) -> bool {
         Does::Summarize(aggs, keys) => items_name_all(aggs@) && items_name_all(keys@),
         Does::Distinct(star, _) => !star,
         Does::Fewer(..)
-        | Does::Reorder
+        | Does::Reorder(..)
         | Does::Rename(_)
         | Does::Count(_)
         | Does::Take(..)
         | Does::Render
-        | Does::As(..) => true,
+        | Does::As(..)
+        | Does::Listed(_) => true,
         _ => false,
     }
 }
@@ -159,7 +160,7 @@ proof fn check_a_second_search_is_left_out(q: Asked, from: Tabled, stages: Seq<S
     requires
         stages.len() == 2,
         stages[0].is is Search && stages[1].is is Search,
-        !tags(q) && !has_column(from.columns, "$table"@),
+        !tags(q) && !has_column(from.columns, "$$table"@),
     ensures
         !sees_all(q, from, stages),
 {
@@ -344,22 +345,22 @@ pub(in crate::kql) open spec fn notes(of: Term, called: Called) -> bool {
         }
 }
 
-/// The name of the column has one `$`, and no other column of a table has one.
+/// A table whose row is tested whole has no column whose name begins with `$`.
 proof fn lemma_no_tag(columns: Seq<(Text, Type)>, open: bool)
     requires
         is_told_row(columns, open),
     ensures
-        !has_column(columns, "$table"@),
-        tag_first(columns, "$table"@) == seq![("$table"@, Type::Str)] + columns,
+        !has_column(columns, "$$table"@),
+        tag_first(columns, "$$table"@) == seq![("$$table"@, Type::Str)] + columns,
 {
     reveal_strlit("$");
-    reveal_strlit("$table");
-    assert("$table"@.take(1) =~= "$"@);
-    if has_column(columns, "$table"@) {
-        let k = choose|k: int| 0 <= k < columns.len() && (#[trigger] columns[k]).0 == "$table"@;
+    reveal_strlit("$$table");
+    assert("$$table"@.take(1) =~= "$"@);
+    if has_column(columns, "$$table"@) {
+        let k = choose|k: int| 0 <= k < columns.len() && (#[trigger] columns[k]).0 == "$$table"@;
         assert(is_told(columns[k].0, columns[k].1));
     }
-    lemma_tag_first(columns, "$table"@);
+    lemma_tag_first(columns, "$$table"@);
 }
 
 /// A row with the column fits the table that has it, where nobody writes its name.
@@ -369,12 +370,12 @@ proof fn lemma_noted_fits(q: Asked, t: Tabled, u: Tabled, row: Record, v: Value)
         !tags(q),
         t.stored == Map::<Text, Text>::empty(),
         u.stored == t.stored,
-        u.columns == seq![("$table"@, Type::Str)] + t.columns,
+        u.columns == seq![("$$table"@, Type::Str)] + t.columns,
     ensures
-        fits_row(q, u, with(row, "$table"@, v)),
+        fits_row(q, u, with(row, "$$table"@, v)),
 {
-    let tag = "$table"@;
-    reveal_strlit("$table");
+    let tag = "$$table"@;
+    reveal_strlit("$$table");
     lemma_with_in_order(row, tag, v);
     lemma_with_map(row, tag, v);
     assert(u.columns.drop_first() =~= t.columns);
@@ -386,12 +387,6 @@ proof fn lemma_noted_fits(q: Asked, t: Tabled, u: Tabled, row: Record, v: Value)
     ) is Missing) by {
         assert(name != tag);
         assert(found(t.columns, name) == Some(Type::Str));
-        assert(doubled(name) != tag) by {
-            if name.len() > 0 && name[0] == '$' {
-                assert(doubled(name)[1] == '$');
-                assert(tag[1] == 't');
-            }
-        }
     }
 }
 
@@ -417,11 +412,11 @@ proof fn lemma_noted_here(
             *input,
             at.part(0),
         ) && keep is None && drop.names.len() == 0 && drop.like.len() == 0 && set.len() == 1
-            && set[0].0 == "$table"@ && says_term(note.formal(), set[0].1),
+            && set[0].0 == "$$table"@ && says_term(note.formal(), set[0].1),
     ensures
         gives_so(q, noted(t), w, p, at),
 {
-    let tag = "$table"@;
+    let tag = "$$table"@;
     let u = noted(t);
     let made = then(t.may, noted_rows(tag));
     lemma_no_tag(t.columns, t.open);
@@ -514,8 +509,8 @@ proof fn lemma_one_set(
 /// [`searched`]: super::meaning::tables::finds::searched
 pub(in crate::kql) open spec fn noted(t: Tabled) -> Tabled {
     Tabled {
-        columns: tag_first(t.columns, "$table"@),
-        may: as_read(t.stored, then(t.may, noted_rows("$table"@))),
+        columns: tag_first(t.columns, "$$table"@),
+        may: as_read(t.stored, then(t.may, noted_rows("$$table"@))),
         untold: true,
         ..t
     }
@@ -537,13 +532,13 @@ pub(in crate::kql) proof fn lemma_searched_stage(
     requires
         of.is == Does::Search(exact, Some(e), called),
         to == (Table { plan: to.plan, columns: to.columns, ..from }),
-        known(to.columns@) == seq![("$table"@, Type::Str)] + known(from.columns@),
+        known(to.columns@) == seq![("$$table"@, Type::Str)] + known(from.columns@),
         forall|p: means_as::Plan| #[trigger]
             says_plan(kept.formal(), p) ==> (p matches means_as::Plan::Filter { input, condition }
                 && says_plan(from.plan.formal(), *input) && says(meets.formal(), condition)),
         is_map(to.plan.formal(), kept.formal(), set),
         set.len() == 1,
-        set[0].0@ == "$table"@,
+        set[0].0@ == "$$table"@,
         notes(set[0].1, called),
         text_alone(e) matches Some(s) ==> lone_word(s) ==> word_says(
             k.s.follows().says().rows,
@@ -597,7 +592,7 @@ proof fn check_a_word_alone_is_covered(q: Asked, t: Tabled, of: Stage, e: Expr)
         ) && w@ == "word"@),
         lone_word("word"@),
         number_searched("word"@) is None,
-        !q.names.contains("$table"@),
+        !q.names.contains("$$table"@),
         // The table has these columns, and its rows no other field.
         !t.open,
         t.columns.len() == 2,

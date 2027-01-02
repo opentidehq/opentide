@@ -1,7 +1,7 @@
 //! `match`, `outcome` and `condition`: the keys of the group, its aggregates and
 //! what is above it.
 //!
-//! Verus: pending #5246
+//! Verus: proved in #5246
 
 use opentide_core::ByteSpan;
 use opentide_yaral::reading::{Kind, Line, Part, Path, Query, Says, Sign, WindowKind as Windows};
@@ -18,6 +18,8 @@ use super::conditions::{
     are_conditions, ctx_above, is_event_there, lemma_line_left, lemma_line_tested, lines_covered,
     says_there,
 };
+#[cfg(verus_keep_ghost)]
+use super::exists::line_counts;
 #[cfg(verus_keep_ghost)]
 use super::expr::{lemma_still, only_told};
 use super::fields;
@@ -57,6 +59,7 @@ use super::spelled::written_of_path;
 #[cfg(verus_keep_ghost)]
 use super::started::{keys_told, same_kind, window_kept};
 use super::{Ctx, Lowering};
+use crate::eql::value::decimal;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Agg, Aggregate, Argument, Boxed, Predicate, Term, Why};
@@ -445,14 +448,39 @@ impl Lowering<'_, '_> {
 
     /// Whether a query without `match` still makes groups: an outcome aggregates,
     /// or a rule's condition counts, which then goes by the event.
-    // unproved(pending #5246): `aggregates_in` has no contract of what aggregates
-    #[verus_verify(external_body)]
+    /// `aggs::AGGREGATES` does not have every `window.*` that the meaning's
+    /// `outcomes::is_aggregated` counts, as `window.mode`.
+    #[verus_spec(r =>
+        ensures
+            r ==> (exists|k: int|
+                0 <= k < parts.outcome@.len() && ((#[trigger] parts.outcome@[k]).says matches Says::Part(e)
+                    && call_ensures(Self::aggregates_in, (&e,), true))) || (!self.search && exists|k: int|
+                0 <= k < parts.condition@.len() && line_counts(*self, #[trigger] parts.condition@[k])),
+            !r ==> forall|k: int|
+                0 <= k < parts.outcome@.len() ==> ((#[trigger] parts.outcome@[k]).says matches Says::Part(e)
+                    ==> call_ensures(Self::aggregates_in, (&e,), false)),
+            !r && !self.search ==> forall|k: int|
+                0 <= k < parts.condition@.len() ==> !line_counts(*self, #[trigger] parts.condition@[k]),
+    )]
     pub(super) fn aggregates(&self, parts: &Query) -> bool {
-        let aggregates = parts
-            .outcome
-            .iter()
-            .any(|s| matches!(&s.says, Says::Part(e) if Self::aggregates_in(e)));
-        aggregates || (!self.search && self.counts_in(parts))
+        let mut n = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= parts.outcome@.len(),
+                forall|k: int|
+                    0 <= k < n ==> ((#[trigger] parts.outcome@[k]).says matches Says::Part(e)
+                        ==> call_ensures(Self::aggregates_in, (&e,), false)),
+            decreases parts.outcome@.len() - n,
+        ))]
+        while n < parts.outcome.len() {
+            proof! { assert(parts.outcome@[n as int] == parts.outcome[n as int]); }
+            match &parts.outcome[n].says {
+                Says::Part(e) if Self::aggregates_in(e) => return true,
+                _ => {}
+            }
+            n += 1;
+        }
+        !self.search && self.counts_in(parts)
     }
 }
 
@@ -543,10 +571,14 @@ pub(super) open spec fn reads_an_outcome(l: Lowering, expr: Part) -> bool {
 } // verus!
 
 /// The name of the column of an input's id.
-// unproved(pending #5246): Verus does not read the text that `format!` writes
-#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r@ == "$id."@ + opentide_semantics::text::decimal(input as nat),
+)]
 fn id_column(input: usize) -> String {
-    format!("$id.{input}")
+    let mut name = "$id.".to_owned();
+    decimal(input as u64, &mut name);
+    name
 }
 
 #[verus_verify]

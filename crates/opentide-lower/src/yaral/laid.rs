@@ -805,6 +805,35 @@ proof fn lemma_copies_of_copying(from: From, e: Record, read: Seq<Path>, first: 
     }
 }
 
+/// The copies that an input has rows for are those of the meaning.
+pub(super) proof fn lemma_input_meant(input: Input, came: From, read: Seq<Path>, e: Record)
+    requires
+        laid_out(input.depths@, message_at(input.source)),
+        opens_for(input.depths@, message_at(input.source), unders(copying(came, read))),
+        forall|i: int|
+            0 <= i < read.len() ==> copies_none(came, #[trigger] read[i]) || copied_plainly(
+                came,
+                own_root(input.source),
+                read[i],
+            ) && reader_steps(rootless(steps_of(read[i]))),
+    ensures
+        copies_by(layout_of(input), e).to_multiset() == copies_of(came, e, read).to_multiset(),
+{
+    let root = own_root(input.source);
+    let l = layout_of(input);
+    let some = copying(came, read);
+    assert forall|i: int| 0 <= i < some.len() implies copied_plainly(came, root, #[trigger] some[i])
+        && names_only(rootless(steps_of(some[i]))) && reader_steps(rootless(steps_of(some[i]))) by {
+        read.lemma_filter_contains_rev(|p: Path| !copies_none(came, p), some[i]);
+        let k = choose|k: int| 0 <= k < read.len() && read[k] == some[i];
+        assert(copies_none(came, read[k]) || copied_plainly(came, root, read[k]));
+        read.lemma_filter_pred(|p: Path| !copies_none(came, p), i);
+    }
+    lemma_opens_meant(input.depths@, l, some);
+    lemma_meant_copies(l, root, came, e, some);
+    lemma_copies_of_copying(came, e, read, Map::empty());
+}
+
 /// The rows of an input that `fields::Input::read` made of paths, whose node is
 /// `j` over that of its source (`fields::Input::plan`): it stops where its source does,
 /// and else has, for each event of the source in turn, one row for each copy that the

@@ -12,7 +12,8 @@ use vstd::prelude::*;
 
 use super::super::chained_proof::{lemma_tidy_given, tidy_flow};
 use super::super::columns_proof::{
-    apart, flat, flat_row, known_to, lemma_doubled_one, lemma_over_flat, tidy, tidy_row,
+    apart, flat, flat_row, known_to, lemma_doubled_one, lemma_over_flat, lemma_unmarked_names,
+    marked, tidy, tidy_row, unmarked,
 };
 use super::super::meaning::{Columns, stored};
 use super::super::staged::{How, gives, then};
@@ -171,6 +172,15 @@ pub(super) proof fn lemma_tidy_group(t: Told, cols: Columns, of: Stats, keys: Re
     lemma_over_flat(over(none, keys), more);
     lemma_stats_apart(t, cols, of);
     lemma_named_apart(after);
+    assert(unmarked(row)) by {
+        lemma_unmarked_names();
+        assert forall|c: Text| marked(c) implies #[trigger] value_at(row, c) is Missing by {
+            assert forall|k: int| 0 <= k < keys.len() implies (#[trigger] keys[k]).0 != c by {}
+            assert forall|i: int| 0 <= i < more.len() implies (#[trigger] more[i]).0 != c by {}
+            lemma_over_other(none, keys, c);
+            lemma_over_other(over(none, keys), more, c);
+        }
+    }
     assert forall|name: Text|
         !known_to(after, name) || stored(after, name) != doubled(name) implies value_at(
         row,

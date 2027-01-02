@@ -17,7 +17,7 @@ use super::meaning::Asked;
 use super::meaning::Tabled;
 use super::meaning::tables::expanded::{
     applied, applied_stages, applies, apply_at, apply_rows, expand_at, expanded, expands,
-    given_back, outcomes, stages_of, sub_table, well_listed,
+    given_back, names_once, outcomes, stages_of, sub_table, well_listed,
 };
 use super::meaning::tables::named::{gives_many, items_of, made_at, made_rows, refuses_items};
 use super::meaning::tables::rows::{
@@ -295,6 +295,7 @@ pub(in crate::kql) open spec fn fits(q: Asked, t: Tabled, s: Stage, of: Seq<Stag
         Does::Apply(x, ..) => {
             &&& well_listed(t, x)
             &&& !x.as_arrays
+            &&& names_once(t.columns, x) && x.index is None
             &&& plain_stages(q, t, x, of)
             &&& alone(q, t, x, of)
             &&& quiet(q, t, x, of)
@@ -883,6 +884,8 @@ proof fn lemma_row_applies(
 ) -> (g: Fate<Seq<Record>>)
     requires
         s.is matches Does::Apply(y, stages, _) && y == x && stages@ == of,
+        names_once(t.columns, x),
+        x.index is None,
         plain_stages(q, t, x, of),
         gives_back(q, t, s, x, of),
         (t.may)(Ok(rows)),

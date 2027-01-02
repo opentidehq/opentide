@@ -296,7 +296,7 @@ fn a_value_is_never_the_rows_that_an_as_names() {
         // The rows of `mv-apply` get the column from the row around them.
         (
             "T_CL | as X | mv-apply l on (summarize n = countif(X == 1))",
-            r#"["param::row::X",{"field":"X"}]"#,
+            r#"["param::row::X",{"held":"X"}]"#,
         ),
         // Those of one that reads an element at a time still have it.
         (
@@ -314,6 +314,35 @@ fn a_value_is_never_the_rows_that_an_as_names() {
     let module = lower("T_CL | as X | union MyFunc(X)").unwrap();
     let module = module.module.write();
     assert!(!module.contains(r#""field":"X""#), "{module}");
+}
+
+/// Nobody knows the columns of `T_CL`: one that `project-reorder` names is there, and first
+/// (#6169).
+#[test]
+fn a_project_reorder_names_a_column_of_an_unknown_table() {
+    let lowered = lower("print m = toscalar(T_CL | extend a = 1 | project-reorder b)").unwrap();
+    let module = lowered.module.write();
+    assert!(module.contains(r#""column":"b""#), "{module}");
+    // A pattern is of the columns that are known.
+    let lowered = lower("print m = toscalar(T_CL | extend a = 1 | project-reorder a*)").unwrap();
+    let module = lowered.module.write();
+    assert!(module.contains(r#""column":"a""#), "{module}");
+}
+
+/// A `toscalar` of one row reads no order, so a sort beside it is left out as before (#6164).
+#[test]
+fn a_sort_is_kept_only_where_a_toscalar_reads_its_order() {
+    for (query, kept) in [
+        ("T_CL | where n > toscalar(T_CL | count) | sort by n", false),
+        ("T_CL | sort by n | where n > toscalar(T_CL | count)", false),
+        ("print m = toscalar(T_CL | sort by n | project n)", true),
+        ("let U = T_CL | top 5 by n; print m = toscalar(U)", true),
+    ] {
+        let lowered = lower(query).unwrap();
+        assert_eq!(lowered.gave_up, None, "{query}");
+        let module = lowered.module.write();
+        assert_eq!(module.contains("order::1"), kept, "{query}: {module}");
+    }
 }
 
 /// `X` is known after the `mv-apply` that names it, and where its rows are not
@@ -439,13 +468,14 @@ fn a_rename_is_a_box_only_where_a_name_is_taken() {
     }
 }
 
-/// Of two lists of one name Kusto calls the second `x1`, which no lowering does yet.
+/// Of two lists of one name Kusto calls the second `x1`.
 #[test]
-fn an_mv_apply_of_two_lists_of_one_name_is_a_box() {
+fn an_mv_apply_of_two_lists_of_one_name_reads_both() {
     for stages in ["extend n = 1", "summarize n = count()"] {
         let query = format!("T | mv-apply x = a, x = b on ({stages})");
         let module = lower(&query).unwrap().module.write();
-        assert!(module.contains(r#""box":"mv-apply""#), "{query}: {module}");
+        assert!(!module.contains(r#""box":"mv-apply""#), "{query}: {module}");
+        assert!(module.contains(r#""x1""#), "{query}: {module}");
     }
 }
 

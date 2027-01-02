@@ -36,9 +36,12 @@ use vstd::prelude::*;
 
 use super::Lowering;
 use super::assigned::{eval_in_reach, told_eval};
-use super::beside_rows::told_eventstats;
+use super::beside_rows::told_besides;
+use super::beside_seen::{is_beside_stage, seen_of, untied};
 use super::beside_table::beside_in_reach;
 use super::binned::{bin_in_reach, told_bin};
+#[cfg(verus_keep_ghost)]
+use super::charted::{chart_in_reach, told_chart};
 use super::columns::texts_of;
 use super::converted::{dates_in_reach, told_convert, writes_the_zone};
 use super::counted::{stats_in_reach, told_stats};
@@ -103,7 +106,8 @@ pub(in crate::spl) open spec fn told_stage(cols: Layout, of: Stage) -> bool {
         Does::Convert(words) => told_convert(cols, of, words@),
         Does::Mvexpand(Some(name)) => told_spread(cols, of, name@),
         Does::Unread => tells_unread(of),
-        Does::Counts(counts) => told_stats(cols, of, counts) || told_eventstats(cols, of, counts),
+        Does::Counts(counts) => told_stats(cols, of, counts) || told_besides(cols, of, counts)
+            || told_chart(cols, of, counts),
         Does::Bin(words) => told_bin(cols, of, words@),
         Does::Inputlookup(Some(asks)) => told_file(of, asks),
         Does::Lookup(Some(asks)) => told_lookup(cols, of, asks),
@@ -120,7 +124,8 @@ pub(in crate::spl) open spec fn runs_for(order: Running, of: Stage) -> bool {
         Does::Unread => shown_only(of.name@) || turns(order),
         Does::Dedup(dedup) => dedup.keys@.len() == 0 ==> runs_known(order),
         Does::Mvexpand(_) => runs_known(order),
-        Does::Counts(counts) => turns_known(order, all_asked(counts.items@)),
+        Does::Counts(counts) => turns_known(order, all_asked(counts.items@)) && (of.name@
+            == "streamstats"@ ==> order is By),
         _ => true,
     }
 }
@@ -156,8 +161,10 @@ pub(in crate::spl) open spec fn table_in_reach(
     of: Stage,
     rows: Seq<Record>,
 ) -> bool {
-    &&& of.does matches Does::Counts(counts) ==> if of.name@ == "eventstats"@ {
-        beside_in_reach(s, cols, counts, rows)
+    &&& of.does matches Does::Counts(counts) ==> if of.name@ == "chart"@ {
+        chart_in_reach(s, cols, counts, rows)
+    } else if is_beside_stage(of) {
+        beside_in_reach(s, cols, counts, seen_of(of), rows)
     } else {
         stats_in_reach(s, cols, counts, rows)
     }
@@ -166,7 +173,8 @@ pub(in crate::spl) open spec fn table_in_reach(
 }
 
 /// The same of each table that is allowed, of each of its rows, and of the rows that the stage
-/// brings; and that no two rows of different values tie where a `list` goes by their order.
+/// brings; that no two rows of different values tie where a `list` goes by their order, and no two
+/// rows at all where a `streamstats` does.
 pub(in crate::spl) open spec fn reached(
     whole: Whole,
     cols: Layout,
@@ -189,6 +197,7 @@ pub(in crate::spl) open spec fn reached(
         all_asked(counts.items@),
         may,
     )
+    &&& of.does is Counts && of.name@ == "streamstats"@ ==> untied(cols, may)
     &&& of.does matches Does::Inputlookup(Some(asks)) ==> file_reached(whole, asks, may)
 }
 
@@ -208,7 +217,7 @@ pub(in crate::spl) open spec fn given(
 /// `inputlookup` stands at the start.
 pub(in crate::spl) open spec fn stands(of: Stage, first: bool) -> bool {
     if first {
-        !(of.does is Search)
+        !(of.does is Search) && !(of.does is Counts && of.name@ == "chart"@)
     } else {
         !(of.does is Inputlookup)
     }

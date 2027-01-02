@@ -7,7 +7,7 @@
 //! ([`lemma_gathered_told`]); and the value of a copy is the one unnested, or the zero value
 //! of the first field.
 //!
-//! Verus: pending #5246
+//! Verus: proved in #5246
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Env, Fate, Scope, Stop};
@@ -131,8 +131,49 @@ pub(super) open spec fn all_in(values: Seq<Value>) -> Seq<Value> {
     present(values.map_values(|v: Value| listed(v)).flatten())
 }
 
-/// `list`, `list_concat` and `list_distinct`.
+/// `list`.
 #[verifier::spinoff_prover]
+proof fn lemma_list(e: Env, values: Seq<Value>)
+    ensures
+        comes_out(e, means::Function::List, values, Value::List(present(values))),
+{
+    hide(different);
+    reveal(call);
+    reveal(function);
+}
+
+/// `list_concat`.
+#[verifier::spinoff_prover]
+proof fn lemma_list_concat(e: Env, values: Seq<Value>)
+    ensures
+        comes_out(e, means::Function::ListConcat, values, Value::List(all_in(values))),
+{
+    hide(different);
+    reveal(call);
+    reveal(function);
+}
+
+/// `list_distinct`.
+#[verifier::spinoff_prover]
+proof fn lemma_list_distinct(e: Env, values: Seq<Value>)
+    requires
+        values.len() == 1,
+        values[0] is List,
+    ensures
+        comes_out(
+            e,
+            means::Function::ListDistinct,
+            values,
+            Value::List(different(listed(values[0]))),
+        ),
+{
+    hide(different);
+    reveal(call);
+    reveal(function);
+    assert(!some_missing(values));
+}
+
+/// The three of them.
 pub(super) proof fn lemma_gathering(e: Env, values: Seq<Value>)
     ensures
         comes_out(e, means::Function::List, values, Value::List(present(values))),
@@ -144,11 +185,10 @@ pub(super) proof fn lemma_gathering(e: Env, values: Seq<Value>)
             Value::List(different(listed(values[0]))),
         ),
 {
-    hide(different);
-    reveal(call);
-    reveal(function);
+    lemma_list(e, values);
+    lemma_list_concat(e, values);
     if values.len() == 1 && values[0] is List {
-        assert(!some_missing(values));
+        lemma_list_distinct(e, values);
     }
 }
 

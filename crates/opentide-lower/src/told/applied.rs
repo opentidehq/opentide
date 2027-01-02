@@ -761,7 +761,7 @@ pub proof fn lemma_same_columns(a: Record, b: Record)
 }
 
 /// The map of a record with columns set, whatever the record.
-proof fn lemma_over_union(r: Record, other: Record)
+pub proof fn lemma_over_union(r: Record, other: Record)
     ensures
         as_map(over(r, other)) == as_map(r).union_prefer_right(as_map(other)),
     decreases other.len(),

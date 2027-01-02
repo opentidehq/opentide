@@ -253,7 +253,7 @@ pub(super) proof fn lemma_spread_alike(a: Tuple, b: Tuple, o: Opening)
         lemma_read_alike(a.row, b.row, o.columns[c].0);
     }
     assert(lists_of(a, o) =~= lists_of(b, o));
-    assert(crate::told::expanded::all_missing(a, o) == crate::told::expanded::all_missing(b, o));
+    assert(crate::told::expanded::some_missing(a, o) == crate::told::expanded::some_missing(b, o));
     assert forall|i: int| 0 <= i < rows_of(a, o).len() implies rows_alike(
         (#[trigger] rows_of(a, o)[i]).row,
         rows_of(b, o)[i].row,

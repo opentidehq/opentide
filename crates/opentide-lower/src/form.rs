@@ -277,8 +277,12 @@ proof fn lemma_last_kept(of: Seq<(String, Json)>, r: Seq<(String, Json)>, key: S
     } else if i == r.len() - 1 {
         assert(r.drop_last() =~= of.drop_last());
     } else {
-        lemma_last_kept(of.drop_last(), r.drop_last(), key, i);
+        let (had, now) = (of.drop_last(), r.drop_last());
+        lemma_last_kept(had, now, key, i);
         assert(r.last() == of.last());
+        assert forall|k: Seq<char>| k != key implies #[trigger] last_in(r, k) == last_in(of, k) by {
+            assert(last_in(now, k) == last_in(had, k));
+        }
     }
 }
 
@@ -887,6 +891,14 @@ macro_rules! parts {
                 )]
                 pub const fn draft(&self) -> &Json { &self.0 }
 
+                /// The part itself.
+                #[must_use]
+                #[verus_spec(r =>
+                    ensures
+                        json(r) == self.formal(),
+                )]
+                pub fn into_draft(self) -> Json { self.0 }
+
                 /// The same part once more.
                 #[must_use]
                 #[verus_spec(r =>
@@ -1146,6 +1158,64 @@ fn pairs(of: Vec<(String, Term)>) -> Json {
 
 #[verus_verify]
 impl Term {
+    /// A column of the row as the row has it: a list of one is a list.
+    #[must_use]
+    #[verus_spec(r =>
+        ensures
+            plainly(r.formal()),
+            get(r.formal(), "const"@) is None,
+            get(r.formal(), "bool"@) is None,
+            get(r.formal(), "field"@) is None,
+            get(r.formal(), "held"@) == Some(formal::Json::Str(name@)),
+            get(r.formal(), "row"@) is None,
+            forall|x: means::Term| #[trigger] says_term(r.formal(), x) ==> x == means::Term::Held(
+                name@,
+                match side {
+                    Some(side) => Some(side@),
+                    None => None,
+                },
+            ),
+            side is None ==> r.formal() == formal::Json::Object(
+                seq![("held"@, formal::Json::Str(name@))],
+            ),
+    )]
+    pub fn held(name: &str, side: Side<'_>) -> Self {
+        let mut of = vec![("held", text(name))];
+        if let Some(side) = side {
+            of.push(("of", text(side)));
+        }
+        let r = object(of);
+        proof! {
+            lemma_plainly(json(r));
+            letters!["held" "field" "const" "of" "bool" "row"];
+            let column = ("held"@, formal::Json::Str(name@));
+            let all = match side {
+                Some(side) => seq![column, ("of"@, formal::Json::Str(side@))],
+                None => seq![column],
+            };
+            assert(json(r)->Object_0 =~= all);
+            lemma_there(all, 0);
+            lemma_under(all, "field"@, -1);
+            lemma_under(all, "const"@, -1);
+            lemma_under(all, "bool"@, -1);
+            lemma_under(all, "row"@, -1);
+            assert forall|x: means::Term| #[trigger] says_term(json(r), x) implies x
+                == means::Term::Held(
+                name@,
+                match side {
+                    Some(side) => Some(side@),
+                    None => None,
+                },
+            ) by {
+                match side {
+                    Some(side) => lemma_held_of(name@, side@, x),
+                    None => lemma_held(name@, x),
+                }
+            }
+        }
+        Self(r)
+    }
+
     /// A column of the row.
     #[must_use]
     #[verus_spec(r =>
@@ -1597,6 +1667,25 @@ impl Term {
         Self(r)
     }
 
+    /// The value of each column of the row, a map or a list as one.
+    #[must_use]
+    #[verus_spec(r =>
+        ensures
+            plainly(r.formal()),
+            forall|x: means::Term| #[trigger] says_term(r.formal(), x) ==> x == means::Term::Columns,
+    )]
+    pub fn columns() -> Self {
+        let r = object(vec![("row", text("columns"))]);
+        proof! {
+            assert(json(r)->Object_0 =~= seq![("row"@, formal::Json::Str("columns"@))]);
+            lemma_plainly(json(r));
+            assert forall|x: means::Term| #[trigger] says_term(json(r), x) implies x == means::Term::Columns by {
+                lemma_columns(x);
+            }
+        }
+        Self(r)
+    }
+
     /// A call nobody can compute.
     #[must_use]
     #[verus_spec(r =>
@@ -1649,6 +1738,19 @@ impl Term {
                 lemma_open_term(*why, one.formal(), other.formal(), x);
             }
         }
+        Self(r)
+    }
+
+    /// One of these terms, two or more.
+    #[must_use]
+    #[verus_spec(r =>
+        ensures
+            r.formal() == open_json(*why, each(of@)),
+            plainly(r.formal()),
+    )]
+    pub fn one_of(why: &Unknown, of: Vec<Self>) -> Self {
+        let r = open_all(why, of);
+        proof! { lemma_plainly(json(r)); }
         Self(r)
     }
 
@@ -2948,6 +3050,16 @@ impl Plan {
         let r = map.with("drop", names(drop));
         proof! { assert(of + seq![("drop"@, more)] =~= seq![of[0], of[1], ("drop"@, more)]); }
         r
+    }
+
+    /// The same `map`, which also drops these columns.
+    #[must_use]
+    #[verus_spec(r =>
+        ensures
+            put_in(self.formal(), "drop"@, each(drop@), r.formal()),
+    )]
+    pub fn also_dropping(self, drop: Vec<String>) -> Self {
+        self.with("drop", names(drop))
     }
 
     /// Each row without some of its columns.

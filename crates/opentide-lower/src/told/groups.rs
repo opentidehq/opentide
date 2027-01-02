@@ -339,18 +339,18 @@ pub open spec fn is_row_given(
 
 // ---- Each key of a row once
 /// Whether no two of some keys are one.
-pub(super) open spec fn distinct_keys(of: Seq<Seq<Value>>) -> bool {
+pub(crate) open spec fn distinct_keys(of: Seq<Seq<Value>>) -> bool {
     forall|i: int, j: int|
         0 <= i < j < of.len() ==> as_keys(#[trigger] of[i]) != as_keys(#[trigger] of[j])
 }
 
 /// Whether each of some keys has so many values.
-pub(super) open spec fn all_wide(of: Seq<Seq<Value>>, width: nat) -> bool {
+pub(crate) open spec fn all_wide(of: Seq<Seq<Value>>, width: nat) -> bool {
     forall|i: int| 0 <= i < of.len() ==> (#[trigger] of[i]).len() == width
 }
 
 /// The keys once each are distinct, and of the given ones.
-proof fn lemma_different(all: Seq<Seq<Value>>)
+pub(crate) proof fn lemma_different(all: Seq<Seq<Value>>)
     ensures
         distinct_keys(different_keys(all)),
         forall|i: int|
@@ -489,7 +489,7 @@ proof fn lemma_keys_in(missing: MissingKey, list: ListKey, values: Seq<Value>)
 }
 
 /// The keys of each row of a table, which none of them stops at.
-pub(super) proof fn lemma_rows_keys(
+pub(crate) proof fn lemma_rows_keys(
     w: World,
     by: means::Keyed,
     at: Scope,
@@ -1085,7 +1085,7 @@ proof fn lemma_whole_row(of: spec_fn(int) -> Seq<Seq<Value>>, n: int, groups: Se
 }
 
 /// All rows by key, as [`is_grouped`] says it.
-pub(super) proof fn lemma_all_grouped(
+pub(crate) proof fn lemma_all_grouped(
     by: KeyedBy,
     rows: Table,
     at: Scope,
@@ -1127,7 +1127,7 @@ pub(super) proof fn lemma_all_grouped(
 }
 
 /// The rows of a group are rows of the table, each once.
-pub(super) proof fn lemma_members(
+pub(crate) proof fn lemma_members(
     rows: Table,
     keys: spec_fn(Record) -> Seq<Seq<Value>>,
     groups: Seq<Group>,
@@ -1515,7 +1515,7 @@ proof fn lemma_only(
 
 /// A plain aggregate over some rows says what [`is_said`] asks of those that it
 /// reads.
-pub(super) proof fn lemma_aggregate(
+pub(crate) proof fn lemma_aggregate(
     w: World,
     a: means::Aggregate,
     table: Table,

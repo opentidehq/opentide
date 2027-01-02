@@ -1,7 +1,7 @@
 //! Conditions: the connectives, `IN`, `IS NULL`, and what one `AND` or `OR`
 //! says of the comparisons in it.
 //!
-//! Verus: pending #5242
+//! Verus: proved in #5242
 
 use std::cmp::Ordering;
 use std::net::{IpAddr, Ipv6Addr};

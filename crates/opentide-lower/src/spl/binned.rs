@@ -417,7 +417,10 @@ pub(in crate::spl) proof fn lemma_one_option(of: Stage)
 
 // ---- The table
 /// What a row gets.
-spec fn value_at(whole: Whole, cols: Layout, span: Span) -> spec_fn(Ground, Record) -> Value {
+pub(in crate::spl) open spec fn value_at(whole: Whole, cols: Layout, span: Span) -> spec_fn(
+    Ground,
+    Record,
+) -> Value {
     |g: Ground, row: Record|
         cut_value(
             zone_of(on_row(asks_of(g, whole), cols, row)),
@@ -426,8 +429,19 @@ spec fn value_at(whole: Whole, cols: Layout, span: Span) -> spec_fn(Ground, Reco
         )
 }
 
+/// Whether a module has the start of the span that the time of a row is in.
+pub(in crate::spl) open spec fn cut_reached(
+    s: Searched,
+    cols: Layout,
+    span: Span,
+    row: Record,
+) -> bool {
+    &&& span is Days ==> s.zone is Some
+    &&& cut_in_reach(on_row(s, cols, row), span, field_of(s, cols, row, "_time"@))
+}
+
 /// Rows alike have the same time.
-proof fn lemma_same_time(s: Searched, cols: Layout, a: Record, b: Record)
+pub(in crate::spl) proof fn lemma_same_time(s: Searched, cols: Layout, a: Record, b: Record)
     requires
         row_alike(a, b),
         cols.elements == Map::<Text, Text>::empty(),
@@ -463,66 +477,12 @@ proof fn lemma_a_time(g: Ground, whole: Whole, cols: Layout, row: Record)
 }
 
 /// The tables that are allowed, with these columns and rows that a search may be asked of.
-spec fn real_of(whole: Whole, cols: Layout, may: spec_fn(Ground, Flow) -> bool) -> spec_fn(
-    Ground,
-    Flow,
-) -> bool {
-    |g: Ground, f: Flow| may(g, f) && f.cols == cols && rows_in(g, whole, f)
-}
-
-/// Each row that is asked of is in reach.
-proof fn lemma_row_reached(
+pub(in crate::spl) open spec fn real_of(
     whole: Whole,
     cols: Layout,
-    of: Stage,
-    words: Seq<Word>,
     may: spec_fn(Ground, Flow) -> bool,
-    g: Ground,
-    row: Record,
-)
-    requires
-        of.does matches Does::Bin(all) && all@ == words,
-        told_bin(cols, of, words),
-        reached(whole, cols, of, may),
-        is_among(loosely(real_of(whole, cols, may)), g, cols, row),
-    ensures
-        bin_in_reach(asks_of(g, whole), cols, of, words, row),
-{
-    reveal(told_bin);
-    let sound = real_of(whole, cols, may);
-    let near = choose|near: Flow| #[trigger]
-        loosely(sound)(g, near) && near.cols == cols && near.rows.contains(row);
-    let f = choose|f: Flow| #[trigger] sound(g, f) && flow_alike(near, f);
-    let i = choose|i: int| 0 <= i < near.rows.len() && near.rows[i] == row;
-    assert(row_alike(near.rows[i], f.rows[i]));
-    assert(may(g, f));
-    let s = asks_of(g, whole);
-    assert(in_reach(s, cols, of, f.rows[i]));
-    lemma_alike_reach(s, cols, of, words, row, f.rows[i]);
-}
-
-/// Rows alike are in reach alike.
-proof fn lemma_alike_reach(
-    s: Searched,
-    cols: Layout,
-    of: Stage,
-    words: Seq<Word>,
-    a: Record,
-    b: Record,
-)
-    requires
-        row_alike(a, b),
-        told_bin(cols, of, words),
-        bin_in_reach(s, cols, of, words, b),
-    ensures
-        bin_in_reach(s, cols, of, words, a),
-{
-    reveal(told_bin);
-    let (name, _, _) = binned_as(of, words)->0;
-    lemma_same_time(s, cols, a, b);
-    lemma_places_read(cols);
-    assert(is_read(column_of(name)));
-    assert(seq![name][0] == name);
+) -> spec_fn(Ground, Flow) -> bool {
+    |g: Ground, f: Flow| may(g, f) && f.cols == cols && rows_in(g, whole, f)
 }
 
 // ---- The rows of the meaning
@@ -816,6 +776,111 @@ proof fn lemma_start_held(on: On, span: Span, v: Value)
     }
 }
 
+/// A table that has the cut in a column has of each row the start of the span that its time is in.
+#[verifier::spinoff_prover]
+pub(in crate::spl) proof fn lemma_cut_flow(
+    me: Lowering,
+    from: Table,
+    to: Table,
+    into: Text,
+    span: Span,
+    time: Term,
+    term: Term,
+    may: spec_fn(Ground, Flow) -> bool,
+)
+    requires
+        flows(me, from, may),
+        cols_of(from).elements == Map::<Text, Text>::empty(),
+        known_of(cols_of(from), "_time"@).kind is Time,
+        told_span(Some(span)),
+        forall|g: Ground, f: Flow, i: int|
+            #![trigger may(g, f), f.rows[i]]
+            may(g, f) && f.cols == cols_of(from) && rows_in(g, me.whole(), f) && 0 <= i
+                < f.rows.len() ==> cut_reached(
+                asks_of(g, me.whole()),
+                cols_of(from),
+                span,
+                f.rows[i],
+            ),
+        cuts_by(me, time, span, term),
+        forall|on: On, w: World, at: Scope| #[trigger]
+            me.fits(from, on, w, at) ==> worth(w, time, at, field(on, "_time"@)),
+        exists|pin: Table| #[trigger] put_from(from, pin, into, term, one_of(Kind::Time), to),
+    ensures
+        flows(
+            me,
+            to,
+            written(
+                loosely(real_of(me.whole(), cols_of(from), may)),
+                into,
+                one_of(Kind::Time),
+                value_at(me.whole(), cols_of(from), span),
+            ),
+        ),
+{
+    let (whole, cols) = (me.whole(), cols_of(from));
+    let value = value_at(whole, cols, span);
+    let column = one_of(Kind::Time);
+    let sound = real_of(whole, cols, may);
+    lemma_wider_flow(me, from, may, sound);
+    assert(me.elements() == Map::<Text, Text>::empty()) by {
+        reveal(flows);
+    }
+    assert forall|g: Ground, x: Record, y: Record| row_alike(x, y) implies #[trigger] value(g, x)
+        == #[trigger] value(g, y) by {
+        lemma_same_time(asks_of(g, whole), cols, x, y);
+    }
+    assert forall|g: Ground, row: Record| #[trigger]
+        is_among(loosely(sound), g, cols, row) implies cut_reached(
+        asks_of(g, whole),
+        cols,
+        span,
+        row,
+    ) by {
+        let near = choose|near: Flow| #[trigger]
+            loosely(sound)(g, near) && near.cols == cols && near.rows.contains(row);
+        let f = choose|f: Flow| #[trigger] sound(g, f) && flow_alike(near, f);
+        let i = choose|i: int| 0 <= i < near.rows.len() && near.rows[i] == row;
+        assert(row_alike(near.rows[i], f.rows[i]));
+        assert(may(g, f));
+        assert(cut_reached(asks_of(g, whole), cols, span, f.rows[i]));
+        lemma_same_time(asks_of(g, whole), cols, row, f.rows[i]);
+    }
+    assert forall|w: World, here: Scope|
+        has_plans(w, names(me)) && is_row(ground(w), whole, cols, here.row) && is_among(
+            loosely(sound),
+            ground(w),
+            cols,
+            here.row,
+        ) implies #[trigger] worth(w, term, here, value(ground(w), here.row)) by {
+        let g = ground(w);
+        let s = asks_of(g, whole);
+        let on = on_row(s, cols, here.row);
+        lemma_asked(me, from, w, here);
+        assert(me.fits(from, on, w, here));
+        lemma_a_time(g, whole, cols, here.row);
+        assert(cut_reached(s, cols, span, here.row));
+        assert(span is Fixed || span is Days);
+        assert(span is Fixed || me.timely(on, w));
+        assert(worth(w, time, here, field(on, "_time"@)));
+        assert(cuts_at(me, time, span, term, on, w, here, field(on, "_time"@)));
+    }
+    assert forall|g: Ground, row: Record|
+        is_given(me, from, loosely(sound), g, row) implies is_held(
+        column,
+        #[trigger] value(g, row),
+    ) by {
+        lemma_a_time(g, whole, cols, row);
+        assert(cut_reached(asks_of(g, whole), cols, span, row));
+        lemma_start_held(
+            on_row(asks_of(g, whole), cols, row),
+            span,
+            field_of(asks_of(g, whole), cols, row, "_time"@),
+        );
+    }
+    lemma_put_flow(me, from, to, into, term, column, value, sound);
+}
+
 /// The stage has done what it promises.
 #[verifier::spinoff_prover]
 proof fn lemma_binned(
@@ -848,47 +913,14 @@ proof fn lemma_binned(
     let value = value_at(whole, cols, span);
     let column = one_of(Kind::Time);
     let sound = real_of(whole, cols, may);
-    lemma_wider_flow(me, from, may, sound);
-    assert(me.elements() == Map::<Text, Text>::empty()) by {
-        reveal(flows);
+    assert forall|g: Ground, f: Flow, i: int|
+        #![trigger may(g, f), f.rows[i]]
+        may(g, f) && f.cols == cols && rows_in(g, whole, f) && 0 <= i
+            < f.rows.len() implies cut_reached(asks_of(g, whole), cols, span, f.rows[i]) by {
+        assert(in_reach(asks_of(g, whole), cols, of, f.rows[i]));
+        assert(bin_in_reach(asks_of(g, whole), cols, of, words, f.rows[i]));
     }
-    assert forall|g: Ground, x: Record, y: Record| row_alike(x, y) implies #[trigger] value(g, x)
-        == #[trigger] value(g, y) by {
-        lemma_same_time(asks_of(g, whole), cols, x, y);
-    }
-    assert forall|w: World, here: Scope|
-        has_plans(w, names(me)) && is_row(ground(w), whole, cols, here.row) && is_among(
-            loosely(sound),
-            ground(w),
-            cols,
-            here.row,
-        ) implies #[trigger] worth(w, term, here, value(ground(w), here.row)) by {
-        let g = ground(w);
-        let s = asks_of(g, whole);
-        let on = on_row(s, cols, here.row);
-        lemma_asked(me, from, w, here);
-        assert(me.fits(from, on, w, here));
-        lemma_a_time(g, whole, cols, here.row);
-        lemma_row_reached(whole, cols, of, words, may, g, here.row);
-        assert(span is Fixed || span is Days);
-        assert(span is Fixed || me.timely(on, w));
-        assert(worth(w, time, here, field(on, name)));
-        assert(cuts_at(me, time, span, term, on, w, here, field(on, name)));
-    }
-    assert forall|g: Ground, row: Record|
-        is_given(me, from, loosely(sound), g, row) implies is_held(
-        column,
-        #[trigger] value(g, row),
-    ) by {
-        lemma_a_time(g, whole, cols, row);
-        lemma_row_reached(whole, cols, of, words, may, g, row);
-        lemma_start_held(
-            on_row(asks_of(g, whole), cols, row),
-            span,
-            field_of(asks_of(g, whole), cols, row, name),
-        );
-    }
-    lemma_put_flow(me, from, to, into, term, column, value, sound);
+    lemma_cut_flow(me, from, to, into, span, time, term, may);
     let (got, more) = (written(loosely(sound), into, column, value), given(whole, of, first, may));
     assert forall|g: Ground, f: Flow| #[trigger] got(g, f) implies more(g, f) by {
         lemma_bin_given(whole, cols, of, first, words, may, g, f);

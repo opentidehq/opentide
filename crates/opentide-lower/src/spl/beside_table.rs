@@ -14,15 +14,16 @@ use opentide_semantics::value::{Record, Text, Value, column as column_at, one, o
 use vstd::prelude::*;
 
 use super::Lowering;
-use super::beside_alike::{lemma_given_alike, lemma_ready_alike, rows_alike};
+use super::beside_alike::{lemma_given_alike, lemma_ready_alike, lemma_seen_alike, rows_alike};
 use super::beside_flow::{
     all_fit, beside_of, beside_ready, is_given_beside, is_window, lemma_beside_flow,
     lemma_given_flat, said_row, sits, sits_beside,
 };
 use super::beside_rows::{
-    are_kept, beside_cols, full_row, is_always, is_full, lemma_eventstats, lemma_full_fits,
-    lemma_seeming_row, merged, seems, told_beside, told_eventstats,
+    are_kept, beside_cols, full_row, is_always, is_full, lemma_beside_command, lemma_full_fits,
+    lemma_seeming_row, merged, seems, told_beside, told_besides,
 };
+use super::beside_seen::{Seen, is_short, lemma_untied_loosely, seen_at, seen_of, untied};
 use super::cells::{cell, is_plain_row, lemma_column_of, lemma_one_twice, lemma_reads_itself};
 use super::columns::texts_of;
 use super::counted::ask_columns;
@@ -60,11 +61,12 @@ pub(in crate::spl) open spec fn beside_in_reach(
     s: Searched,
     cols: Layout,
     counts: Counts,
+    seen: Seen,
     rows: Seq<Record>,
 ) -> bool {
     counts.by matches Some(by) ==> {
         let asks = all_asked(counts.items@);
-        &&& beside_ready(s, cols, texts_of(by@), asks, rows)
+        &&& beside_ready(s, cols, texts_of(by@), asks, seen, rows)
         &&& forall|i: int| 0 <= i < rows.len() ==> are_kept(#[trigger] rows[i], asks)
     }
 }
@@ -79,6 +81,7 @@ pub(in crate::spl) open spec fn is_beside_node(
     names: Seq<Text>,
     keys: Seq<Term>,
     terms: Seq<Source>,
+    seen: Seen,
 ) -> bool {
     &&& mid.order == pin.order
     &&& names.len() == asks.len()
@@ -86,7 +89,7 @@ pub(in crate::spl) open spec fn is_beside_node(
     &&& forall|k: int| 0 <= k < by.len() ==> reads_texts(me, pin, #[trigger] by[k], keys[k])
     &&& asks_read(me, pin, asks, terms)
     &&& forall|p: means::Plan| #[trigger]
-        says_plan(mid.plan.formal(), p) ==> is_window(pin, by, asks, names, keys, terms, p)
+        says_plan(mid.plan.formal(), p) ==> is_window(pin, by, asks, names, keys, terms, seen, p)
 }
 
 /// Whether the rows of a table stand as they did in another when these columns change.
@@ -111,13 +114,13 @@ proof fn lemma_no_element(table: Table)
 /// What is asked of an `eventstats` that is proved.
 proof fn lemma_told(cols: Layout, stage: Stage, counts: Counts)
     requires
-        told_eventstats(cols, stage, counts),
+        told_besides(cols, stage, counts),
     ensures
         counts.by is Some,
         told_beside(cols, texts_of(counts.by->0@), all_asked(counts.items@)),
         names_of(all_asked(counts.items@)).no_duplicates(),
 {
-    reveal(told_eventstats);
+    reveal(told_besides);
 }
 
 // ---- The window
@@ -155,6 +158,7 @@ pub(in crate::spl) open spec fn window_flows(
     mid: Table,
     counts: Counts,
     names: Seq<Text>,
+    seen: Seen,
     may: spec_fn(Ground, Flow) -> bool,
 ) -> bool {
     flows(
@@ -166,6 +170,7 @@ pub(in crate::spl) open spec fn window_flows(
             texts_of(counts.by->0@),
             all_asked(counts.items@),
             names,
+            seen,
             cols_of(mid),
             loosely(may),
         ),
@@ -189,11 +194,12 @@ pub(in crate::spl) open spec fn window_stands(
     let (by, asks) = (texts_of(counts.by->0@), all_asked(counts.items@));
     &&& flows(me, from, may)
     &&& stage.does == Does::Counts(counts)
-    &&& told_eventstats(cols_of(from), stage, counts)
+    &&& told_besides(cols_of(from), stage, counts)
     &&& reached(me.whole(), cols_of(from), stage, may)
+    &&& seen_of(stage) is UpTo ==> from.order is By
     &&& is_pin(from, pin, names)
     &&& names.no_duplicates()
-    &&& is_beside_node(me, pin, mid, by, asks, names, keys, terms)
+    &&& is_beside_node(me, pin, mid, by, asks, names, keys, terms, seen_of(stage))
 }
 
 /// What the window says.
@@ -221,7 +227,7 @@ proof fn lemma_node_flow(
             cols_of(mid),
         ),
     ensures
-        window_flows(me, cols_of(from), mid, counts, names, may),
+        window_flows(me, cols_of(from), mid, counts, names, seen_of(stage), may),
 {
     hide(cols_of);
     hide(beside_ready);
@@ -231,12 +237,23 @@ proof fn lemma_node_flow(
     hide(runs_by_none);
     hide(all_fit);
     hide(row_alike);
+    hide(untied);
     hide(is_told);
     hide(super::staged::in_reach);
     reveal(window_stands);
     let (whole, cols) = (me.whole(), cols_of(from));
     let (by, asks) = (texts_of(counts.by->0@), all_asked(counts.items@));
     let some = loosely(may);
+    let seen = seen_of(stage);
+    if seen is UpTo {
+        assert(stage.name@ == "streamstats"@) by {
+            reveal(told_besides);
+        }
+        lemma_untied_loosely(cols, may);
+    }
+    assert(seen is UpTo ==> pin.order is By) by {
+        reveal(pins);
+    }
     lemma_pin_flow(me, from, pin, names, may);
     lemma_told(cols, stage, counts);
     assert forall|g: Ground, f: Flow| #[trigger] some(g, f) && f.cols == cols implies beside_ready(
@@ -244,17 +261,21 @@ proof fn lemma_node_flow(
         cols,
         by,
         asks,
+        seen,
         f.rows,
     ) by {
         let was = choose|was: Flow| #[trigger] may(g, was) && flow_alike(f, was);
         assert(super::staged::table_in_reach(asks_of(g, whole), cols, stage, was.rows));
-        reveal(told_eventstats);
-        assert(beside_ready(asks_of(g, whole), cols, by, asks, was.rows));
+        reveal(told_besides);
+        assert(beside_ready(asks_of(g, whole), cols, by, asks, seen, was.rows));
         lemma_no_element(from);
         lemma_other_way(f.rows, was.rows);
-        lemma_ready_alike(asks_of(g, whole), cols, by, asks, was.rows, f.rows);
+        lemma_ready_alike(asks_of(g, whole), cols, by, asks, seen, was.rows, f.rows);
     }
-    lemma_beside_flow(me, pin, mid, by, asks, names, keys, terms, some);
+    assert(is_short(seen) ==> by.len() == 0) by {
+        reveal(told_besides);
+    }
+    lemma_beside_flow(me, pin, mid, by, asks, names, keys, terms, seen, some);
     reveal(window_flows);
 }
 
@@ -283,19 +304,20 @@ proof fn lemma_full_was(
     asks: Seq<Asked>,
     a: Seq<Record>,
     b: Seq<Record>,
-    i: int,
+    x: Record,
+    y: Record,
     now: Record,
 )
     requires
         cols.elements == Map::<Text, Text>::empty(),
         told_beside(cols, by, asks),
         rows_alike(a, b),
-        0 <= i < a.len(),
-        is_row(g, whole, cols, a[i]),
-        is_row(g, whole, cols, b[i]),
-        is_full(asks_of(g, whole), cols, by, asks, a, a[i], now),
+        row_alike(x, y),
+        is_row(g, whole, cols, x),
+        is_row(g, whole, cols, y),
+        is_full(asks_of(g, whole), cols, by, asks, a, x, now),
     ensures
-        is_full(asks_of(g, whole), cols, by, asks, b, b[i], now),
+        is_full(asks_of(g, whole), cols, by, asks, b, y, now),
 {
     hide(is_row);
     hide(told_beside);
@@ -305,24 +327,20 @@ proof fn lemma_full_was(
     hide(merged);
     let (s, n) = (asks_of(g, whole), asks.len());
     let said = choose|said: Seq<Value>| #[trigger]
-        is_given_beside(s, cols, by, asks, a, a[i], said) && seems(
-            now,
-            full_row(a[i], asks, said, n),
-        );
+        is_given_beside(s, cols, by, asks, a, x, said) && seems(now, full_row(x, asks, said, n));
     assert forall|j: int| 0 <= j < asks.len() implies is_unordered(
         (#[trigger] asks[j]).function,
     ) by {
         reveal(told_beside);
         assert(is_told(cols, asks[j]));
     }
-    lemma_given_alike(s, cols, by, asks, a, b, i, said);
-    lemma_full_fits(g, whole, cols, by, asks, a, a[i], said, n);
-    lemma_full_fits(g, whole, cols, by, asks, b, b[i], said, n);
-    assert(row_alike(a[i], b[i]));
-    assert(is_plain_row(full_row(b[i], asks, said, n))) by {
+    lemma_given_alike(s, cols, by, asks, a, b, x, y, said);
+    lemma_full_fits(g, whole, cols, by, asks, a, x, said, n);
+    lemma_full_fits(g, whole, cols, by, asks, b, y, said, n);
+    assert(is_plain_row(full_row(y, asks, said, n))) by {
         reveal(is_row);
     }
-    lemma_full_alike(asks, a[i], b[i], said, now);
+    lemma_full_alike(asks, x, y, said, now);
 }
 
 /// A table whose rows are those of one that is allowed, each with what is given beside it, is
@@ -341,7 +359,7 @@ proof fn lemma_stage_given(
 )
     requires
         stage.does == Does::Counts(counts),
-        told_eventstats(was.cols, stage, counts),
+        told_besides(was.cols, stage, counts),
         was.cols.elements == Map::<Text, Text>::empty(),
         reached(whole, was.cols, stage, may),
         may(g, was),
@@ -358,7 +376,7 @@ proof fn lemma_stage_given(
                     was.cols,
                     by,
                     asks,
-                    f.rows,
+                    seen_at(seen_of(stage), f.rows, i),
                     f.rows[i],
                     #[trigger] after.rows[i],
                 )
@@ -374,13 +392,16 @@ proof fn lemma_stage_given(
     hide(super::staged::in_reach);
     hide(is_full);
     hide(row_alike);
+    hide(seen_at);
+    hide(untied);
     let s = asks_of(g, whole);
+    let seen = seen_of(stage);
     let cols = was.cols;
     let (by, asks) = (texts_of(counts.by->0@), all_asked(counts.items@));
     lemma_told(cols, stage, counts);
     assert(super::staged::table_in_reach(s, cols, stage, was.rows));
-    assert(beside_in_reach(s, cols, counts, was.rows)) by {
-        reveal(told_eventstats);
+    assert(beside_in_reach(s, cols, counts, seen, was.rows)) by {
+        reveal(told_besides);
     }
     lemma_other_way(f.rows, was.rows);
     assert forall|i: int| 0 <= i < was.rows.len() implies is_row(
@@ -398,14 +419,28 @@ proof fn lemma_stage_given(
         cols,
         by,
         asks,
-        was.rows,
+        seen_at(seen, was.rows, i),
         was.rows[i],
         #[trigger] after.rows[i],
     ) by {
         assert(is_row(g, whole, f.cols, f.rows[i]));
         assert(is_row(g, whole, cols, was.rows[i]));
-        assert(is_full(s, cols, by, asks, f.rows, f.rows[i], after.rows[i]));
-        lemma_full_was(g, whole, cols, by, asks, f.rows, was.rows, i, after.rows[i]);
+        assert(is_full(s, cols, by, asks, seen_at(seen, f.rows, i), f.rows[i], after.rows[i]));
+        lemma_seen_alike(seen, f.rows, was.rows, i);
+        assert(row_alike(was.rows[i], f.rows[i]));
+        assert(row_alike(f.rows[i], was.rows[i]));
+        lemma_full_was(
+            g,
+            whole,
+            cols,
+            by,
+            asks,
+            seen_at(seen, f.rows, i),
+            seen_at(seen, was.rows, i),
+            f.rows[i],
+            was.rows[i],
+            after.rows[i],
+        );
     }
     assert forall|i: int| 0 <= i < after.rows.len() implies is_row(
         g,
@@ -413,7 +448,7 @@ proof fn lemma_stage_given(
         after.cols,
         #[trigger] after.rows[i],
     ) by {}
-    lemma_eventstats(g, whole, stage, counts, first, was, after);
+    lemma_beside_command(g, whole, stage, counts, first, was, after);
 }
 
 /// What seems a row with values beside it seems one like it with them.
@@ -543,7 +578,7 @@ proof fn lemma_direct_given(
 )
     requires
         stage.does == Does::Counts(counts),
-        told_eventstats(cols, stage, counts),
+        told_besides(cols, stage, counts),
         cols.elements == Map::<Text, Text>::empty(),
         reached(whole, cols, stage, may),
         rows_in(g, whole, f),
@@ -551,11 +586,21 @@ proof fn lemma_direct_given(
             let (by, asks) = (texts_of(counts.by->0@), all_asked(counts.items@));
             &&& after == beside_cols(cols, by, asks, asks.len())
             &&& forall|j: int| 0 <= j < asks.len() ==> is_plain_write(cols, by, #[trigger] asks[j])
-            &&& beside_of(whole, cols, by, asks, ask_columns(asks), after, loosely(may))(g, f)
+            &&& beside_of(
+                whole,
+                cols,
+                by,
+                asks,
+                ask_columns(asks),
+                seen_of(stage),
+                after,
+                loosely(may),
+            )(g, f)
         }),
     ensures
         given(whole, stage, first, may)(g, f),
 {
+    hide(seen_at);
     hide(asks_of);
     hide(is_row);
     hide(reached);
@@ -570,27 +615,28 @@ proof fn lemma_direct_given(
     let (by, asks) = (texts_of(counts.by->0@), all_asked(counts.items@));
     let names = ask_columns(asks);
     let s = asks_of(g, whole);
+    let seen = seen_of(stage);
     lemma_told(cols, stage, counts);
     let some = loosely(may);
     let mid = choose|was: Flow| #[trigger]
         some(g, was) && was.cols == cols && f.cols == after && rows_in(g, whole, was)
-            && sits_beside(s, cols, by, asks, names, was.rows, f.rows);
+            && sits_beside(s, cols, by, asks, names, seen, was.rows, f.rows);
     let was = choose|was: Flow| #[trigger] may(g, was) && flow_alike(mid, was);
     assert forall|i: int| 0 <= i < mid.rows.len() implies is_full(
         s,
         cols,
         by,
         asks,
-        mid.rows,
+        seen_at(seen, mid.rows, i),
         mid.rows[i],
         #[trigger] f.rows[i],
     ) by {
-        assert(sits(s, cols, by, asks, names, mid.rows, mid.rows[i], f.rows[i]));
+        assert(sits(s, cols, by, asks, names, seen_at(seen, mid.rows, i), mid.rows[i], f.rows[i]));
         let said = choose|said: Seq<Value>| #[trigger]
-            is_given_beside(s, cols, by, asks, mid.rows, mid.rows[i], said) && f.rows[i]
-                == said_row(mid.rows[i], names, said);
+            is_given_beside(s, cols, by, asks, seen_at(seen, mid.rows, i), mid.rows[i], said)
+                && f.rows[i] == said_row(mid.rows[i], names, said);
         assert(is_row(g, whole, mid.cols, mid.rows[i]));
-        lemma_direct_row(g, whole, cols, by, asks, mid.rows, mid.rows[i], said);
+        lemma_direct_row(g, whole, cols, by, asks, seen_at(seen, mid.rows, i), mid.rows[i], said);
     }
     lemma_stage_given(whole, stage, counts, first, may, g, was, mid, f);
 }
@@ -653,14 +699,15 @@ pub(in crate::spl) proof fn lemma_direct(
     requires
         flows(me, from, may),
         stage.does == Does::Counts(counts),
-        told_eventstats(cols_of(from), stage, counts),
+        told_besides(cols_of(from), stage, counts),
         reached(me.whole(), cols_of(from), stage, may),
+        seen_of(stage) is UpTo ==> from.order is By,
         ({
             let (cols, by) = (cols_of(from), texts_of(counts.by->0@));
             let asks = all_asked(counts.items@);
             let names = ask_columns(asks);
             &&& is_pin(from, pin, names)
-            &&& is_beside_node(me, pin, to, by, asks, names, keys, terms)
+            &&& is_beside_node(me, pin, to, by, asks, names, keys, terms, seen_of(stage))
             &&& cols_of(to) == beside_cols(cols, by, asks, asks.len())
             &&& forall|j: int| 0 <= j < asks.len() ==> is_plain_write(cols, by, #[trigger] asks[j])
         }),
@@ -695,7 +742,7 @@ pub(in crate::spl) proof fn lemma_direct(
     lemma_node_flow(me, from, pin, to, stage, counts, names, keys, terms, may);
     reveal(window_flows);
     let some = loosely(may);
-    let less = beside_of(whole, cols, by, asks, names, after, some);
+    let less = beside_of(whole, cols, by, asks, names, seen_of(stage), after, some);
     let more = given(whole, stage, first, may);
     assert forall|g: Ground, f: Flow| #[trigger]
         less(g, f) && f.cols == after && rows_in(g, whole, f) implies more(g, f) by {
@@ -909,6 +956,7 @@ proof fn lemma_back_fits(
     by: Seq<Text>,
     asks: Seq<Asked>,
     names: Seq<Text>,
+    seen: Seen,
     set: Seq<(Text, formal::Json)>,
     may: spec_fn(Ground, Flow) -> bool,
     row: Record,
@@ -920,7 +968,7 @@ proof fn lemma_back_fits(
         names.len() == asks.len(),
         set.len() == asks.len(),
         forall|j: int| 0 <= j < asks.len() ==> (#[trigger] set[j]).0 == column_of(asks[j].name),
-        is_among(beside_of(whole, cols, by, asks, names, cols, may), g, cols, row),
+        is_among(beside_of(whole, cols, by, asks, names, seen, cols, may), g, cols, row),
     ensures
         is_row(g, whole, beside_cols(cols, by, asks, asks.len()), made_back(names, asks, set, row)),
 {
@@ -931,8 +979,9 @@ proof fn lemma_back_fits(
     hide(is_given_beside);
     hide(said_row);
     hide(seems);
+    hide(seen_at);
     let s = asks_of(g, whole);
-    let less = beside_of(whole, cols, by, asks, names, cols, may);
+    let less = beside_of(whole, cols, by, asks, names, seen, cols, may);
     let f = choose|f: Flow| #[trigger] less(g, f) && f.cols == cols && f.rows.contains(row);
     let i = choose|i: int| 0 <= i < f.rows.len() && f.rows[i] == row;
     let was = choose|was: Flow| #[trigger]
@@ -942,18 +991,27 @@ proof fn lemma_back_fits(
             by,
             asks,
             names,
+            seen,
             was.rows,
             f.rows,
         );
-    assert(sits(s, cols, by, asks, names, was.rows, was.rows[i], f.rows[i]));
+    assert(sits(s, cols, by, asks, names, seen_at(seen, was.rows, i), was.rows[i], f.rows[i]));
     assert(is_row(g, whole, was.cols, was.rows[i]));
     let said = choose|said: Seq<Value>| #[trigger]
-        is_given_beside(s, cols, by, asks, was.rows, was.rows[i], said) && f.rows[i] == said_row(
-            was.rows[i],
-            names,
-            said,
-        );
-    lemma_back_row(g, whole, cols, by, asks, names, was.rows, was.rows[i], said, set);
+        is_given_beside(s, cols, by, asks, seen_at(seen, was.rows, i), was.rows[i], said)
+            && f.rows[i] == said_row(was.rows[i], names, said);
+    lemma_back_row(
+        g,
+        whole,
+        cols,
+        by,
+        asks,
+        names,
+        seen_at(seen, was.rows, i),
+        was.rows[i],
+        said,
+        set,
+    );
 }
 
 /// What the `map` gives after one table is what the stage gives.
@@ -974,7 +1032,7 @@ proof fn lemma_back_given(
 )
     requires
         stage.does == Does::Counts(counts),
-        told_eventstats(cols, stage, counts),
+        told_besides(cols, stage, counts),
         cols.elements == Map::<Text, Text>::empty(),
         reached(whole, cols, stage, may),
         are_hidden(names),
@@ -992,11 +1050,12 @@ proof fn lemma_back_given(
                     set,
                     f.rows[i],
                 )
-            &&& beside_of(whole, cols, by, asks, names, cols, loosely(may))(g, f)
+            &&& beside_of(whole, cols, by, asks, names, seen_of(stage), cols, loosely(may))(g, f)
         }),
     ensures
         given(whole, stage, first, may)(g, r),
 {
+    hide(seen_at);
     hide(asks_of);
     hide(is_row);
     hide(reached);
@@ -1010,6 +1069,7 @@ proof fn lemma_back_given(
     hide(made_back);
     let (by, asks) = (texts_of(counts.by->0@), all_asked(counts.items@));
     let s = asks_of(g, whole);
+    let seen = seen_of(stage);
     lemma_told(cols, stage, counts);
     let some = loosely(may);
     let old = choose|was: Flow| #[trigger]
@@ -1019,6 +1079,7 @@ proof fn lemma_back_given(
             by,
             asks,
             names,
+            seen,
             was.rows,
             f.rows,
         );
@@ -1028,17 +1089,28 @@ proof fn lemma_back_given(
         cols,
         by,
         asks,
-        old.rows,
+        seen_at(seen, old.rows, i),
         old.rows[i],
         #[trigger] r.rows[i],
     ) && is_row(g, whole, r.cols, r.rows[i]) by {
-        assert(sits(s, cols, by, asks, names, old.rows, old.rows[i], f.rows[i]));
+        assert(sits(s, cols, by, asks, names, seen_at(seen, old.rows, i), old.rows[i], f.rows[i]));
         let said = choose|said: Seq<Value>| #[trigger]
-            is_given_beside(s, cols, by, asks, old.rows, old.rows[i], said) && f.rows[i]
-                == said_row(old.rows[i], names, said);
+            is_given_beside(s, cols, by, asks, seen_at(seen, old.rows, i), old.rows[i], said)
+                && f.rows[i] == said_row(old.rows[i], names, said);
         assert(is_row(g, whole, old.cols, old.rows[i]));
         assert(r.rows[i] == made_back(names, asks, set, f.rows[i]));
-        lemma_back_row(g, whole, cols, by, asks, names, old.rows, old.rows[i], said, set);
+        lemma_back_row(
+            g,
+            whole,
+            cols,
+            by,
+            asks,
+            names,
+            seen_at(seen, old.rows, i),
+            old.rows[i],
+            said,
+            set,
+        );
     }
     lemma_stage_given(whole, stage, counts, first, may, g, was, old, r);
 }
@@ -1131,6 +1203,7 @@ proof fn lemma_back_rows(
     by: Seq<Text>,
     asks: Seq<Asked>,
     names: Seq<Text>,
+    seen: Seen,
     set: Seq<(Text, formal::Json)>,
     some: spec_fn(Ground, Flow) -> bool,
 )
@@ -1146,7 +1219,7 @@ proof fn lemma_back_rows(
             is_given(
                 me,
                 mid,
-                beside_of(me.whole(), cols_of(mid), by, asks, names, cols_of(mid), some),
+                beside_of(me.whole(), cols_of(mid), by, asks, names, seen, cols_of(mid), some),
                 g,
                 row,
             ) ==> is_row(
@@ -1164,14 +1237,14 @@ proof fn lemma_back_rows(
     hide(made_back);
     hide(is_among);
     let (whole, cols) = (me.whole(), cols_of(mid));
-    let less = beside_of(whole, cols, by, asks, names, cols, some);
+    let less = beside_of(whole, cols, by, asks, names, seen, cols, some);
     assert forall|g: Ground, row: Record| is_given(me, mid, less, g, row) implies is_row(
         g,
         whole,
         beside_cols(cols, by, asks, asks.len()),
         #[trigger] back_made(names, asks, set)(g, row),
     ) by {
-        lemma_back_fits(g, whole, cols, by, asks, names, set, some, row);
+        lemma_back_fits(g, whole, cols, by, asks, names, seen, set, some, row);
     }
 }
 
@@ -1189,7 +1262,7 @@ pub(in crate::spl) open spec fn back_stands(
 ) -> bool {
     let (by, asks) = (texts_of(counts.by->0@), all_asked(counts.items@));
     &&& stage.does == Does::Counts(counts)
-    &&& told_eventstats(cols, stage, counts)
+    &&& told_besides(cols, stage, counts)
     &&& cols.elements == Map::<Text, Text>::empty()
     &&& reached(whole, cols, stage, may)
     &&& are_hidden(names)
@@ -1217,12 +1290,13 @@ proof fn lemma_back_all(
         ({
             let (by, asks) = (texts_of(counts.by->0@), all_asked(counts.items@));
             forall|g: Ground, f: Flow| #[trigger]
-                beside_of(me.whole(), cols, by, asks, names, cols, loosely(may))(g, f) ==> given(
-                    me.whole(),
-                    stage,
-                    first,
-                    may,
-                )(g, made_flow(g, back_made(names, asks, set), after, f))
+                beside_of(me.whole(), cols, by, asks, names, seen_of(stage), cols, loosely(may))(
+                    g,
+                    f,
+                ) ==> given(me.whole(), stage, first, may)(
+                    g,
+                    made_flow(g, back_made(names, asks, set), after, f),
+                )
         }),
 {
     hide(reached);
@@ -1234,7 +1308,7 @@ proof fn lemma_back_all(
     reveal(back_stands);
     let whole = me.whole();
     let (by, asks) = (texts_of(counts.by->0@), all_asked(counts.items@));
-    let less = beside_of(whole, cols, by, asks, names, cols, loosely(may));
+    let less = beside_of(whole, cols, by, asks, names, seen_of(stage), cols, loosely(may));
     let made = back_made(names, asks, set);
     assert forall|g: Ground, f: Flow| #[trigger] less(g, f) implies given(whole, stage, first, may)(
         g,
@@ -1287,7 +1361,7 @@ proof fn lemma_back_flow(
             &&& runs_by_none(pin.order, ask_columns(asks))
             &&& cols_of(to) == beside_cols(cols, by, asks, asks.len())
             &&& writes_back(names, asks, back, set)
-            &&& window_flows(me, cols, mid, counts, names, may)
+            &&& window_flows(me, cols, mid, counts, names, seen_of(stage), may)
             &&& maps(
                 to.plan.formal(),
                 mid.plan.formal(),
@@ -1320,7 +1394,7 @@ proof fn lemma_back_flow(
     let drop = means::Naming { names, like: Seq::empty() };
     reveal(window_flows);
     let some = loosely(may);
-    let less = beside_of(whole, cols, by, asks, names, cols, some);
+    let less = beside_of(whole, cols, by, asks, names, seen_of(stage), cols, some);
     let more = given(whole, stage, first, may);
     let values = back_values(names, asks);
     let made = back_made(names, asks, set);
@@ -1329,7 +1403,7 @@ proof fn lemma_back_flow(
         reveal(writes_back);
     }
     lemma_back_maps(me, mid, to, asks, names, back, set, less);
-    lemma_back_rows(me, mid, by, asks, names, set, some);
+    lemma_back_rows(me, mid, by, asks, names, seen_of(stage), set, some);
     lemma_back_all(me, cols, after, stage, counts, first, names, set, may);
     lemma_order_stays(me, pin, mid, asks, names, set, less);
     lemma_mapped_flow(me, mid, to, made, less, more);
@@ -1392,7 +1466,7 @@ pub(in crate::spl) proof fn lemma_hidden(
     lemma_no_element(from);
     lemma_hidden_fit(whole, cols, by, asks, names);
     lemma_node_flow(me, from, pin, mid, stage, counts, names, keys, terms, may);
-    assert(runs_by_none(pin.order, names) && stage.does == Does::Counts(counts) && told_eventstats(
+    assert(runs_by_none(pin.order, names) && stage.does == Does::Counts(counts) && told_besides(
         cols,
         stage,
         counts,

@@ -15,8 +15,15 @@ use crate::kql::applied_plan::{
 #[cfg(verus_keep_ghost)]
 use crate::kql::sourced::names_of_query;
 
+use super::added::are_new;
 use super::computed::{as_hidden, column_as, whole_value};
 use super::lists::{casts_of, lists_by_name, spread};
+use super::projected::{beside_fits, ending_project, only_new};
+#[cfg(verus_keep_ghost)]
+use super::projected::{
+    fits_beside, lemma_covered_shape, lemma_new_adds, lemma_one_listed, projected_asked,
+};
+use super::sources::same_names;
 use crate::esql::value::stored;
 use crate::form::Term;
 #[cfg(verus_keep_ghost)]
@@ -45,13 +52,16 @@ use crate::kql::computed::{all_hidden, as_list, hides_as, lemma_as_list};
 #[cfg(verus_keep_ghost)]
 use crate::kql::frame::known;
 #[cfg(verus_keep_ghost)]
-use crate::kql::meaning::tables::expanded::{applied, expanded};
+use crate::kql::meaning::tables::expanded::{applied, expanded, list_name, placed};
 #[cfg(verus_keep_ghost)]
 use crate::kql::meaning::{Asked, Tabled};
 #[cfg(verus_keep_ghost)]
 use crate::kql::sorted::order_is_read;
 #[cfg(verus_keep_ghost)]
-use crate::kql::spread::{are_lists, are_pairs, lemma_spread, list_of, makes, name_of};
+use crate::kql::spread::{
+    are_pairs, are_plain_lists, is_list, is_spread, lemma_lists_once, lemma_spread, list_of, makes,
+    name_of,
+};
 #[cfg(verus_keep_ghost)]
 use crate::kql::staged::{at_work, carries, lemma_eased_at, sees};
 #[cfg(verus_keep_ghost)]
@@ -108,6 +118,8 @@ pub(super) fn applied_column(
         lists,
         limit: None,
         copied: of.copied,
+        later: Vec::new(),
+        shown: same_names(&of.shown),
     };
     let set = vec![(as_hidden(new), listed_column(read, name))];
     let pairs = vec![(as_hidden(new), new.to_owned())];
@@ -122,8 +134,9 @@ pub(super) fn applied_column(
     let plan = table.plan.map(set);
     let table = Table { plan, ..table };
     proof_decl! { let ghost first = table.plan.formal(); }
-    let table = spread(table, &over, pairs, Vec::new());
-    proof_decl! { let ghost second = table.plan.formal(); }
+    proof_decl! { let ghost mid = table; }
+    let table = spread(table, &over, pairs, Vec::new(), None);
+    proof_decl! { let ghost (second, spread_to) = (table.plan.formal(), table); }
     let plan = table.plan.without(gone);
     let r = Table { plan, ..table };
     proof! {
@@ -131,6 +144,8 @@ pub(super) fn applied_column(
             implies #[trigger] is_applied_column(was, r, *of, name@, rows) by {
             reveal_with_fuel(casts_in, 2);
             assert(are_casts(Seq::empty(), over, rows, 1));
+            // What `spread` says of the walk is asked by this name.
+            assert(is_spread(mid, spread_to, over, rows));
             assert(names.map_values(|n: String| n@) =~= all_hidden(*of));
             assert(is_applied_by(was, r, *of, over, sets, names, first, second, name@, rows));
         }
@@ -144,7 +159,10 @@ pub(super) fn applied_column(
 #[verus_verify]
 #[verus_spec(r =>
     ensures
-        r matches Some(pairs) ==> are_lists(known(table.columns@), *of) && are_pairs(pairs@, *of),
+        r matches Some(pairs) ==> are_plain_lists(known(table.columns@), *of) && are_pairs(
+            pairs@,
+            *of,
+        ) && of.index is None,
 )]
 pub(super) fn direct_column(table: &Table, of: &Expand) -> Option<Vec<(String, String)>> {
     if of.lists.len() != 1 || of.lists[0].1.is_some() {
@@ -238,7 +256,7 @@ pub(in crate::kql) fn reads_beyond(names: &BTreeSet<String>, stages: &[Stage]) -
     while i < stages.len() {
         let beyond = match &stages[i].is {
             Does::Where(Some(of)) => has_star(of),
-            Does::Extend(items) => !all_named(items),
+            Does::Extend(items) | Does::Project(items) => !all_named(items),
             _ => false,
         };
         if beyond {
@@ -261,7 +279,7 @@ pub(super) fn reads_around(name: &str) -> bool {
     ensures
         r == adds_only(stages@),
 )]
-fn only_adds(stages: &[Stage]) -> bool {
+pub(super) fn only_adds(stages: &[Stage]) -> bool {
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
@@ -344,9 +362,10 @@ impl Kql<'_> {
     /// That expansion, by the walk of `mv-expand`.
     #[verus_spec(r =>
         requires
-            are_lists(known(table.columns@), *of),
+            are_plain_lists(known(table.columns@), *of),
             are_pairs(pairs@, *of),
             of.limit is None,
+            of.index is None,
         ensures
             forall|s: Stage| (s.is matches Does::Expand(x) && x == *of)
                 ==> #[trigger] walks_stage(*self, table, *self, r, s),
@@ -359,10 +378,17 @@ impl Kql<'_> {
     ) -> Table {
         proof_decl! { let ghost was = table; }
         let then = casts_of(self.s.followed(), of, &pairs);
-        let r = spread(table, of, pairs, then);
+        let r = spread(table, of, pairs, then, None);
         proof! {
             assert forall|s: Stage| (s.is matches Does::Expand(x) && x == *of)
                 implies #[trigger] walks_stage(*self, was, *self, r, s) by {
+                assert forall|t: Tabled| t.columns == known(was.columns@) implies #[trigger] placed(
+                    t,
+                    *of,
+                    true,
+                ) == *of by {
+                    lemma_lists_once(known(was.columns@), t.columns, *of);
+                }
                 lemma_spread(*self, was, r, *of, s);
             }
         }
@@ -433,6 +459,11 @@ impl Kql<'_> {
     /// as `mv-expand` expands it. A plain column of lists is expanded in place where it has its
     /// lists as it came, from a column of its own where not. Then the stages. The table is given
     /// back where it is none.
+    #[expect(
+        clippy::too_many_lines,
+        clippy::manual_map,
+        reason = "the proof blocks are most of it, and Verus knows nothing of what a closure gives"
+    )]
     #[cfg_attr(
         target_pointer_width = "64",
         expect(
@@ -460,8 +491,61 @@ impl Kql<'_> {
         }
         let found = own_list(&table, of);
         let adds = only_adds(stages);
-        let whole = adds && whole_value(&table, of);
-        if !whole && (!adds || found.is_none()) {
+        let (front, last) = if adds {
+            (stages, None)
+        } else {
+            match ending_project(stages) {
+                Some((front, items)) => (front, Some(items)),
+                None => {
+                    proof! {
+                        assert forall|s: Stage| (s.is matches Does::Apply(x, then, _) && x == *of
+                            && then@ == stages@) implies #[trigger] walks_chosen(
+                            ordered,
+                            k,
+                            from,
+                            k,
+                            Err(from),
+                            s,
+                        ) by {
+                            assert forall|q: Asked, t: Tabled| #[trigger]
+                                at_work(k, from, q, t) implies !covers_applied(q, t, s) by {
+                                if covers_applied(q, t, s) {
+                                    lemma_covered_shape(q, t, s);
+                                }
+                            }
+                        }
+                    }
+                    return Err(table);
+                }
+            }
+        };
+        let whole = whole_value(&table, of);
+        // The name of the one list, where the walk takes it.
+        let name = match &of.lists {
+            _ if whole => match of.lists.first() {
+                Some((item, _)) => match &item.gives {
+                    Gives::Named(name, _) => Some(name.as_str()),
+                    _ => None,
+                },
+                None => None,
+            },
+            _ => match found {
+                Some((_, new, _)) => Some(new),
+                None => None,
+            },
+        };
+        let beside = match (last, name) {
+            (None, _) => name.is_some(),
+            (Some(items), Some(new)) => {
+                !table.open
+                    && table.copies.is_clear()
+                    && are_new(items)
+                    && only_new(front)
+                    && beside_fits(&table, front, items, new)
+            }
+            (Some(_), None) => false,
+        };
+        if !beside {
             proof! {
                 assert forall|s: Stage| (s.is matches Does::Apply(x, then, _) && x == *of && then@
                     == stages@) implies #[trigger] walks_chosen(ordered, k, from, k, Err(from), s) by {
@@ -470,7 +554,23 @@ impl Kql<'_> {
                         t,
                         s,
                     ) by {
-                        reveal(covers_applied_in_place);
+                        if covers_applied(q, t, s) {
+                            lemma_covered_shape(q, t, s);
+                            let x = *of;
+                            assert(name is Some && list_name(t, x.lists@[0].0) == Some(name->0@)) by {
+                                if !whole {
+                                    assert(is_list(t.columns, x.lists@[0]) || covers_applied_list(q, t, x));
+                                }
+                            }
+                            if last is Some {
+                                let (items, new) = (last->0, name->0@);
+                                assert(!adds_only(stages@)) by {
+                                    assert(!is_added(stages@[stages@.len() - 1]));
+                                }
+                                lemma_one_listed(t, x, new, new);
+                                assert(fits_beside(known(from.columns@), front@, items@, new));
+                            }
+                        }
                     }
                 }
             }
@@ -509,6 +609,46 @@ impl Kql<'_> {
         let plan = bare.plan.at(self.s.place(at), self.s.via());
         proof_decl! { let ghost set = plan; }
         let mid = Table { plan, ..bare };
+        if let (Some(items), Some(new)) = (last, name) {
+            let written = stages[stages.len() - 1].at;
+            proof! { lemma_new_adds(front@); }
+            let r = self.projected_in_place(front, items, new, written, mid, ordered);
+            proof! {
+                assert forall|s: Stage| (s.is matches Does::Apply(x, then, _) && x == *of && then@
+                    == stages@) implies #[trigger] walks_chosen(ordered, k, from, *self, Ok(r), s) by {
+                    assert forall|q: Asked, w: World, t: Tabled|
+                        #![trigger at_work(k, from, q, t), sees(q, w)]
+                        at_work(k, from, q, t) && sees(q, w) && covers_applied(q, t, s) && ordered
+                            == order_is_read(q.names) implies carries(
+                        k,
+                        from,
+                        *self,
+                        r,
+                        q,
+                        t,
+                        applied(q, t, s),
+                    ) by {
+                        let u = expanded(q, t, s);
+                        lemma_covered_shape(q, t, s);
+                        assert(stages@.last().is is Project);
+                        assert(!adds_only(stages@)) by {
+                            assert(!is_added(stages@[stages@.len() - 1]));
+                        }
+                        lemma_expands_alike(q, t, *of, s, expands);
+                        assert(carries(k, from, k1, was, q, t, u));
+                        lemma_eased_at(k, from, from, k1, was, set, k1, mid, q, t, u);
+                        assert(list_name(t, of.lists@[0].0) == Some(new@)) by {
+                            if !whole {
+                                assert(is_list(t.columns, of.lists@[0]));
+                            }
+                        }
+                        assert(projected_asked(k, from, k1, mid, q, w, t, s, front@, items@, new@, ordered));
+                    }
+                }
+            }
+            return Ok(r);
+        }
+        proof! { assert(adds); }
         let r = self.stages_in_place(stages, mid, ordered);
         proof! {
             assert forall|s: Stage| (s.is matches Does::Apply(x, then, _) && x == *of && then@
@@ -580,6 +720,8 @@ mod tests {
             lists: vec![(item, None)],
             limit: None,
             copied: false,
+            later: Vec::new(),
+            shown: BTreeSet::new(),
         }
     }
 

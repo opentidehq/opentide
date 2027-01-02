@@ -1,0 +1,46 @@
+{
+  "about": "A column set from `held` keeps its list of one, as `expand` of it with the place of each element shows, and with `of` it reads one side of a join",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "keep": [],
+        "set": [
+          ["copy", {"call": "type_of", "args": [{"held": "copy"}]}],
+          ["plain", {"call": "type_of", "args": [{"held": "plain"}]}]
+        ],
+        "input": {
+          "node": "join",
+          "kind": "inner",
+          "left": {
+            "node": "map",
+            "input": {"node": "source", "name": "a"},
+            "set": [["copy", {"held": "d"}], ["plain", {"field": "d"}]]
+          },
+          "right": {"node": "source", "name": "b"},
+          "on": [[{"field": "k"}, {"field": "k"}]],
+          "where": {
+            "test": {"call": "type_of", "args": [{"held": "e", "of": "right"}]},
+            "op": "eq",
+            "values": [{"const": "list"}],
+            "missing": false
+          },
+          "missing_key": "drop"
+        }
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "a", "source": "a", "time": "2026-01-01T11:00:00Z", "fields": {"k": 1, "d": ["x"]}},
+      {"id": "b", "source": "b", "time": "2026-01-01T11:00:00Z", "fields": {"k": 1, "e": ["y"]}},
+      {"id": "c", "source": "b", "time": "2026-01-01T11:00:00Z", "fields": {"k": 1, "e": "y"}}
+    ]
+  },
+  "expect": [{"rows": [{"events": ["a", "b"], "columns": {"copy": "list", "plain": "string"}}]}]
+}

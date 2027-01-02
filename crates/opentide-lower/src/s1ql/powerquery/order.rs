@@ -133,10 +133,10 @@ fn is_read_from(name: &str, column: &str) -> bool {
     true
 }
 
-/// A name of the lowering's is read from no column of a query's.
 #[cfg(verus_keep_ghost)]
 verus! {
 
+/// A name of the lowering's is read from no column of a query's.
 proof fn lemma_own_unread(name: Seq<char>, column: Seq<char>)
     requires
         name.len() > 0 && name[0] == '$',
@@ -359,7 +359,8 @@ impl Making<'_, '_> {
         r
     }
 
-    /// An order over keys, a null's place in it being open.
+    /// An order over keys, a null's place in it being open for each direction by itself: a
+    /// null may be the least of all values, the greatest, always first or always last.
     #[verus_spec(r =>
         ensures
             r.0@.len() == keys@.len(),
@@ -375,7 +376,8 @@ impl Making<'_, '_> {
     )]
     pub(super) fn order_of(&self, keys: Vec<(Term, Dir)>) -> Order {
         proof_decl! { let ghost given = keys@; }
-        let why = self.session.unknown("null-order");
+        let up = self.session.unknown("null-order");
+        let down = self.session.unknown("null-order-descending");
         let mut made: Vec<(Term, Choice<Dir>, Choice<Place>)> = Vec::with_capacity(keys.len());
         #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
             invariant
@@ -384,12 +386,17 @@ impl Making<'_, '_> {
                 forall|k: int| 0 <= k < made@.len() ==> (#[trigger] made@[k]).0 == given[k].0
                     && made@[k].1.formal() == given[k].1.formal() && made@[k].2.formal()
                     == open_json(
-                    why,
+                    if given[k].1 is Desc {
+                        down
+                    } else {
+                        up
+                    },
                     formal::Json::List(seq![Place::First.formal(), Place::Last.formal()]),
                 ),
         ))]
         for (by, dir) in keys {
-            let place = Choice::open(&why, Place::First, Place::Last);
+            let why = if matches!(dir, Dir::Desc) { &down } else { &up };
+            let place = Choice::open(why, Place::First, Place::Last);
             made.push((by, Choice::of(dir), place));
         }
         let r = Order(made);
@@ -405,8 +412,11 @@ impl Making<'_, '_> {
                 reveal_strlit("powerquery");
                 reveal_strlit("null-order");
                 reveal_strlit("powerquery:null-order");
-                assert(why.name() =~= "powerquery:null-order"@);
-                lemma_open_order(r, why, given, hunted(ground(w), hunting(*self)), w.env, o);
+                assert(up.name() =~= "powerquery:null-order"@);
+                reveal_strlit("null-order-descending");
+                reveal_strlit("powerquery:null-order-descending");
+                assert(down.name() =~= "powerquery:null-order-descending"@);
+                lemma_open_order(r, up, down, given, hunted(ground(w), hunting(*self)), w.env, o);
             }
         }
         r

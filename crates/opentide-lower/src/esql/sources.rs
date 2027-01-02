@@ -1,11 +1,10 @@
-//! `FROM`, `ROW`, `TS`, the subqueries of `FROM` and `FORK`.
+//! `FROM`, `ROW`, `TS` and the subqueries of `FROM`.
 //!
-//! Verus: pending #5242
+//! Verus: proved in #5242
 //!
 //! A `FROM` or `TS` of indices and `ROW` are proved in the frame of `staged` against
 //! `stages::from_command` and `stages::row_command`: see `sources_proof`.
 //! So is a `FROM` with subqueries whose parts know the columns alike: see `several_proof`.
-//! `FORK` is not.
 
 use opentide_core::ByteSpan;
 use opentide_esql::reading::{Does, Field, Pipeline, Source, Step};
@@ -31,7 +30,7 @@ use super::several_proof::{
     Run, are_parts, count_main, in_line, is_led, is_main, is_several, lemma_is_several,
     named_before, ran, starts_several,
 };
-use super::sorted::Pipe;
+use super::sorted::{Pipe, left_out};
 #[cfg(verus_keep_ghost)]
 use super::sorted_proof::turned;
 #[cfg(verus_keep_ghost)]
@@ -45,7 +44,7 @@ use super::staged::{How, gives};
 #[cfg(verus_keep_ghost)]
 use super::stages::{Flow, closed};
 #[cfg(verus_keep_ghost)]
-use super::steps::{Been, leads_by, starts};
+use super::steps::{Been, leads_by, source_start, starts};
 use super::value::{Ty, stored};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
@@ -156,7 +155,9 @@ impl Lower<'_> {
         ensures
             final(self).text@ == old(self).text@,
             is_plain(*of) && old(self).env.columns.0@.len() == 0 ==> {
+                &&& *final(pipe) == *old(pipe)
                 &&& final(self).s == old(self).s
+                &&& final(self).names == old(self).names
                 &&& final(self).carried == old(self).carried
                 &&& final(self).last_cut == old(self).last_cut
                 &&& final(self).env.series == of.is_series
@@ -174,9 +175,15 @@ impl Lower<'_> {
             !is_plain(*of) && starts_several(*old(self), *of) ==> exists|runs: Seq<Run<'_>>|
                 #[trigger] is_several(*old(self), *of, runs, *final(self), r.formal()),
     )]
-    pub(super) fn from(&mut self, of: &Source, at: ByteSpan) -> Plan {
+    pub(super) fn from(
+        &mut self,
+        of: &Source,
+        at: ByteSpan,
+        rest: &[Step],
+        pipe: &mut Pipe,
+    ) -> Plan {
         if !plain(of) || !self.env.columns.0.is_empty() {
-            return self.many_sources(of, at);
+            return self.many_sources(of, at, rest, pipe);
         }
         self.of_indices(of, at)
     }
@@ -266,7 +273,8 @@ impl Lower<'_> {
         r
     }
 
-    /// A `FROM` of several inputs.
+    /// A `FROM` of several inputs. The rows of a subquery keep the order of its last `SORT`
+    /// behind the union, for a command in `rest` that reads it.
     #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         ensures
@@ -274,22 +282,36 @@ impl Lower<'_> {
             starts_several(*old(self), *of) ==> exists|runs: Seq<Run<'_>>|
                 #[trigger] is_several(*old(self), *of, runs, *final(self), r.formal()),
     )]
-    fn many_sources(&mut self, of: &Source, at: ByteSpan) -> Plan {
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(clippy::too_many_lines, reason = "most of them are its proof")
+    )]
+    fn many_sources(&mut self, of: &Source, at: ByteSpan, rest: &[Step], pipe: &mut Pipe) -> Plan {
         proof_decl! {
             let ghost first = *self;
             let ghost mut runs: Seq<Run<'_>> = Seq::empty();
             let ghost is_mine = starts_several(*self, *of);
         }
         let mut inputs: Vec<(Plan, Env)> = Vec::new();
+        let mut pipes: Vec<Pipe> = Vec::new();
         if !of.indices.is_empty() {
             let plan = self.of_indices(of, at);
             inputs.push((plan, self.env_taken()));
+            pipes.push(Pipe {
+                order: Vec::new(),
+                most: None,
+            });
         }
+        let last_cut = self.last_cut;
+        let is_read = !of.indices.is_empty() && left_out(rest, None, last_cut).is_none()
+            || of.indices.is_empty() && self.reads_branches(&of.subqueries, None, rest);
         let mut n = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 n <= of.subqueries@.len(),
                 self.text@ == first.text@,
+                is_mine ==> forall|i: int| 0 <= i < pipes@.len() ==> (#[trigger] pipes@[i]).turns().len() == 0
+                    || exists|k: int| 0 <= k < runs.len() && (#[trigger] runs[k]).pipe.turns().len() > 0,
                 is_mine == starts_several(first, *of),
                 is_mine ==> {
                     &&& self.aggs is None
@@ -303,13 +325,16 @@ impl Lower<'_> {
         while n < of.subqueries.len() {
             proof_decl! { let ghost (before, had) = (*self, runs); }
             let sub = &of.subqueries[n];
-            let plan = self.subquery(sub);
+            // As in a branch of a `FORK`.
+            self.last_cut = if is_read { 0 } else { last_cut };
+            let (plan, own) = self.subquery(sub);
             proof! {
                 if is_mine {
                     assert(is_led(of.subqueries@[n as int]));
                     let run = choose|run: Run<'_>| #[trigger] ran(run, *sub)
                         && run.first.text@ == before.text@ && run.first.s == before.s
-                        && run.now.env == self.env && run.now.s == self.s && run.r == plan.formal();
+                        && run.now.env == self.env && run.now.s == self.s && run.r == plan.formal()
+                        && run.pipe == own;
                     runs = runs.push(run);
                     assert forall|i: int| 0 <= i < runs.len() implies ran(
                         #[trigger] runs[i], of.subqueries@[i]) && runs[i].first.text@ == first.text@
@@ -325,8 +350,21 @@ impl Lower<'_> {
             }
             proof_decl! { let ghost given = inputs@; }
             inputs.push((plan, self.env_taken()));
+            proof_decl! { let ghost before_it = pipes@; }
+            pipes.push(own);
             proof! {
                 if is_mine {
+                    assert(runs[n as int].pipe == own);
+                    assert forall|i: int| 0 <= i < pipes@.len() implies (#[trigger] pipes@[i]).turns().len() == 0
+                        || exists|k: int| 0 <= k < runs.len() && (#[trigger] runs[k]).pipe.turns().len() > 0 by {
+                        if i < before_it.len() {
+                            assert(pipes@[i] == before_it[i]);
+                            if before_it[i].turns().len() > 0 {
+                                let k = choose|k: int| 0 <= k < had.len() && (#[trigger] had[k]).pipe.turns().len() > 0;
+                                assert(runs[k] == had[k]);
+                            }
+                        }
+                    }
                     let main = count_main(*of);
                     assert forall|i: int| main <= i < inputs@.len() implies (#[trigger] inputs@[i]).0.formal()
                         == runs[i - main].r && inputs@[i].1 == runs[i - main].now.env by {
@@ -340,11 +378,23 @@ impl Lower<'_> {
             }
             n += 1;
         }
+        self.last_cut = last_cut;
+        let inputs = if is_read {
+            self.in_order(inputs, &pipes, "subquery", at, pipe)
+        } else {
+            inputs
+        };
         proof_decl! { let ghost all = inputs@; }
         let r = self.united(inputs, false);
         proof! {
             if is_mine {
-                lemma_is_several(first, *of, runs, all, *self, r.formal());
+                if exists|k: int| 0 <= k < runs.len() && (#[trigger] runs[k]).pipe.turns().len() > 0 {
+                    let k = choose|k: int| 0 <= k < runs.len() && (#[trigger] runs[k]).pipe.turns().len() > 0;
+                    assert(runs[k].pipe.turns().len() > 0);
+                    assert(is_several(first, *of, runs, *self, r.formal()));
+                } else {
+                    lemma_is_several(first, *of, runs, all, *self, r.formal());
+                }
             }
         }
         r
@@ -356,7 +406,7 @@ impl Lower<'_> {
             r == old(self).env,
             *final(self) == (Lower { env: final(self).env, ..*old(self) }),
     )]
-    fn env_taken(&mut self) -> Env {
+    pub(super) fn env_taken(&mut self) -> Env {
         let none = Env {
             columns: Columns(Vec::new()),
             open: false,
@@ -453,8 +503,8 @@ impl Lower<'_> {
 
 #[verus_verify]
 impl Lower<'_> {
-    /// A query in parentheses, with columns of its own. What the query around it carries is
-    /// left as it was.
+    /// A query in parentheses, with columns of its own, and what is known of its rows. What
+    /// the query around it carries is left as it was.
     #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         ensures
@@ -464,9 +514,9 @@ impl Lower<'_> {
             is_led(*sub) ==> exists|run: Run<'_>| #[trigger] ran(run, *sub)
                 && run.first.text@ == old(self).text@ && run.first.s == old(self).s
                 && run.now.env == final(self).env && run.now.s == final(self).s
-                && run.r == r.formal(),
+                && run.r == r.0.formal() && run.pipe == r.1,
     )]
-    pub(super) fn subquery(&mut self, sub: &Pipeline) -> Plan {
+    pub(super) fn subquery(&mut self, sub: &Pipeline) -> (Plan, Pipe) {
         let ecs = match sub.steps.first() {
             Some(step) => match &step.does {
                 Does::From(from) => holds_ecs(&from.indices),
@@ -496,7 +546,7 @@ impl Lower<'_> {
                 assert(begun.turns() =~= Seq::empty());
                 assert(starts(first, begun, *sub));
                 let been = choose|been: Seq<Been<'_>>| #[trigger] leads_by(
-                    first, None, *sub, been, sub.steps@.len(), *self, pipe, r.formal(),
+                    first, source_start(first, None, *sub), sub.steps@, been, sub.steps@.len(), *self, pipe, r.formal(),
                 );
                 let run = Run { first, been, now: *self, pipe, r: r.formal() };
                 assert(ran(run, *sub));
@@ -506,14 +556,14 @@ impl Lower<'_> {
         self.text = text;
         self.aggs = aggs;
         self.carried = carried;
-        r
+        (r, pipe)
     }
 }
 
 /// Whether the documents of these indices are of ECS.
 // unproved(library): the patterns of ECS's indices are data of another crate
 #[verus_verify(external_body)]
-fn holds_ecs(indices: &[String]) -> bool {
+pub(super) fn holds_ecs(indices: &[String]) -> bool {
     !indices.is_empty() && opentide_ecs::indices_are_ecs(indices)
 }
 
@@ -523,10 +573,11 @@ impl Lower<'_> {
     #[verus_spec(r =>
         ensures
             step.does matches Does::From(of) ==> {
-                &&& *final(pipe) == *old(pipe)
                 &&& final(self).text@ == old(self).text@
                 &&& is_plain(of) && old(self).env.columns.0@.len() == 0 ==> {
+                    &&& *final(pipe) == *old(pipe)
                     &&& final(self).s == old(self).s
+                    &&& final(self).names == old(self).names
                     &&& final(self).carried == old(self).carried
                     &&& final(self).last_cut == old(self).last_cut
                     &&& final(self).env.series == of.is_series
@@ -560,9 +611,9 @@ impl Lower<'_> {
             },
     )]
     #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
-    pub(super) fn source(&mut self, step: &Step, pipe: &mut Pipe) -> Plan {
+    pub(super) fn source(&mut self, step: &Step, rest: &[Step], pipe: &mut Pipe) -> Plan {
         match &step.does {
-            Does::From(of) => self.from(of, step.at),
+            Does::From(of) => self.from(of, step.at, rest, pipe),
             Does::Row(fields) => {
                 proof_decl! { let ghost start = *self; }
                 let r = self.row(step.at, fields, pipe);
@@ -597,32 +648,5 @@ impl Lower<'_> {
                 self.unread(step.at, Vec::new())
             }
         }
-    }
-}
-
-impl Lower<'_> {
-    // unproved(pending #5242)
-    pub(super) fn fork(&mut self, plan: Plan, of: &[Pipeline], pipe: &mut Pipe) -> Plan {
-        self.carried.clear();
-        pipe.order.clear();
-        pipe.most = None;
-        self.named += 1;
-        let shared = self.s.plan(&format!("fork::{}", self.named), plan, true);
-        let env = self.env.clone();
-        let mut branches = Vec::new();
-        for (n, branch) in of.iter().enumerate() {
-            self.env = env.clone();
-            self.carried.clear();
-            let made = self.pipeline(branch, Some(shared.again()), &mut Pipe::default());
-            let tag = Term::text(&format!("fork{}", n + 1));
-            let made = made.map(vec![("_fork".to_owned(), tag)]);
-            let mut after = std::mem::take(&mut self.env);
-            after
-                .columns
-                .insert("_fork".to_owned(), Column::made("_fork", Ty::Text, true));
-            branches.push((made, after));
-        }
-        self.carried.clear();
-        self.united(branches, true)
     }
 }

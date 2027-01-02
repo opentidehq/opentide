@@ -1,6 +1,6 @@
 //! Numbers: the signs, the operators, `LOG` and `ROUND`.
 //!
-//! Verus: pending #5242
+//! Verus: proved in #5242
 
 use opentide_esql::reading::{Expr, Says, Sign};
 #[cfg(verus_keep_ghost)]
@@ -625,6 +625,9 @@ proof fn lemma_negative_span(l: Lower<'_>, r: Val, of: i64, operand: Expr, stand
             assert(meaning::value(q, operand) == meaning::interval_value(operand));
             assert(meaning::value(q, e) == Value::Duration(of as int));
         }
+        assert(super::fits::worth_of(l, r, e, stands));
+        assert(!written_only(e));
+        assert(plainly(r.term.formal()));
     }
     lemma_negative_span_bare(l, r, of, operand, stands);
 }
@@ -1582,7 +1585,7 @@ fn is_base(n: f64) -> bool {
 /// The theorem needs nothing of it: `meaning` has no `unsigned_long`, which it takes for
 /// a `long` (its head says so), so a chain that has one waits (`waits`), and
 /// `lemma_no_unsigned` shows that no chain that is proved comes here.
-// unproved(pending #5242)
+// unproved(no-promise): the theorem leaves every `unsigned_long` out.
 #[verus_verify(external_body)]
 fn unsigned_difference(left: Val, right: Val) -> Term {
     let (sides, held) = held(vec![left, right]);

@@ -8,12 +8,18 @@
 use opentide_core::ByteSpan;
 use opentide_esql::reading::Query;
 use opentide_esql::{SyntaxKind as K, SyntaxNode, syntax_tree};
+use vstd::prelude::*;
 
 use crate::seal::Connective;
 use crate::session::Session;
 
 /// Tells the session of every connective and every stage of a query.
 // unproved(library): it walks the parser's `rowan` tree, which Verus cannot read
+#[verus_verify(external_body)]
+#[verus_spec(
+    ensures
+        final(s).keeps(*old(s)),
+)]
 pub fn told(s: &mut Session<'_>, source: &str, query: &Query) {
     let root = syntax_tree(source);
     let Some(tree) = root.children().find(|n| n.kind() == K::QUERY) else {
