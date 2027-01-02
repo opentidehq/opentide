@@ -1,1 +1,0 @@
-- **`opentide explain query` cuts Splunk events into words as Splunk does** ([#5529](https://github.com/opentidehq/opentide/issues/5529)). `encoded` finds `cmd%20encoded%3Dfoo`, letters beyond ASCII part words, `TERM` stops at `--`, and `a\sb` looks for `asb`.

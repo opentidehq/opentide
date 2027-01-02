@@ -1,1 +1,0 @@
-- **`opentide explain query` reads SPL's `regex` of a field of several values as Splunk does** ([#5244](https://github.com/opentidehq/opentide/issues/5244)). The pattern is tested on one text, with a line feed between the values: `b$` is not found in `ab`, `cd`. A pattern without quotes (`regex user=bob`) is translated.

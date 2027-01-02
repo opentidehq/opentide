@@ -1,1 +1,0 @@
-- **ES|QL's `ROUND` has a type where Elasticsearch computes it** ([#5242](https://github.com/opentidehq/opentide/issues/5242)). With negative decimals, or decimals from a column, the result has the type of the number that is rounded, so `ROUND(n, -1) / 3` of an `integer` is a whole number without a question to you. `ROUND(null, 2)` is null.

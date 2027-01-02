@@ -1,1 +1,0 @@
-- **`explain query` reads a KQL query further after `parse-kv`** ([#5243](https://github.com/opentidehq/opentide/issues/5243)). The stage adds only the columns it declares, but the columns after it counted as unknown, so a `distinct *` after it was left unread.

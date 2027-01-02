@@ -1,1 +1,0 @@
-- **`opentide explain query` reads SPL's `mvexpand` of a time as Splunk does** ([#6060](https://github.com/opentidehq/opentide/issues/6060)). A row without the field gets an empty text, and a row without `_time` still has no value.

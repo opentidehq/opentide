@@ -1,1 +1,0 @@
-- **`opentide explain query` counts with SPL's `tstats fillnull_value=` as Splunk does** ([#6108](https://github.com/opentidehq/opentide/issues/6108)). The value fills the fields after `by` only: `count(user) by user` is 0 in the group of the events without `user`. An empty value is reported as not translated.

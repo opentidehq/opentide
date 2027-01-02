@@ -1,1 +1,0 @@
-- **An explained KQL `coalesce` of a dynamic and a typed value has the typed value's type** ([#5243](https://github.com/opentidehq/opentide/issues/5243)). It was read as a dynamic, as Kusto does only when every value is one. `iff`, `case` and what is done with their result follow the same rule.

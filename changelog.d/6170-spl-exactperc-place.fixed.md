@@ -1,1 +1,0 @@
-- **SPL's `exactperc` takes the same value as Splunk** ([#6170](https://github.com/opentidehq/opentide/issues/6170)). `opentide explain query`: `exactperc29`, `exactperc57` and `exactperc58` of 100 values gave the value one place too low.

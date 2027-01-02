@@ -1,1 +1,0 @@
-- **`opentide explain query` leaves more factors in EQL to Elasticsearch** ([#5241](https://github.com/opentidehq/opentide/issues/5241)). Elasticsearch moves factors to the other side of a comparison, so `d * 7 * 7 == 1` finds what `d == 1.0 / 49` finds. It was computed. A text beside a `double` field, as in `d == "9007199254740993"`, is now the nearest double.

@@ -1,1 +1,0 @@
-- **`opentide explain query` reads a field of several values out of a `join`'s subsearch as Splunk does** ([#6059](https://github.com/opentidehq/opentide/issues/6059)). Each such field that the search names, in the subsearch or after the `join`, comes out as one text, with a line feed between the values.

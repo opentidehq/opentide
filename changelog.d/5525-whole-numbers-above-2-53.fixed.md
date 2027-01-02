@@ -1,2 +1,0 @@
-- **Lucene and Kibana KQL compare large whole numbers exactly** ([#5525](https://github.com/opentidehq/opentide/issues/5525)). In the meaning that `opentide explain query` shows, `process.pid:9007199254740993e0` stood for 9007199254740992. It now stands for 9007199254740993, as Elasticsearch reads it. A fraction is cut, so `9007199254740993.5` stands for 9007199254740993 too. Exclusions for Elastic rules, and `KQL()` and `QSTR()` in ES|QL, change with it.
-  - Where the type of the field is not known, the product is asked about such a number.

@@ -1,1 +1,0 @@
-- **`opentide explain query` translates `limit=` of SPL's `mvexpand`** ([#5244](https://github.com/opentidehq/opentide/issues/5244)). It keeps the first values of each row; the option was reported as not translated. An `mvexpand` of `_time` or `_indextime` leaves the event as it is.

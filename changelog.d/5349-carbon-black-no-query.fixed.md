@@ -1,1 +1,0 @@
-- **A Carbon Black Cloud rule with no query is reported as skipped** ([#5349](https://github.com/opentidehq/opentide/issues/5349)). `deploy` sent nothing for it and listed it as `deployed`. Its row now says `skipped`, with `no carbon_black_cloud query`. Since 1.0.0.

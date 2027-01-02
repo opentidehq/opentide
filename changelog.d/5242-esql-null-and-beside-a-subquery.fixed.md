@@ -1,1 +1,0 @@
-- **ES|QL reads `null AND …` the same way around a subquery** ([#5242](https://github.com/opentidehq/opentide/issues/5242)). A `WHERE` inside `IN (FROM …)` changed how the rest of the outer condition was read, and a subquery without one read its `EVAL` as if it filtered rows. Both could give other rows than Elasticsearch.

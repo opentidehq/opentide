@@ -1,1 +1,0 @@
-- **`opentide explain query` keeps the old time in SPL's `eventstats` and `streamstats`** ([#6039](https://github.com/opentidehq/opentide/issues/6039)). Where a time is written over a time, such as `max(_time) as _time`, a row without the `by` field or without a value keeps what it had.

@@ -1,1 +1,0 @@
-- **An explained YARA-L test that has no answer is `false` where its value is compared** ([#5246](https://github.com/opentidehq/opentide/issues/5246)). `arrays.contains(%hosts.names, "a") = false` of a table's row without that column had no value, so the row did not match. It matches now, as the test does not hold.

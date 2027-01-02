@@ -1,1 +1,0 @@
-- **ES|QL's `MV_DIFFERENCE` keeps the repeats of its first list** ([#5242](https://github.com/opentidehq/opentide/issues/5242)). Elasticsearch gives `["a", "a", "d"]` for `["a", "a", "b", "d"]` without `["b"]`, not `["a", "d"]`.

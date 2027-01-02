@@ -1,1 +1,0 @@
-- **ES|QL: a column that two subqueries of a `FROM` give two types is null** ([#6052](https://github.com/opentidehq/opentide/issues/6052)). `FROM (FROM a | EVAL z = 1), (FROM b | EVAL z = "x")` gave both values. Elasticsearch gives null in every row. Where only the index's mapping says one of the types, `opentide` now leaves the answer open.

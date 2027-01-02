@@ -1,1 +1,0 @@
-- **`opentide explain query` looks for the single quotes of an SPL word** ([#5244](https://github.com/opentidehq/opentide/issues/5244)). `index=main 'foo'` was read as `foo`, so it matched events without the quotes. Splunk takes a single quote for a character like any other.

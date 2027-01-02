@@ -1,1 +1,0 @@
-- **Sigma correlations read each element of a list** ([#5517](https://github.com/opentidehq/opentide/issues/5517)). A `group-by` or `value_count` field with several values was read as missing. Sigma does not say what it is, so `opentide explain query` now shows an open value, `key_lists`: each different element, or missing.

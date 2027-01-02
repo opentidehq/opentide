@@ -1,1 +1,0 @@
-- **`opentide explain query` computes SPL's `split` as Splunk does where a text does not have the separator** ([#5244](https://github.com/opentidehq/opentide/issues/5244)). It gives that text, not a list of one value, so `split(s,",")="abc"` holds of `abc` as on Splunk Enterprise 10.6.1. A list gives no field, and a number is split as its text.

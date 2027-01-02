@@ -1,1 +1,0 @@
-- **`opentide explain query` reads EQL's signs and missing places as Elasticsearch does** ([#5241](https://github.com/opentidehq/opentide/issues/5241)). `s == - -1` compares with the number 1. A place of `substring` or `indexOf` that has no value, as in `substring(s, ?nothing) == "abc"`, reads as its default where it found nothing before.

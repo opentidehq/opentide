@@ -1,1 +1,0 @@
-- **The sum of no `timespan` in a KQL query is `0s`, as in Kusto** ([#5243](https://github.com/opentidehq/opentide/issues/5243)). `sum(duration)` over rows that have none gave null, so a test such as `total < 1h` left the group out. The `avg` of no `timespan` or `datetime` is null now; it was left undecided.

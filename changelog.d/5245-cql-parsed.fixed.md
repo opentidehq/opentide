@@ -1,2 +1,0 @@
-- **CQL `parseJson()` writes a number with a fraction as the page shows it** ([#5245](https://github.com/opentidehq/opentide/issues/5245)).
-  - `{"weight": 7.0}` gives the field `weight` the text `7.0`, as the sample of `parseJson()` shows, where the value was left to LogScale; `true` and `false` still are

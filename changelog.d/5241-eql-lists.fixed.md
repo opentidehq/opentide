@@ -1,1 +1,0 @@
-- **`opentide explain query` asks the index about `string()` of a text field in EQL's lists and patterns** ([#5241](https://github.com/opentidehq/opentide/issues/5241)). `string(host.name) : "é"` finds what `host.name : "é"` finds: outside ASCII it no longer ignores the letter case.

@@ -1,1 +1,0 @@
-- **KQL: a list inside a list is no number** ([#6022](https://github.com/opentidehq/opentide/issues/6022)). With `mv-expand` or `mv-apply` and `to typeof(long)`, an element that is itself a list of one, such as `[5]` in `[[5], 6]`, was read as the 5 in it. It is now null, and with `to typeof(string)` its JSON text `[5]`, as in Sentinel.

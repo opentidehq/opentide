@@ -1,1 +1,0 @@
-- **`opentide explain query` leaves a place of `substring` or `indexOf` past 32 bits to Elasticsearch** ([#5241](https://github.com/opentidehq/opentide/issues/5241)). Elasticsearch keeps the low 32 bits, so `substring(s, 4294967297)` starts at 1. It was read as a place past the end of the text.

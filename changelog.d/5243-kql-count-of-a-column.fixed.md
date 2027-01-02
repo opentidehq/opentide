@@ -1,1 +1,0 @@
-- **`count(x)` in a KQL query counts every row, as Kusto does** ([#5243](https://github.com/opentidehq/opentide/issues/5243)). `summarize count(AccountName)` left out the rows where the column is null, so a backtest or a local run of the rule could give a lower count, and miss a threshold, that Sentinel and Defender reach.

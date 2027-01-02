@@ -1,1 +1,0 @@
-- **`opentide explain query` translates SPL's `trim(x,"")`** ([#5244](https://github.com/opentidehq/opentide/issues/5244)). With no character to cut, `trim`, `ltrim` and `rtrim` give the text as it is; a search with one was not translated at all.

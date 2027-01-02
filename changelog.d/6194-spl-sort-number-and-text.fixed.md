@@ -1,1 +1,0 @@
-- **SPL's `sort` and `chart` put a number beside a text that starts with the same one** where Splunk does: `1.0e1 x` comes before `10` ([#6194](https://github.com/opentidehq/opentide/issues/6194)).

@@ -1,1 +1,0 @@
-- **ES|QL's `WEIGHTED_AVG` by a constant is the mean** ([#6162](https://github.com/opentidehq/opentide/issues/6162)). With one weight for every row, such as `WEIGHTED_AVG(v, 2)` or `WEIGHTED_AVG(v, 1 + 1)`, a row without `v` also added its weight to what the sum is divided by. It is now `AVG(v)`, as in Elasticsearch 9.5.6.

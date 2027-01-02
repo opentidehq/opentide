@@ -1,1 +1,0 @@
-- **KQL `coalesce` of a text and a `dynamic` value gives a text** ([#5243](https://github.com/opentidehq/opentide/issues/5243)). A `dynamic` value beside a text was left as it was, so `coalesce(s, d)` of a `dynamic` null gave null, and of a `dynamic` 5 the number 5. It is the text of the value now (`""` for null, `"5"`), as the type of the call says.

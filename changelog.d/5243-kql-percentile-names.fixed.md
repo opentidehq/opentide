@@ -1,1 +1,0 @@
-- **KQL's `percentile` and `any` with no name make the column that Kusto does** ([#5243](https://github.com/opentidehq/opentide/issues/5243)). `percentile(n, real(5))` is `percentile_n_5`, `percentile(n, 0x32)` is `percentile_n_50` and `any(i + 1)` is `any_`. Each had another name, so a later `where` on that column read nothing. The percentile of an `int` is a `long`.

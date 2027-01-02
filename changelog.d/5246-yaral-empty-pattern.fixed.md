@@ -1,1 +1,0 @@
-- **A YARA-L query with `re.capture` or `re.capture_all` of an empty pattern is explained** ([#5246](https://github.com/opentidehq/opentide/issues/5246)). `opentide explain query` gave the whole query to Google Security Operations as one step it doesn't know. It leaves only that call to it now.

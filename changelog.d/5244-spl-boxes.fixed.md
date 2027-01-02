@@ -1,1 +1,0 @@
-- **`opentide explain query` asks about each SPL part it cannot translate by itself** ([#5244](https://github.com/opentidehq/opentide/issues/5244)). Two `IN` lists that need the tenant, such as `tag::a IN (x) NOT tag::b IN (x)`, were one question, so the translation found nothing.

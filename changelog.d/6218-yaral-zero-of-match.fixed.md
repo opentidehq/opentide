@@ -1,1 +1,0 @@
-- **`opentide explain query` drops the zero value of a YARA-L `match` variable that is only compared with a function** ([#6218](https://github.com/opentidehq/opentide/issues/6218)), as in `$x = math.abs(..) or ..`. Only one that is assigned to a function keeps it.

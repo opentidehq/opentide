@@ -1,1 +1,0 @@
-- **ES|QL's `ROUND_TO` and `COPY_SIGN` of whole numbers are whole numbers, and `URL_DECODE` keeps a list** ([#5242](https://github.com/opentidehq/opentide/issues/5242)). `ROUND_TO(5, 1, 3) / 2` is `1` in Elasticsearch, not `1.5`, and `URL_DECODE` of two values is two values, which equal no single text.

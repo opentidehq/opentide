@@ -1,1 +1,0 @@
-- **A missing text of a KQL join's right side is empty, not null** ([#5964](https://github.com/opentidehq/opentide/issues/5964)). After an `inner` or `innerunique` join, a condition such as `ProcessCommandLine1 == ""` left out the events that have no command line. They are kept now, as in Kusto, in `opentide explain query` and everything that reads the same translation.

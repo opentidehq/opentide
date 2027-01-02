@@ -1,3 +1,0 @@
-- **CQL's `round()` and its `math:` functions of one number give what their pages say** ([#5245](https://github.com/opentidehq/opentide/issues/5245)). They are proved to, and these answers change:
-  - Where the field is a number and the function gives none for it (the square root of a negative number, a result past what 64 bits or a double hold), the answer is asked of the platform, where it was no value: no page says what the vendor gives then.
-  - A `how` of `round()` that is none of the page's words (`round`, `floor`, `ceil`), or is a parameter's value, is asked of the platform.

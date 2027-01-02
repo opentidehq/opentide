@@ -1,1 +1,0 @@
-- **`opentide validate` never fails with every check passed** ([#4597](https://github.com/opentidehq/opentide/issues/4597)). An error under a code no check lists, such as a compiler plugin's own, or one another check would own under `--check`, now fails the `schema` check when it ran, else the one that did.

@@ -1,1 +1,0 @@
-- **`opentide explain query` no longer reads SPL's `savedsearch`, `savedsplunk` and `tag::x` as fields** ([#5244](https://github.com/opentidehq/opentide/issues/5244)). Splunk takes them for the name of a saved search or of a tag, so `tag::host=web` compared a field that no event has. Such a term is now asked of Splunk.

@@ -1,6 +1,0 @@
-- **`opentide explain query` computes SPL's `+` and `%` as Splunk does** ([#5244](https://github.com/opentidehq/opentide/issues/5244)). Measured on Splunk Enterprise 10.6.1:
-  - `k+"a"` puts the two together where `k` is a number that an earlier `eval` stored, or `_time`; it gave nothing.
-  - `a%b` gives nothing where `b` is below zero, as in `7%-2`; it gave `-1`.
-  - `n+z+"a"` gives nothing where `n+z` is a number; it gave `15a`.
-  - `_time+n` puts the two together where `n` is a text; it gave nothing.
-  - Up to 14 fields joined by `+` are computed; from 8 on they were left out as too large.

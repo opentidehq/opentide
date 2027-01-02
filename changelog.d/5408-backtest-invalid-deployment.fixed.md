@@ -1,1 +1,0 @@
-- **`backtest` fails on an invalid `deployment.toml`** ([#5408](https://github.com/opentidehq/opentide/issues/5408)). It exited `0` having measured nothing, with every block unrouted, so a CI gate passed. It exits `2` and names the file. Since 1.4.0.

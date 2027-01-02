@@ -1,1 +1,0 @@
-- **`opentide explain query` no longer reads an SPL macro as an empty `IN` list** ([#5531](https://github.com/opentidehq/opentide/issues/5531)). `mvmap` reads each value of a name in single quotes. A wildcard field beside a subsearch, or a later `multisearch`, keeps the translation.

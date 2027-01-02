@@ -1,1 +1,0 @@
-- **ES|QL's `GROK` gives no column where a text is no number of its type** ([#6167](https://github.com/opentidehq/opentide/issues/6167)). `GROK s "%{WORD:a} %{WORD:n:int}"` over `b q` kept `a` and left out `n` alone. Elasticsearch leaves out every column of the pattern for that row, and so does opentide now. `:int` also takes `5.0` and `1e3` for no number.

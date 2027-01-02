@@ -1,1 +1,0 @@
-- **After a KQL `join kind=anti`, a column of the right table is an unknown column** ([#5969](https://github.com/opentidehq/opentide/issues/5969)). Such a join keeps only the left table's columns, as `leftanti` does, but `opentide validate` and the editor accepted the right table's names, which Kusto refuses.

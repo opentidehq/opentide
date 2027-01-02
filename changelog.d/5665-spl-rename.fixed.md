@@ -1,1 +1,0 @@
-- **`opentide explain query` no longer guesses at a Splunk `rename` whose pairs meet** ([#5665](https://github.com/opentidehq/opentide/issues/5665)). `rename b as c, a as b` can leave only `c`, with the value of `a`: which pair goes first depends on the names, and on which columns have a value. Where the search doesn't say which, the answer is said to be unknown.

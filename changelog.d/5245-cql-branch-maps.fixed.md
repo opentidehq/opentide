@@ -1,1 +1,0 @@
-- **A CQL `case` or `match` whose branches compute values reads each event once.** Where every branch is filters and then assignments, and a filter takes a named group, a value is computed after the first assignment or a field is assigned twice, the module has a chain of `map`s in place of a `union` of one plan for each branch. The events and their fields are the same.

@@ -1,1 +1,0 @@
-- **An empty `--strategy` is refused** ([#5348](https://github.com/opentidehq/opentide/issues/5348)). `deploy --strategy ""` or `","`, as an unset CI variable gives, deployed nothing and passed. It is now the missing-flag usage error, exit 2, and so is `validate query --live --strategy ""`. Since 1.0.0.

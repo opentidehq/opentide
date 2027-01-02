@@ -1,1 +1,0 @@
-- **SPL's `multisearch` of three searches or more keeps a copy of `_time` a time** ([#6223](https://github.com/opentidehq/opentide/issues/6223)). A comparison of it with a number was false, and `t-1` took no second from it. So does an `append` of two searches, where one is closed by `table` and has `_indextime`.

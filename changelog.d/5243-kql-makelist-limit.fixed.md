@@ -1,1 +1,0 @@
-- **KQL's older `makelist` and `makeset` hold 128 values** ([#5243](https://github.com/opentidehq/opentide/issues/5243)). Without a limit of their own they were read as `make_list` and `make_set`, which hold 1,048,576, so a rule that counts what a list holds could reach a number that Kusto never does.

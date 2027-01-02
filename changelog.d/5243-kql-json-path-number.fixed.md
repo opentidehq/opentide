@@ -1,1 +1,0 @@
-- **A KQL `extract_json` path with a signed index stays with Kusto** ([#5243](https://github.com/opentidehq/opentide/issues/5243)). `$.a[+5]` was read as element 5 where Kusto's path grammar has digits alone in the brackets; the call is now left to the tenant, as `$.a[-1]` already was.

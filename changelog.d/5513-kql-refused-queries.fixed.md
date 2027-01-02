@@ -1,1 +1,0 @@
-- **`validate` reports KQL that Microsoft refuses** ([#5513](https://github.com/opentidehq/opentide/issues/5513)): `T | join union A, B on x`, which needs parentheses (`join (union A, B) on x`), and rarer forms such as `project-away *1d`, `union kind*`, `mv-expand hint.x=1 a` and `render timechart with (title=-1)`. Such a rule passed here and fails at Microsoft.

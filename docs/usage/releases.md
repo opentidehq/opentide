@@ -7,6 +7,78 @@ description: Public package versions of opentide on PyPI.
 
 Every version of the [`opentide`](https://pypi.org/project/opentide/) package, newest first. Each opens with what it does for you, then the steps to take after upgrading, then what changed, under the same headings every time: Breaking, Added, Changed, Deprecated, Removed, Fixed and Security. Pin a version in CI. [`CHANGELOG.md`](https://github.com/opentidehq/opentide/blob/development/CHANGELOG.md) records every change in full; GitHub Releases are tagged `v*` and publish to PyPI.
 
+## 1.6.0 — 3 January 2027
+
+Exclusions with an owner and an end date, on thirteen platforms. `opentide explain query` says what a query really does.
+
+**Install**
+
+```bash
+pip install opentide==1.6.0
+export OPENTIDE_REPO_ROOT=/path/to/detection-repo
+opentide validate --strict
+```
+
+**Upgrade**
+
+- If a Sentinel or Defender rule has `exclusions`, rewrite them: `opentide migrate --exclusions-owner <team> --exclusions-expire-in <n>d --apply`. Each entry needs a `name` and an `owner`, and an `expires` date when it names a tenant ([#4451](https://github.com/opentidehq/opentide/issues/4451)). The next deploy updates each rule that has an exclusion.
+- Run `opentide validate --check configuration` and fix each `unknown_key`. A key that opentide does not know in a `platforms/<id>.toml` now stops every command that reads the file ([#5167](https://github.com/opentidehq/opentide/issues/5167)). Remove `identifier`, `subschema` and `flags` from an old file's `[platform]`. For a deployer plugin, move the tenant's own keys into `[tenants.setup]`.
+- Run `opentide validate` and fix the queries it now refuses. Exabeam and Splunk searches that the platform refuses used to pass.
+- Run `opentide setup ci <github|gitlab|azure> --yes`, so that the pipeline commits `.opentide/states/exclusions/` ([#4453](https://github.com/opentidehq/opentide/issues/4453)) and runs the live check for HarfangLab ([#4608](https://github.com/opentidehq/opentide/issues/4608)).
+- If you share rules with `opentide share`, run `opentide share push` once without `--changed`, to replace the events that carry a tenant's exclusions ([#4466](https://github.com/opentidehq/opentide/issues/4466)).
+- If you use the Rust SDK and build an `analysis::Diagnostic`, set `undeclared` (`None` for none) ([#4704](https://github.com/opentidehq/opentide/issues/4704)).
+
+**Breaking**
+
+- **Sentinel and Defender exclusions need a `name` and an `owner`**, and an `expires` when they name a tenant ([#4451](https://github.com/opentidehq/opentide/issues/4451)). `query` and `tenant` are no longer read: write `raw` and `tenants`. `opentide validate` and deploy refuse the old form.
+- **An Exabeam query that its specification refuses is an error** ([#5217](https://github.com/opentidehq/opentide/issues/5217)). An operator where a value belongs, a comma with nothing after it and the like used to pass.
+- **Rust: `analysis::Diagnostic` has an `undeclared` field** ([#4704](https://github.com/opentidehq/opentide/issues/4704)). Code that builds the struct sets it to `None`.
+
+**Added**
+
+- **One shape for exclusions, on every platform but Bitdefender** ([#4451](https://github.com/opentidehq/opentide/issues/4451)). An entry has a name, a reason, an owner and an end date, and says what it leaves out with `match` conditions or the platform's own query text.
+- **Exclusions shared by several rules live in `exclusions.toml`** ([#4454](https://github.com/opentidehq/opentide/issues/4454)). An entry targets rules by id or by flag, on the tenants and platforms you name.
+- **An exclusion that could make a rule alert more is refused** ([#4740](https://github.com/opentidehq/opentide/issues/4740)). `opentide validate` and the editor say which rules take one, on which fields, and why.
+- **`opentide exclusions list` and `explain` show what applies** ([#4456](https://github.com/opentidehq/opentide/issues/4456)): per tenant, until when, and the query that deploy sends.
+- **`opentide exclusions hygiene` keeps them current** ([#4457](https://github.com/opentidehq/opentide/issues/4457)). The nightly job takes expired exclusions off the tenants, and lists those that removed no alert ([#4467](https://github.com/opentidehq/opentide/issues/4467)).
+- **`opentide backtest --exclusions` counts the alerts that each exclusion removed** ([#4467](https://github.com/opentidehq/opentide/issues/4467)).
+- **Drift reports an expired exclusion that is still on a tenant** ([#4458](https://github.com/opentidehq/opentide/issues/4458)).
+- **`opentide explain query` says what a query or a rule really does** ([#4524](https://github.com/opentidehq/opentide/issues/4524)): the limits and defaults that the platform adds, what counts as one alert, and what the vendor does not document. It reads fourteen query languages and contacts no tenant.
+- **`opentide validate query --live` checks HarfangLab Sigma rules on the tenant** ([#4608](https://github.com/opentidehq/opentide/issues/4608)), and stores nothing.
+- **`opentide validate` finds more Splunk searches that Splunk refuses** ([#5109](https://github.com/opentidehq/opentide/issues/5109)): wrong command arguments, and type errors in `eval` and `where`.
+- **Queries and YAML in messages are syntax highlighted** ([#4888](https://github.com/opentidehq/opentide/issues/4888)).
+
+**Changed**
+
+- **A shared rule no longer carries a tenant's exclusions** ([#4466](https://github.com/opentidehq/opentide/issues/4466)).
+- **A delete that deployment state cannot decide fails instead of being sent** ([#4756](https://github.com/opentidehq/opentide/issues/4756)). The message names the file to repair.
+- **A Sentinel table that looks misspelt is a warning until you declare your tables** ([#5200](https://github.com/opentidehq/opentide/issues/5200)).
+- **`opentide validate` is faster and takes less memory** ([#4806](https://github.com/opentidehq/opentide/issues/4806)), and the editor shows its first findings sooner ([#5057](https://github.com/opentidehq/opentide/issues/5057)).
+
+**Fixed**
+
+- **A deploy no longer creates a rule twice** when a tenant's list cannot be read in full, and no longer deletes a rule that another workspace of the repository deploys.
+- **An error in a tenant's answer is never read as "the rule is gone"**, on SentinelOne, CrowdStrike and the others.
+- **Valid Splunk, KQL, ES|QL, CQL and Exabeam queries are no longer refused**, and more queries that the platform refuses fail `opentide validate`.
+- **Sysdig pull requests leave each other's rules alone** when one renames a rule or closes.
+- **Datadog deploys no longer take over or duplicate a rule** after a create with no clear answer.
+- **The first deploy to several tenants no longer fails one of them at random.**
+- **The editor follows linked folders and the folders that `paths.toml` moves.**
+
+**Security**
+
+- **Log lines can no longer send escape sequences to your terminal** ([#4888](https://github.com/opentidehq/opentide/issues/4888)).
+
+See the [CHANGELOG](https://github.com/opentidehq/opentide/blob/development/CHANGELOG.md#160--2027-01-03) for every change.
+
+**Links**
+
+- [PyPI](https://pypi.org/project/opentide/1.6.0/)
+- [crates.io](https://crates.io/crates/opentide/1.6.0)
+- [npm](https://www.npmjs.com/package/@opentide/opentide/v/1.6.0)
+- [GitHub Release](https://github.com/opentidehq/opentide/releases/tag/v1.6.0)
+- [CHANGELOG](https://github.com/opentidehq/opentide/blob/development/CHANGELOG.md)
+
 ## 1.5.2 — 25 December 2026
 
 Two rare deploy fixes: a CrowdStrike pull request no longer deletes production's rule to make another, and a disabled Sysdig rule no longer keeps running after a pull request renames it.

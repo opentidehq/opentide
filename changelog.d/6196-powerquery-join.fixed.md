@@ -1,1 +1,0 @@
-- **A PowerQuery `join` that SentinelOne refuses is no longer translated** ([#6196](https://github.com/opentidehq/opentide/issues/6196)). Two columns of one query linked to the same column of another (`on a.t = b.u, a.t = b.t`), and a query `a` with the columns `x` and `a.x`, gave a plan that lost rows or a column. Each is now one unknown.

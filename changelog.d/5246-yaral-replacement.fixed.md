@@ -1,1 +1,0 @@
-- **`re.replace` with an escape that Google's page does not define is left to Google Security Operations** ([#5246](https://github.com/opentidehq/opentide/issues/5246)). `opentide explain query` dropped the backslash of such an escape in the replacement, as `\.`, and put an empty text for a group that the pattern does not have. It says now that only the platform knows the answer.

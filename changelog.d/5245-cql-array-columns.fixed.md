@@ -1,1 +1,0 @@
-- **CQL: an array and a field of one name are two.** `splitString(field=m, by=",", as=m) | m=*` keeps the field `m` beside `m[0]`, `m[1]`, where `opentide explain query` read it as gone. A field of an array's name can also be set, renamed and dropped. ([#5245](https://github.com/opentidehq/opentide/issues/5245))

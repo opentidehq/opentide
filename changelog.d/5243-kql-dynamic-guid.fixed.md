@@ -1,1 +1,0 @@
-- **An explained KQL query reads a dynamic value beside a guid as a guid** ([#5243](https://github.com/opentidehq/opentide/issues/5243)). `d == g` with a dynamic on the left, and `g in (dynamic("…"))`, did not match a guid written in capitals.

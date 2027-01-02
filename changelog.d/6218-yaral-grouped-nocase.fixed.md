@@ -1,1 +1,0 @@
-- **`opentide explain query` keeps `nocase` beside a grouped field of a YARA-L search** ([#6218](https://github.com/opentidehq/opentide/issues/6218)). `hostname = /^[@-_]$/ nocase` finds `a`: the range has the letters `A` to `Z`, and the module compared them exactly.

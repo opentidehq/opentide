@@ -1,1 +1,0 @@
-- **`opentide explain query` orders EQL events by `@timestamp` where the request names it as the field that breaks ties** ([#5241](https://github.com/opentidehq/opentide/issues/5241)). With `timestamp_field` another field and `tiebreaker_field` `@timestamp`, events of one time stood in no order before.

@@ -1,1 +1,0 @@
-- **`opentide explain query` reads a `parse` whose last `*` has only texts after it as Kusto does** ([#5243](https://github.com/opentidehq/opentide/issues/5243)). `parse s with x "a" * "b"` of `1a2b3` gives `x` the value `1`, and `parse-where` keeps the row. The module asked that the text end at the `b`, so it gave "" and dropped the row.

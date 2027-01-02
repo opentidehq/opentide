@@ -34,7 +34,7 @@ The document holds the whole tree. This sample is illustrative, not captured out
 ```json illustrative
 {
   "program": "opentide",
-  "version": "1.5.2",
+  "version": "1.6.0",
   "global_options": [
     {
       "name": "repo",

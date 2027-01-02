@@ -1,2 +1,0 @@
-- **An explained YARA-L query keeps the letter case of an enum in every `=`, `!=` and `in`** ([#5246](https://github.com/opentidehq/opentide/issues/5246)). `nocase`, and the setting of a search, were applied to an enum beside a regular expression, a list, another field, or a text that is none of its values.
-- **An explained YARA-L query ignores case in a range of a regular expression** ([#5246](https://github.com/opentidehq/opentide/issues/5246)). `nocase`, and the setting of a search, were left out where only a range has letters, as in ``/[@-`]/``.
