@@ -37,8 +37,8 @@ use super::super::super::flow::bridge::{lemma_fit_sees, lemma_worth_there};
 use super::super::super::flow::chain::lemma_behind_closed;
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::{
-    May, Shape, Stage, an_order, asked, behind, event_of, fit, flows, lemma_kept_sits, sits,
-    text_files, worth_there,
+    May, Shape, Stage, all_alike, an_order, arranged, asked, behind, event_of, events, fit, flows,
+    in_turn, lemma_kept_sits, sits, text_files, worth_there,
 };
 #[cfg(verus_keep_ghost)]
 use super::super::super::keyed_all::{keys_all, param};
@@ -56,6 +56,8 @@ use super::super::super::meaning::{Asked, Layout, args_of, argument, field};
 use super::super::super::names::texts_of;
 #[cfg(verus_keep_ghost)]
 use super::super::super::seen::{lemma_field_seen, one_string};
+#[cfg(verus_keep_ghost)]
+use super::super::super::stages::in_any_order;
 #[cfg(verus_keep_ghost)]
 use super::super::super::stages::joins::{Include, Lookup, Mode, match_rows};
 #[cfg(verus_keep_ghost)]
@@ -90,6 +92,8 @@ use crate::told::rows::within;
 use crate::told::{gives, worth};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Scope, Table};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::{Tuple, is_order};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
@@ -159,6 +163,168 @@ pub open spec fn filtering(
         include: Include::Only(none),
         nrows: match_rows(),
         strict: strict,
+    }
+}
+
+/// Each event as often as its number says, and none for nought.
+pub open spec fn copied(
+    times: spec_fn(Ground, super::super::super::stages::Event) -> nat,
+) -> Stage {
+    |
+        g: Ground,
+        before: super::super::super::stages::Events,
+        after: super::super::super::stages::Events,
+    |
+        super::super::super::stages::joins::each_makes(
+            before,
+            |e: super::super::super::stages::Event, made: super::super::super::stages::Events|
+                made =~= Seq::new(times(g, e), |k: int| e),
+            after,
+        )
+}
+
+/// What holds of a row in each part holds of the rows of the parts one after another, and
+/// what each row of a part says is what the part says, as often.
+proof fn lemma_parts(
+    parts: Seq<Table>,
+    rows: Table,
+    holds: spec_fn(Record) -> bool,
+    of: spec_fn(Record) -> super::super::super::stages::Event,
+    made: Seq<super::super::super::stages::Events>,
+)
+    requires
+        parts.len() == rows.len(),
+        made.len() == rows.len(),
+        forall|i: int| 0 <= i < rows.len() ==> holds(#[trigger] rows[i].row),
+        forall|i: int, k: int|
+            0 <= i < parts.len() && 0 <= k < parts[i].len() ==> (#[trigger] parts[i][k]).row
+                == rows[i].row,
+        forall|i: int|
+            0 <= i < rows.len() ==> #[trigger] made[i] =~= Seq::new(
+                parts[i].len(),
+                |k: int| of(rows[i].row),
+            ),
+    ensures
+        forall|j: int|
+            0 <= j < parts.flatten().len() ==> holds((#[trigger] parts.flatten()[j]).row),
+        made.flatten() =~= parts.flatten().map_values(|t: Tuple| of(t.row)),
+    decreases parts.len(),
+{
+    if parts.len() > 0 {
+        let rest = parts.drop_first();
+        let more = rows.drop_first();
+        let others = made.drop_first();
+        assert forall|i: int| 0 <= i < more.len() implies holds(#[trigger] more[i].row) by {
+            assert(more[i] == rows[i + 1]);
+        }
+        assert forall|i: int, k: int| 0 <= i < rest.len() && 0 <= k < rest[i].len() implies (
+        #[trigger] rest[i][k]).row == more[i].row by {
+            assert(rest[i] == parts[i + 1]);
+            assert(parts[i + 1][k].row == rows[i + 1].row);
+        }
+        assert forall|i: int| 0 <= i < more.len() implies #[trigger] others[i] =~= Seq::new(
+            rest[i].len(),
+            |k: int| of(more[i].row),
+        ) by {
+            assert(others[i] == made[i + 1]);
+        }
+        lemma_parts(rest, more, holds, of, others);
+        let first = parts[0];
+        assert(parts.flatten() == first + rest.flatten());
+        assert(made.flatten() == made[0] + others.flatten());
+        assert forall|j: int| 0 <= j < parts.flatten().len() implies holds(
+            (#[trigger] parts.flatten()[j]).row,
+        ) by {
+            if j < first.len() {
+                assert(parts.flatten()[j] == parts[0][j]);
+                assert(holds(rows[0].row));
+            } else {
+                assert(parts.flatten()[j] == rest.flatten()[j - first.len()]);
+            }
+        }
+        assert(made[0] =~= first.map_values(|t: Tuple| of(t.row))) by {
+            assert forall|k: int| 0 <= k < first.len() implies #[trigger] made[0][k] == of(
+                first[k].row,
+            ) by {
+                assert(parts[0][k].row == rows[0].row);
+            }
+        }
+    }
+}
+
+/// The rows of a table that has each row of a flow as often as a number says are a flow of
+/// its copies, where any order will do.
+proof fn lemma_copies_sit(
+    g: Ground,
+    s: Shape,
+    may: May,
+    rows: Table,
+    parts: Seq<Table>,
+    times: spec_fn(Ground, super::super::super::stages::Event) -> nat,
+)
+    requires
+        sits(g, s, may, rows),
+        forall|g: Ground, a: Record, b: Record| #[trigger] (s.by)(g, a, b),
+        parts.len() == rows.len(),
+        forall|i: int, k: int|
+            0 <= i < parts.len() && 0 <= k < parts[i].len() ==> (#[trigger] parts[i][k]).row
+                == rows[i].row,
+        forall|i: int|
+            0 <= i < rows.len() ==> (#[trigger] parts[i]).len() == times(
+                g,
+                event_of(g, s.query, s.cols, rows[i].row),
+            ),
+    ensures
+        sits(g, s, behind(may, copied(times)), parts.flatten()),
+{
+    let out = parts.flatten();
+    let of = |row: Record| event_of(g, s.query, s.cols, row);
+    let holds = |row: Record| fit(g, s, row);
+    let made = Seq::new(rows.len(), |i: int| Seq::new(parts[i].len(), |k: int| of(rows[i].row)));
+    assert forall|i: int| 0 <= i < rows.len() implies holds(#[trigger] rows[i].row) by {
+        assert(fit(g, s, rows[i].row));
+    }
+    lemma_parts(parts, rows, holds, of, made);
+    assert forall|i: int| 0 <= i < out.len() implies fit(g, s, (#[trigger] out[i]).row) by {
+        assert(holds(out[i].row));
+    }
+    let straight = Seq::new(out.len(), |i: int| i);
+    assert(is_order(straight, out.len()));
+    assert(in_turn(g, s.by, out, straight));
+    let first = Seq::new(rows.len(), |i: int| i);
+    assert(is_order(first, rows.len()));
+    assert(in_turn(g, s.by, rows, first));
+    let before = arranged(events(g, s, rows), first);
+    assert(may(g, before));
+    assert(before =~= events(g, s, rows));
+    assert(made.flatten() =~= events(g, s, out));
+    assert forall|order: Seq<int>| #[trigger] in_turn(g, s.by, out, order) implies behind(
+        may,
+        copied(times),
+    )(g, arranged(events(g, s, out), order)) by {
+        let after = arranged(events(g, s, out), order);
+        let makes = |
+            e: super::super::super::stages::Event,
+            made: super::super::super::stages::Events,
+        |
+            made =~= Seq::new(times(g, e), |k: int| e);
+        assert forall|i: int| 0 <= i < before.len() implies makes(
+            before[i],
+            #[trigger] made[i],
+        ) by {
+            assert(before[i] == of(rows[i].row));
+            assert(parts[i].len() == times(g, of(rows[i].row)));
+        }
+        assert(is_order(order, made.flatten().len()));
+        assert(in_any_order(made.flatten(), after));
+        assert(super::super::super::stages::joins::each_makes(before, makes, after));
+        assert(copied(times)(g, before, after));
+        assert(all_alike(after, after)) by {
+            assert forall|i: int| 0 <= i < after.len() implies crate::cql::flow::alike(
+                #[trigger] after[i],
+                after[i],
+            ) by {}
+        }
     }
 }
 

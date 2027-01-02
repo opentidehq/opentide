@@ -14,6 +14,8 @@ use opentide_semantics::records::{lemma_texts, lemma_texts_go_on};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::Case as Folding;
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::set_lib::{lemma_int_range, lemma_len_subset, set_int_range};
 
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::nodes::stored;
@@ -31,7 +33,7 @@ use super::stages::joins::meets_cell;
 #[cfg(verus_keep_ghost)]
 use super::stages::joins::{
     Include, Lookup, Mode, enriched, file_row, found, match_event, match_table, match_table_not,
-    preferred, prefix_length, row_meets,
+    preferred, prefix_length, row_meets, takes,
 };
 #[cfg(verus_keep_ghost)]
 use super::stages::read::columns::rows_asked;
@@ -472,6 +474,268 @@ proof fn lemma_one_filtered(q: Asked, rows: Events, t: Lookup, e: Event, found_o
         }
         assert(found(q, rows, t, e, at));
         assert(at.len() == 0);
+    }
+}
+
+/// Of the rows that are met, one that `match()` prefers to none: the last by exact values,
+/// the narrowest subnet, the first pattern.
+proof fn lemma_best(t: Lookup, rows: Events, meets: spec_fn(int) -> bool) -> (best: int)
+    requires
+        exists|j: int| 0 <= j < rows.len() && #[trigger] meets(j),
+    ensures
+        0 <= best < rows.len(),
+        meets(best),
+        forall|j: int| 0 <= j < rows.len() && #[trigger] meets(j) ==> !preferred(t, rows, j, best),
+{
+    let column = t.columns[0];
+    let narrow = |j: int| prefix_length(rows[j](column));
+    let pattern = |j: int| text_of(rows[j](column));
+    let best = match t.mode {
+        Mode::Exact => lemma_last_meeting(meets, rows.len()),
+        Mode::Cidr => lemma_narrowest(meets, narrow, rows.len()),
+        Mode::Glob => lemma_first_text(meets, pattern, rows.len()),
+    };
+    assert forall|j: int| 0 <= j < rows.len() && #[trigger] meets(j) implies !preferred(
+        t,
+        rows,
+        j,
+        best,
+    ) by {
+        if t.mode is Exact {
+            if j > best {
+                assert(!meets(j));
+            }
+        } else if t.mode is Cidr {
+            assert(narrow(j) <= narrow(best));
+        } else {
+            assert(!(texts(pattern(j), pattern(best)) is Before));
+        }
+    }
+    best
+}
+
+/// The best of the rows that are left, after as many as one fewer than are taken, is
+/// taken with them.
+proof fn lemma_one_more(
+    less: Seq<int>,
+    n: nat,
+    meets: spec_fn(int) -> bool,
+    better: spec_fn(int, int) -> bool,
+    most: nat,
+    best: int,
+)
+    requires
+        most > 0,
+        takes(less, n, meets, better, (most - 1) as nat),
+        less.len() == most - 1,
+        0 <= best < n,
+        meets(best),
+        !less.contains(best),
+        forall|j: int|
+            0 <= j < n && #[trigger] meets(j) && !less.contains(j) ==> !#[trigger] better(j, best),
+    ensures
+        takes(less.push(best), n, meets, better, most),
+{
+    let at = less.push(best);
+    assert forall|j: int| less.contains(j) || j == best implies #[trigger] at.contains(j) by {
+        if less.contains(j) {
+            let i = choose|i: int| 0 <= i < less.len() && less[i] == j;
+            assert(at[i] == j);
+        } else {
+            assert(at[less.len() as int] == j);
+        }
+    }
+    assert forall|i: int, j: int|
+        0 <= i < at.len() && 0 <= j < n && meets(j) && !at.contains(j) implies !#[trigger] better(
+        j,
+        at[i],
+    ) by {
+        assert(!less.contains(j));
+        if i < less.len() {
+            assert(at[i] == less[i]);
+        }
+    }
+    assert forall|i: int, j: int| 0 <= i < j < at.len() implies #[trigger] at[i]
+        != #[trigger] at[j] by {
+        assert(at[i] == less[i]);
+        if j == less.len() {
+            assert(less.contains(less[i]));
+        } else {
+            assert(at[j] == less[j]);
+        }
+    }
+}
+
+/// The rows an event is matched with, of any `nrows`: there are such, as many as are met
+/// and `nrows` at most.
+proof fn lemma_rows_taken(t: Lookup, rows: Events, meets: spec_fn(int) -> bool, most: nat) -> (at:
+    Seq<int>)
+    ensures
+        takes(at, rows.len(), meets, |j: int, i: int| preferred(t, rows, j, i), most),
+    decreases most,
+{
+    if most == 0 {
+        return Seq::empty();
+    }
+    let better = |j: int, i: int| preferred(t, rows, j, i);
+    let less = lemma_rows_taken(t, rows, meets, (most - 1) as nat);
+    let left = |j: int| meets(j) && !less.contains(j);
+    if exists|j: int| 0 <= j < rows.len() && #[trigger] left(j) {
+        let best = lemma_best(t, rows, left);
+        // Where a row was left, the ones before were as many as could be.
+        assert(less.len() == most - 1) by {
+            let some = choose|j: int| 0 <= j < rows.len() && #[trigger] left(j);
+            assert(meets(some) && !less.contains(some));
+        }
+        assert forall|j: int|
+            0 <= j < rows.len() && #[trigger] meets(j) && !less.contains(
+                j,
+            ) implies !#[trigger] better(j, best) by {
+            assert(left(j));
+        }
+        lemma_one_more(less, rows.len(), meets, better, most, best);
+        less.push(best)
+    } else {
+        assert forall|j: int| 0 <= j < rows.len() && #[trigger] meets(j) implies less.contains(
+            j,
+        ) by {
+            assert(!left(j));
+        }
+        less
+    }
+}
+
+/// With an empty `include` an event comes once for each row it is matched with, of any
+/// `nrows`: where none is, once without `strict`, and else not at all.
+pub proof fn lemma_copies(q: Asked, rows: Events, t: Lookup, e: Event) -> (at: Seq<int>)
+    requires
+        t.include matches Include::Only(names) && names.len() == 0,
+    ensures
+        takes(
+            at,
+            rows.len(),
+            |j: int| row_meets(q, t, e, rows[j]),
+            |j: int, i: int| preferred(t, rows, j, i),
+            t.nrows,
+        ),
+        match_event(
+            q,
+            rows,
+            t,
+            e,
+            if at.len() > 0 {
+                Seq::new(at.len(), |i: int| e)
+            } else if t.strict {
+                Seq::empty()
+            } else {
+                seq![e]
+            },
+        ),
+{
+    let meets = |j: int| row_meets(q, t, e, rows[j]);
+    let at = lemma_rows_taken(t, rows, meets, t.nrows);
+    assert(found(q, rows, t, e, at));
+    if at.len() > 0 {
+        let made = at.map_values(|j: int| enriched(e, rows[j], t));
+        assert forall|i: int| 0 <= i < at.len() implies #[trigger] made[i] == e by {
+            lemma_nothing_added(e, rows[at[i]], t);
+        }
+        assert(made =~= Seq::new(at.len(), |i: int| e));
+    }
+    at
+}
+
+/// The numbers of the rows that are met.
+pub open spec fn met_rows(n: nat, meets: spec_fn(int) -> bool) -> Set<int> {
+    set_int_range(0, n as int).filter(meets)
+}
+
+/// How often an event comes with an empty `include`: once for each row that is met and
+/// `nrows` at most, and once without `strict` where none is.
+pub open spec fn times_taken(q: Asked, rows: Events, t: Lookup, e: Event) -> nat {
+    let met = met_rows(rows.len(), |j: int| row_meets(q, t, e, rows[j])).len();
+    let taken = if met < t.nrows {
+        met
+    } else {
+        t.nrows
+    };
+    if taken == 0 && !t.strict {
+        1
+    } else {
+        taken
+    }
+}
+
+/// As many are taken as are met, and `most` at most.
+proof fn lemma_taken_len(
+    at: Seq<int>,
+    n: nat,
+    meets: spec_fn(int) -> bool,
+    better: spec_fn(int, int) -> bool,
+    most: nat,
+)
+    requires
+        takes(at, n, meets, better, most),
+    ensures
+        at.len() == if met_rows(n, meets).len() < most {
+            met_rows(n, meets).len()
+        } else {
+            most
+        },
+{
+    let met = met_rows(n, meets);
+    lemma_int_range(0, n as int);
+    assert(at.no_duplicates()) by {
+        assert forall|i: int, j: int| 0 <= i < at.len() && 0 <= j < at.len() && i != j implies at[i]
+            != at[j] by {
+            if i < j {
+                assert(at[i] != at[j]);
+            } else {
+                assert(at[j] != at[i]);
+            }
+        }
+    }
+    at.unique_seq_to_set();
+    assert(at.to_set().subset_of(met)) by {
+        assert forall|j: int|
+            #![trigger met.contains(j)]
+            at.to_set().contains(j) implies met.contains(j) by {
+            let i = choose|i: int| 0 <= i < at.len() && at[i] == j;
+            assert(0 <= at[i] < n && meets(at[i]));
+        }
+    }
+    lemma_len_subset(at.to_set(), met);
+    if at.len() < most {
+        assert(met.subset_of(at.to_set())) by {
+            assert forall|j: int|
+                #![trigger met.contains(j)]
+                met.contains(j) implies at.to_set().contains(j) by {
+                assert(0 <= j < n && meets(j));
+                assert(at.contains(j));
+            }
+        }
+        lemma_len_subset(met, at.to_set());
+    }
+}
+
+/// With an empty `include`, `match()` of any `nrows` makes of an event that many copies.
+pub proof fn lemma_copies_counted(q: Asked, rows: Events, t: Lookup, e: Event)
+    requires
+        t.include matches Include::Only(names) && names.len() == 0,
+        t.nrows > 0,
+    ensures
+        match_event(q, rows, t, e, Seq::new(times_taken(q, rows, t, e), |i: int| e)),
+{
+    let at = lemma_copies(q, rows, t, e);
+    let meets = |j: int| row_meets(q, t, e, rows[j]);
+    lemma_taken_len(at, rows.len(), meets, |j: int, i: int| preferred(t, rows, j, i), t.nrows);
+    let made = Seq::new(times_taken(q, rows, t, e), |i: int| e);
+    if at.len() > 0 {
+        assert(made =~= Seq::new(at.len(), |i: int| e));
+    } else if t.strict {
+        assert(made =~= Seq::<Event>::empty());
+    } else {
+        assert(made =~= seq![e]);
     }
 }
 
