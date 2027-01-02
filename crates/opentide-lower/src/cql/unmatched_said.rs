@@ -483,8 +483,7 @@ proof fn lemma_best(t: Lookup, rows: Events, meets: spec_fn(int) -> bool) -> (be
     ensures
         0 <= best < rows.len(),
         meets(best),
-        forall|j: int|
-            0 <= j < rows.len() && #[trigger] meets(j) ==> !preferred(t, rows, j, best),
+        forall|j: int| 0 <= j < rows.len() && #[trigger] meets(j) ==> !preferred(t, rows, j, best),
 {
     let column = t.columns[0];
     let narrow = |j: int| prefix_length(rows[j](column));
@@ -587,10 +586,9 @@ proof fn lemma_rows_taken(t: Lookup, rows: Events, meets: spec_fn(int) -> bool, 
             assert(meets(some) && !less.contains(some));
         }
         assert forall|j: int|
-            0 <= j < rows.len() && #[trigger] meets(j) && !less.contains(j) implies !#[trigger] better(
-            j,
-            best,
-        ) by {
+            0 <= j < rows.len() && #[trigger] meets(j) && !less.contains(
+                j,
+            ) implies !#[trigger] better(j, best) by {
             assert(left(j));
         }
         lemma_one_more(less, rows.len(), meets, better, most, best);
