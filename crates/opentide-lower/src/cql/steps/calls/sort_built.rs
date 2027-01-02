@@ -116,17 +116,17 @@ impl Lowerer<'_> {
     pub(in crate::cql) fn sorted_texts(&mut self, values: Term, order: Dir, at: ByteSpan) -> Term {
         let each_of = placed::term(&self.s, Term::field(EACH, None), at);
         proof_decl! { let ghost element = each_of; }
-        let args = vec![each_of];
-        proof_decl! { let ghost cast_args = args@; }
-        let cast_call = Term::call("cast", args);
+        let operand = vec![each_of];
+        proof_decl! { let ghost cast_args = operand@; }
+        let cast_call = Term::call("cast", operand);
         proof_decl! { let ghost casting = cast_call; }
         let cast_made = cast_call.with("to", "string");
         proof_decl! { let ghost cast_done = cast_made; }
         let string = placed::term(&self.s, cast_made, at);
         proof_decl! { let ghost text_of = string; }
-        let args = vec![string];
-        proof_decl! { let ghost lower_args = args@; }
-        let lower_call = Term::call("lower", args);
+        let text_in = vec![string];
+        proof_decl! { let ghost lower_args = text_in@; }
+        let lower_call = Term::call("lower", text_in);
         proof_decl! { let ghost lowering = lower_call; }
         let folds = self.folds();
         proof_decl! { let ghost case = folds.formal(); }
