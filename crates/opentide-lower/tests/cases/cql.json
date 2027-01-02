@@ -32751,5 +32751,221 @@
     "@timestamp": 1735689602000
    }
   ]
+ },
+ {
+  "name": "a list of functions with := names, count(), min() and max()",
+  "query": "[all := count(), least := min(n), most := max(n)]",
+  "covers": [
+   "function::count",
+   "function::min",
+   "function::max"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-fields.html",
+  "events": [
+   {
+    "fields": {
+     "u": "a",
+     "n": "2"
+    }
+   },
+   {
+    "fields": {
+     "u": "a",
+     "n": "5"
+    }
+   },
+   {
+    "fields": {
+     "u": "a",
+     "m": "1"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "all": 3,
+    "least": 2,
+    "most": 5
+   }
+  ]
+ },
+ {
+  "name": "a list of functions with := names, avg() and max()",
+  "query": "[mean := avg(n), most := max(n)]",
+  "covers": [
+   "function::avg",
+   "function::max"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-fields.html",
+  "events": [
+   {
+    "fields": {
+     "u": "a",
+     "n": "2"
+    }
+   },
+   {
+    "fields": {
+     "u": "a",
+     "n": "5"
+    }
+   },
+   {
+    "fields": {
+     "u": "a",
+     "m": "1"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "mean": 3.5,
+    "most": 5
+   }
+  ]
+ },
+ {
+  "name": "a := name may be quoted, and count() of a field takes one",
+  "query": "[seen := count(n), \"the most\" := max(n)]",
+  "covers": [
+   "function::count",
+   "function::max"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-fields.html",
+  "events": [
+   {
+    "fields": {
+     "u": "a",
+     "n": "2"
+    }
+   },
+   {
+    "fields": {
+     "u": "a",
+     "n": "5"
+    }
+   },
+   {
+    "fields": {
+     "u": "a",
+     "m": "1"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "seen": 2,
+    "the most": 5
+   }
+  ]
+ },
+ {
+  "name": "a list of one function with a := name",
+  "query": "[all := count()]",
+  "covers": [
+   "function::count"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-fields.html",
+  "events": [
+   {
+    "fields": {
+     "u": "a",
+     "n": "2"
+    }
+   },
+   {
+    "fields": {
+     "u": "a",
+     "n": "5"
+    }
+   },
+   {
+    "fields": {
+     "u": "a",
+     "m": "1"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "all": 3
+   }
+  ]
+ },
+ {
+  "name": "groupBy() of a list of functions with := names",
+  "query": "groupBy(u, function=[all := count(), most := max(n), mean := avg(n)])",
+  "covers": [
+   "function::groupBy"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-fields.html",
+  "events": [
+   {
+    "fields": {
+     "u": "a",
+     "n": "2"
+    }
+   },
+   {
+    "fields": {
+     "u": "a",
+     "n": "5"
+    }
+   },
+   {
+    "fields": {
+     "u": "a",
+     "m": "1"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "u": "a",
+    "all": 3,
+    "most": 5,
+    "mean": 3.5
+   }
+  ]
+ },
+ {
+  "name": "groupBy() of a list of one function with a := name",
+  "query": "groupBy(u, function=[most := max(n)])",
+  "covers": [
+   "function::groupBy"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-fields.html",
+  "events": [
+   {
+    "fields": {
+     "u": "a",
+     "n": "2"
+    }
+   },
+   {
+    "fields": {
+     "u": "a",
+     "n": "5"
+    }
+   },
+   {
+    "fields": {
+     "u": "a",
+     "m": "1"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "u": "a",
+    "most": 5
+   }
+  ]
  }
 ]

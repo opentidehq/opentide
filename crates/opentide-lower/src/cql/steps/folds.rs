@@ -62,12 +62,16 @@ use super::super::meaning::Layout;
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::args_of;
 #[cfg(verus_keep_ghost)]
+use super::super::meaning::argument;
+#[cfg(verus_keep_ghost)]
 use super::super::meaning::column_of;
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::field;
 use super::super::names::{Names, bare};
 #[cfg(verus_keep_ghost)]
 use super::super::stages::aggregates;
+#[cfg(verus_keep_ghost)]
+use super::super::stages::read::aggregates::field_in;
 #[cfg(verus_keep_ghost)]
 use super::super::stages::read::aggregates::{
     OneField, one_field_gives, one_field_of, one_field_read,
@@ -79,6 +83,8 @@ use super::super::stages::read::aggregates::{
 };
 #[cfg(verus_keep_ghost)]
 use super::super::stages::read::calls::{aggregate_means, is_box};
+#[cfg(verus_keep_ghost)]
+use super::super::stages::read::columns::switch;
 #[cfg(verus_keep_ghost)]
 use super::super::stages::{Asked as Stated, Events};
 use super::super::{Columns, Event, Flow, Lowerer};
@@ -276,6 +282,9 @@ pub open spec fn counts_as_read(call: Call, name: Text, of: Option<Text>) -> boo
     ensures
         r matches Some(asked) ==> asked.0@.len() > 0 && (asked.1 matches Some(of) ==> of@.len()
             > 0) && counts_as_read(*call, asked.0@, written_of(asked.1)),
+        r matches Some(asked) ==> switch(args_of(*call), "distinct"@, false) == Some(false),
+        r matches Some(asked) ==> (asked.1 matches Some(of) ==> field_in(args_of(*call), "field"@)
+            == Some(of@)) && (asked.1 is None ==> argument(args_of(*call), "field"@) is None),
 )]
 pub(in crate::cql) fn count_asked(call: &Call) -> Option<(String, Option<String>)> {
     count_written(call, false)
@@ -300,6 +309,9 @@ pub(in crate::cql) fn count_asked(call: &Call) -> Option<(String, Option<String>
                 asked.0@,
                 after,
             )),
+        r matches Some(asked) ==> switch(args_of(*call), "distinct"@, false) == Some(distinct),
+        r matches Some(asked) ==> (asked.1 matches Some(of) ==> field_in(args_of(*call), "field"@)
+            == Some(of@)) && (asked.1 is None ==> argument(args_of(*call), "field"@) is None),
 )]
 pub(in crate::cql) fn count_written(
     call: &Call,
@@ -361,6 +373,7 @@ pub(in crate::cql) fn count_written(
             asked.0@,
             Worth::Furthest(asked.1@, greatest),
         )),
+        r matches Some(asked) ==> field_in(args_of(*call), "field"@) == Some(asked.1@),
 )]
 pub(in crate::cql) fn extreme_asked(call: &Call, greatest: bool) -> Option<(String, String)> {
     proof! {
@@ -414,6 +427,7 @@ pub(in crate::cql) fn extreme_asked(call: &Call, greatest: bool) -> Option<(Stri
             asked.0@,
             Worth::Mean(asked.1@),
         )),
+        r matches Some(asked) ==> field_in(args_of(*call), "field"@) == Some(asked.1@),
 )]
 pub(in crate::cql) fn mean_asked(call: &Call) -> Option<(String, String)> {
     proof! {

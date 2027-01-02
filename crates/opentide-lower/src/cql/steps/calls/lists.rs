@@ -9,7 +9,7 @@
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::aggregates::members::says_in;
 use opentide_core::ByteSpan;
-use opentide_cql::reading::{Arg, Call, Given, Kind};
+use opentide_cql::reading::{Arg, Assignment, Call, Given, Kind};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Env;
 #[cfg(verus_keep_ghost)]
@@ -95,6 +95,8 @@ use super::super::super::stages::aggregates;
 #[cfg(verus_keep_ghost)]
 use super::super::super::stages::in_any_order;
 #[cfg(verus_keep_ghost)]
+use super::super::super::stages::read::aggregates::field_in;
+#[cfg(verus_keep_ghost)]
 use super::super::super::stages::read::aggregates::{OneField, one_field_read};
 #[cfg(verus_keep_ghost)]
 use super::super::super::stages::read::aggregates::{
@@ -110,7 +112,7 @@ use super::super::super::stages::read::aggregates::{fields_in, only, select_last
 #[cfg(verus_keep_ghost)]
 use super::super::super::stages::read::calls::{aggregate_means, is_box, stats_means};
 #[cfg(verus_keep_ghost)]
-use super::super::super::stages::read::columns::rows_asked;
+use super::super::super::stages::read::columns::{name_in, of_parameters, once_each, rows_asked};
 #[cfg(verus_keep_ghost)]
 use super::super::super::stages::{Asked, Events};
 use super::super::super::{Columns, DEPTH, Flow, Lowerer};
@@ -431,6 +433,185 @@ proof fn lemma_called_stats(cols: Layout, args: Seq<(Text, Arg)>, depth: nat, fu
 
 } // verus!
 
+verus! {
+
+/// An `as=` put at the end of arguments that have none is found there, and no other
+/// parameter finds anything else.
+proof fn lemma_push_named(args: Seq<(Text, Arg)>, v: Arg, n: Text)
+    requires
+        argument(args, "as"@) is None,
+    ensures
+        argument(args.push(("as"@, v)), n) == if n == "as"@ {
+            Some(v)
+        } else {
+            argument(args, n)
+        },
+    decreases args.len(),
+{
+    let pushed = args.push(("as"@, v));
+    if args.len() > 0 {
+        assert(pushed.skip(1) =~= args.skip(1).push(("as"@, v)));
+        assert(pushed[0] == args[0]);
+        lemma_push_named(args.skip(1), v, n);
+        reveal_with_fuel(argument, 2);
+    } else {
+        assert(pushed.skip(1).len() == 0);
+        assert(pushed[0] == ("as"@, v));
+        reveal_with_fuel(argument, 3);
+    }
+}
+
+/// And none of the arguments before it is of `as`.
+proof fn lemma_none_named(args: Seq<(Text, Arg)>, i: int)
+    requires
+        argument(args, "as"@) is None,
+        0 <= i < args.len(),
+    ensures
+        args[i].0 != "as"@,
+    decreases args.len(),
+{
+    if i > 0 {
+        assert(args.skip(1)[i - 1] == args[i]);
+        lemma_none_named(args.skip(1), i - 1);
+    }
+}
+
+/// So the arguments with it are of the same parameters, each once.
+proof fn lemma_push_only(args: Seq<(Text, Arg)>, v: Arg, parameters: Seq<Text>)
+    requires
+        argument(args, "as"@) is None,
+        of_parameters(args, parameters),
+        once_each(args),
+        parameters.contains("as"@),
+    ensures
+        of_parameters(args.push(("as"@, v)), parameters),
+        once_each(args.push(("as"@, v))),
+{
+    let pushed = args.push(("as"@, v));
+    assert forall|i: int| 0 <= i < pushed.len() implies parameters.contains(
+        (#[trigger] pushed[i]).0,
+    ) by {
+        if i < args.len() {
+            assert(pushed[i] == args[i]);
+        }
+    }
+    assert forall|i: int, j: int|
+        #![trigger pushed[i], pushed[j]]
+        0 <= i < pushed.len() && 0 <= j < pushed.len() && pushed[i].0 == pushed[j].0 implies i
+        == j by {
+        if i < args.len() {
+            lemma_none_named(args, i);
+            assert(pushed[i] == args[i]);
+        }
+        if j < args.len() {
+            lemma_none_named(args, j);
+            assert(pushed[j] == args[j]);
+        }
+        if i < args.len() && j < args.len() {
+            assert(args[i].0 == args[j].0);
+        }
+    }
+}
+
+} // verus!
+
+/// The column of `name := f()`, which "is rewritten to specify the as= argument"
+/// (syntax-fields), where `f()` is `count()`, `min()`, `max()` or `avg()` and has no `as`
+/// of its own. A list with a `sum()` so named has another plan, and has no proof.
+#[verus_spec(r =>
+    requires
+        _item.is == Given::Assign(*assignment),
+    ensures
+        r matches Some(columns) ==> written_as(*_item, columns@),
+)]
+fn assigned_columns(_item: &Arg, assignment: &Assignment) -> Option<Vec<Column>> {
+    let Kind::Call(call) = &assignment.value.is else {
+        return None;
+    };
+    if call.negated || given(call, "as").is_some() {
+        return None;
+    }
+    let text = text_written(&assignment.field)?;
+    let name = bare(text.as_str());
+    if name.is_empty() {
+        return None;
+    }
+    let greatest = call.name.as_str() == "max";
+    let of = if call.name.as_str() == "count" {
+        let (_, of) = count_asked(call)?;
+        Function::Count(of, false)
+    } else if greatest || call.name.as_str() == "min" {
+        let (_, field) = extreme_asked(call, greatest)?;
+        Function::Furthest(field, greatest)
+    } else if call.name.as_str() == "avg" {
+        let (_, field) = mean_asked(call)?;
+        Function::Mean(field)
+    } else {
+        return None;
+    };
+    let column = Column {
+        name,
+        of,
+        at: call.at,
+    };
+    proof! {
+        reveal_strlit("count");
+        reveal_strlit("sum");
+        reveal_strlit("avg");
+        reveal_strlit("min");
+        reveal_strlit("max");
+        reveal_strlit("field");
+        reveal_strlit("distinct");
+        reveal_strlit("as");
+        assert("count"@.len() == 5 && "field"@.len() == 5 && "distinct"@.len() == 8
+            && "as"@.len() == 2);
+        assert("sum"@[0] == 's' && "avg"@[0] == 'a' && "min"@[0] == 'm' && "max"@[0] == 'm');
+        assert("min"@[1] == 'i' && "max"@[1] == 'a');
+        if column.of is Furthest {
+            assert(call.name@ == if greatest { "max"@ } else { "min"@ });
+            assert(call.name@ != "count"@);
+        }
+        if column.of is Mean {
+            assert(call.name@ == "avg"@);
+            assert(call.name@ != "count"@);
+            assert(call.name@ != "min"@ && call.name@ != "max"@);
+        }
+        let args = args_of(*call);
+        let v = *assignment.field;
+        let pushed = args.push(("as"@, v));
+        assert(name_in(v) == Some(column.name@));
+        lemma_push_named(args, v, "field"@);
+        lemma_push_named(args, v, "as"@);
+        lemma_push_named(args, v, "distinct"@);
+        let three = seq!["field"@, "distinct"@, "as"@];
+        let two = seq!["field"@, "as"@];
+        assert(three[2] == "as"@ && two[1] == "as"@);
+        if column.of is Count {
+            assert(of_parameters(args, three) && once_each(args));
+            lemma_push_only(args, v, three);
+        } else {
+            assert(of_parameters(args, two) && once_each(args));
+            lemma_push_only(args, v, two);
+        }
+        assert forall|cols: Layout, depth: nat| depth < DEPTH implies (#[trigger] item_reading(
+            cols,
+            *_item,
+            depth,
+        ) matches Some(reading) && reads_as_column(reading, column.name@, worth_of(column))) by {
+            reveal_with_fuel(item_reading, 2);
+            reveal_with_fuel(called_reading, 2);
+        }
+    }
+    proof_decl! { let ghost one = column; }
+    let columns = vec![column];
+    proof! {
+        assert(columns@ =~= seq![one]);
+        assert(names_of(columns@) =~= seq![one.name@]);
+        assert(worths_of(columns@) =~= seq![worth_of(one)]);
+    }
+    Some(columns)
+}
+
 /// The columns of the function that an item of a list is, where it is one that is proved
 /// here.
 #[verus_spec(r =>
@@ -438,6 +619,9 @@ proof fn lemma_called_stats(cols: Layout, args: Seq<(Text, Arg)>, depth: nat, fu
         r matches Some(columns) ==> written_as(*item, columns@),
 )]
 pub(super) fn columns_of_item(item: &Arg) -> Option<Vec<Column>> {
+    if let Given::Assign(assignment) = &item.is {
+        return assigned_columns(item, assignment);
+    }
     let Given::Expr(x) = &item.is else {
         return None;
     };
@@ -535,6 +719,7 @@ pub(super) fn columns_of_item(item: &Arg) -> Option<Vec<Column>> {
             asked.0@,
             Worth::Sum(asked.1@),
         )),
+        r matches Some(asked) ==> field_in(args_of(*call), "field"@) == Some(asked.1@),
 )]
 pub(super) fn sum_asked(call: &Call) -> Option<(String, String)> {
     proof! {
