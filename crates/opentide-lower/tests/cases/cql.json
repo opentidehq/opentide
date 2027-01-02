@@ -3210,6 +3210,43 @@
   ]
  },
  {
+  "name": "split of a list made behind groupBy gives a row for each element",
+  "query": "groupBy(a) | parts := splitString(field=a, by=\",\") | split(parts) | a=* | select([a, parts, _index, _count])",
+  "covers": [
+   "function::splitString",
+   "function::split",
+   "function::groupBy"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-split.html",
+  "events": [
+   {
+    "fields": {
+     "a": "x,y"
+    }
+   },
+   {
+    "fields": {
+     "a": "x,y"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "a": "x,y",
+    "parts": "x",
+    "_index": 0,
+    "_count": 2
+   },
+   {
+    "a": "x,y",
+    "parts": "y",
+    "_index": 1,
+    "_count": 2
+   }
+  ]
+ },
+ {
   "name": "a split string split into events",
   "query": "parts := splitString(field=a, by=\",\") | split(parts) | parts=y",
   "covers": [

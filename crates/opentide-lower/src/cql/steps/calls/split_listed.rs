@@ -65,9 +65,13 @@ use super::super::super::chooses::lemma_above;
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::Stage;
 #[cfg(verus_keep_ghost)]
-use super::super::super::flow::arrays::split_listed::{inside, splittable};
+use super::super::super::flow::arrays::split_listed::{
+    goes, inside, lemma_column_stays, remade, splittable,
+};
 #[cfg(verus_keep_ghost)]
-use super::super::super::flow::arrays::split_nodes::{as_it_was, lemma_freshened};
+use super::super::super::flow::arrays::split_nodes::{
+    as_it_was, carried, lemma_freshened, lemma_order_absorbed,
+};
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::arrays::split_nodes::{
     gives_remade, gone, held_list, id_at, lemma_cell, lemma_listed_one, lemma_pieces_flow_of,
@@ -95,8 +99,10 @@ use super::super::super::flow::maps::{lemma_sets, says_map};
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::sets::lemma_as_flows;
 #[cfg(verus_keep_ghost)]
+use super::super::super::flow::sort_nodes::{lemma_forget, shuffled};
+#[cfg(verus_keep_ghost)]
 use super::super::super::flow::{
-    May, alike, changes, each_by, event_of, fit, flows, vendors, worth_there,
+    May, alike, all_alike, changes, each_by, event_of, fit, flows, vendors, worth_there,
 };
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::{Shape, asked, behind, flat, sound};
@@ -106,6 +112,8 @@ use super::super::super::held::numeral;
 use super::super::super::meaning::{Asked, column_of, list_column, read};
 #[cfg(verus_keep_ghost)]
 use super::super::super::meaning::{Layout, field, is_number, last_open};
+#[cfg(verus_keep_ghost)]
+use super::super::super::names::texts_of;
 #[cfg(verus_keep_ghost)]
 use super::super::super::seen::{Place, lemma_seen, one_string};
 #[cfg(verus_keep_ghost)]
@@ -135,6 +143,7 @@ verus! {
 
 /// A row that has the two fields of its event in their columns is a row of the same event,
 /// also where the layout says that a stage has changed it.
+#[verifier::spinoff_prover]
 proof fn lemma_freshened_row(
     g: Ground,
     query: Text,
@@ -245,6 +254,59 @@ proof fn lemma_freshened_row(
     }
 }
 
+/// What every row has of some fields, its pieces have of those but the array's and
+/// `_index`, none of which is inside the array.
+proof fn lemma_carried(t: Shape, g: Ground, row: Record, present: Set<Text>, array: Text)
+    requires
+        all_there(present, row),
+        forall|name: Text| #[trigger] present.contains(name) ==> !goes_on_in(name, array),
+        array.len() > 0,
+        array[0] != '$',
+        forall|h: Ground, new: Record|
+            all_there(present.remove(array).remove("_index"@), new) ==> #[trigger] (t.also)(h, new),
+    ensures
+        carried(t, g, row, array),
+{
+    assert forall|new: Record, value: Value, at: Value, now: Value| #[trigger]
+        remade(row, new, array, value, at, now) && (value_at(row, "@id"@) is Missing || !(
+        now is Missing)) implies (t.also)(g, new) by {
+        let left = present.remove(array).remove("_index"@);
+        assert forall|name: Text| #[trigger] left.contains(name) implies !(value_at(
+            new,
+            column_of(name),
+        ) is Missing) by {
+            let c = column_of(name);
+            assert(present.contains(name));
+            lemma_columns_apart(name, array);
+            lemma_columns_apart(name, "_index"@);
+            lemma_columns_apart(name, "@id"@);
+            reveal_strlit("_index");
+            reveal_strlit("@id");
+            assert(column_of(array) == array);
+            assert(column_of("_index"@) == "_index"@);
+            assert(column_of("@id"@) == "@id"@);
+            assert(!(value_at(row, c) is Missing));
+            if name.len() > 0 {
+                if c != "@id"@ {
+                    assert(!inside(array, name)) by {
+                        if inside(array, name) {
+                            assert(name.subrange(0, 0 + array.len() as int) =~= array);
+                            assert(goes_on_in(name, array));
+                        }
+                    }
+                    lemma_column_stays(array, name);
+                }
+            } else {
+                assert(c.len() == 0) by {
+                    assert(c =~= name);
+                }
+                assert(!goes(array, c));
+            }
+        }
+        assert(all_there(left, new));
+    }
+}
+
 /// Whether a term gives a field of the events behind a layout.
 #[verifier::opaque]
 spec fn field_worth(term: Term, query: Text, cols: Layout, name: Text) -> bool {
@@ -340,7 +402,11 @@ proof fn lemma_freshen_does(
             changed: true,
             ..set_in(set_in(s.cols, "@id"@, number), "@ingesttimestamp"@, timed)
         }),
-        forall|g: Ground, row: Record| #[trigger] (t.also)(g, row),
+        forall|g: Ground, row: Record, new: Record|
+            #![trigger (s.also)(g, row), (t.also)(g, new)]
+            (s.also)(g, row) && (forall|c: Text|
+                c != "@id"@ && c != "@ingesttimestamp"@ ==> value_at(new, c) == value_at(row, c))
+                ==> (t.also)(g, new),
     ensures
         does_as(s, t, of, None, Seq::empty(), names, fresh_values(), as_it_was()),
 {
@@ -374,6 +440,25 @@ proof fn lemma_freshen_does(
             reveal(field_number);
         }
         lemma_freshened_row(g, s.query, s.cols, row, new, of, number, timed);
+        assert((t.also)(g, new)) by {
+            assert((s.also)(g, row));
+            assert forall|c: Text| c != "@id"@ && c != "@ingesttimestamp"@ implies value_at(new, c)
+                == value_at(row, c) by {
+                let set = of.map_values(|a: (String, Term)| a.0@);
+                assert(value_at(new, c) == then_holds(
+                    row,
+                    set,
+                    fresh_values()(asked(g, s.query, s.cols, row)),
+                    None,
+                    Seq::empty(),
+                    c,
+                ));
+                reveal_with_fuel(last_of, 4);
+                assert(set.drop_last() =~= seq!["@id"@]);
+                assert(set.drop_last().drop_last() =~= Seq::empty());
+                assert(set =~= seq!["@id"@, "@ingesttimestamp"@]);
+            }
+        }
         let x = event_of(g, s.query, s.cols, row);
         let y = event_of(g, s.query, t.cols, new);
         assert(does(g, x, x));
@@ -795,8 +880,6 @@ impl Lowerer<'_> {
         };
         let field = field.as_str();
         if !flow.cols.lists.contains(field)
-            || !flow.cols.no_order()
-            || !flow.cols.present.is_empty()
             || flow.cols.numbers.contains("@id")
             || field == "_index"
             || !plain_array(self.query, field)
@@ -817,50 +900,124 @@ impl Lowerer<'_> {
             }
             i += 1;
         }
+        // A name that every row has may not be that of a field inside the array, whose
+        // column goes.
+        let present = flow.cols.present.list();
+        let mut k = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                k <= present@.len(),
+                forall|i: int|
+                    0 <= i < k ==> !goes_on_in(#[trigger] texts_of(present@)[i], field@),
+            decreases present@.len() - k,
+        ))]
+        while k < present.len() {
+            if goes_on(present[k].as_str(), field) {
+                return false;
+            }
+            proof! { assert(texts_of(present@)[k as int] == present@[k as int]@); }
+            k += 1;
+        }
         proof! {
             reveal_strlit("@id");
             reveal_strlit("_index");
             lemma_number_name(flow.cols, "@id"@);
             lemma_columns_apart("@id"@, "@id"@);
+            assert forall|name: Text| #[trigger]
+                flow.cols.kept().0.contains(name) implies !goes_on_in(name, field@) by {
+                assert(texts_of(present@).to_set().contains(name));
+                let i = choose|i: int|
+                    0 <= i < texts_of(present@).len() && texts_of(present@)[i] == name;
+                assert(!goes_on_in(texts_of(present@)[i], field@));
+            }
         }
         proof_decl! {
             let ghost (was, before) = (flow.may(), flow.cols.layout());
         }
+        // A piece is a row of its own, and the plan keeps no order of them.
+        let ordered = !flow.cols.no_order();
+        if ordered {
+            self.forget_order(flow);
+        }
+        proof_decl! { let ghost loose = flow.may(); }
         let fresh = !flow.cols.changed;
         if fresh {
             self.freshen(flow, at);
         }
         self.split_column_proved(call, flow, field, at);
-        if fresh {
-            proof! {
-                let array = field@;
-                let query = self.query@;
-                let named = |name: Text| query_name(query, name);
-                let stage = super::super::super::stages::named::on_named(
-                    super::super::super::stages::arrays::in_any_order(
-                        super::super::super::stages::arrays::split_lists(array),
-                    ),
-                    named,
-                );
-                let kept = behind(was, each_by(as_it_was()));
-                assert(flow.may() == behind(kept, stage));
-                assert forall|g: Ground, after: Events| #[trigger] behind(kept, stage)(g, after)
-                    implies behind(was, stage)(g, after) by {
-                    lemma_freshened(g, was, array, named, after);
+        proof! {
+            let array = field@;
+            let query = self.query@;
+            let named = |name: Text| query_name(query, name);
+            let stage = super::super::super::stages::named::on_named(
+                super::super::super::stages::arrays::in_any_order(
+                    super::super::super::stages::arrays::split_lists(array),
+                ),
+                named,
+            );
+            let last = if fresh {
+                behind(loose, each_by(as_it_was()))
+            } else {
+                loose
+            };
+            assert(flow.may() == behind(last, stage));
+            assert forall|g: Ground, after: Events| #[trigger] behind(last, stage)(g, after)
+                implies behind(was, stage)(g, after) by {
+                if fresh {
+                    lemma_freshened(g, loose, array, named, after);
                 }
-                lemma_weaker(
-                    flow.plan.formal(),
-                    self.plans(),
-                    flow.shape(query),
-                    behind(kept, stage),
-                    behind(was, stage),
-                );
-                flow.said@ = behind(was, stage);
-                lemma_behind_closed(was, stage);
-                assert(split_means(query, before, *call, stage));
+                if ordered {
+                    lemma_order_absorbed(g, was, array, named, after);
+                }
             }
+            lemma_weaker(
+                flow.plan.formal(),
+                self.plans(),
+                flow.shape(query),
+                behind(last, stage),
+                behind(was, stage),
+            );
+            flow.said@ = behind(was, stage);
+            lemma_behind_closed(was, stage);
+            assert(split_means(query, before, *call, stage));
         }
         true
+    }
+
+    /// The rows taken in any order: what an order that a column has is lost to.
+    #[verus_spec(
+        requires
+            old(flow).told(self.query@, self.plans()),
+            staged(*old(flow)),
+        ensures
+            final(flow).told(self.query@, self.plans()),
+            staged(*final(flow)),
+            final(flow).cols.layout() == old(flow).cols.layout(),
+            final(flow).cols.kept().0 == old(flow).cols.kept().0,
+            final(flow).cols.kept().1.len() == 0,
+            final(flow).may() == behind(shuffled(old(flow).may()), each_by(as_it_was())),
+    )]
+    fn forget_order(&self, flow: &mut Flow) {
+        proof_decl! {
+            let ghost names = self.plans();
+            let ghost query = self.query@;
+            let ghost (was, start) = (flow.may(), *flow);
+            let ghost s = start.shape(query);
+        }
+        flow.cols.lose_order();
+        proof! {
+            lemma_forget(flow.plan.formal(), names, s, was);
+            let t = flow.shape(query);
+            assert(t.by =~= super::super::super::flow::sort_nodes::any_order());
+            let more = behind(shuffled(was), each_by(as_it_was()));
+            assert forall|g: Ground, a: Events| #[trigger] shuffled(was)(g, a) implies more(g, a) by {
+                assert(each_by(as_it_was())(g, a, a));
+                assert(all_alike(a, a));
+            }
+            lemma_weaker(flow.plan.formal(), names, t, shuffled(was), more);
+            flow.said@ = more;
+            lemma_behind_closed(shuffled(was), each_by(as_it_was()));
+        }
     }
 
     /// A field as the events have it, and whether it is a number.
@@ -916,7 +1073,6 @@ impl Lowerer<'_> {
             old(flow).told(self.query@, self.plans()),
             staged(*old(flow)),
             !old(flow).cols.layout().changed,
-            old(flow).cols.kept().0 == Set::<Text>::empty(),
             old(flow).cols.kept().1.len() == 0,
             !old(flow).cols.layout().numbers.contains("@id"@),
         ensures
@@ -926,7 +1082,9 @@ impl Lowerer<'_> {
             final(flow).cols.layout().lists == old(flow).cols.layout().lists,
             final(flow).cols.layout().elements == old(flow).cols.layout().elements,
             !final(flow).cols.layout().numbers.contains("@id"@),
-            final(flow).cols.kept().0 == Set::<Text>::empty(),
+            final(flow).cols.kept().0 == old(flow).cols.kept().0.remove("@id"@).remove(
+                "@ingesttimestamp"@,
+            ),
             final(flow).cols.kept().1.len() == 0,
             final(flow).may() == behind(old(flow).may(), each_by(as_it_was())),
     )]
@@ -954,7 +1112,6 @@ impl Lowerer<'_> {
                 changed: true,
                 ..set_in(set_in(cols, "@id"@, number), "@ingesttimestamp"@, timed)
             }));
-            assert(flow.cols.kept().0 =~= Set::<Text>::empty());
             assert(flow.cols.kept().1 =~= Seq::empty());
         }
         let one_name = "@id".to_owned();
@@ -976,6 +1133,25 @@ impl Lowerer<'_> {
             let does = as_it_was();
             assert(t.by =~= super::super::super::flow::sort_nodes::any_order());
             assert(s.by =~= t.by);
+            let present = start.cols.kept().0;
+            assert forall|g: Ground, row: Record, new: Record|
+                #![trigger (s.also)(g, row), (t.also)(g, new)]
+                (s.also)(g, row) && (forall|c: Text|
+                    c != "@id"@ && c != "@ingesttimestamp"@ ==> value_at(new, c) == value_at(
+                        row,
+                        c,
+                    )) implies (t.also)(g, new) by {
+                assert(all_there(present, row));
+                assert forall|name: Text| #[trigger]
+                    flow.cols.kept().0.contains(name) implies !(value_at(new, column_of(name)) is Missing) by {
+                    assert(present.contains(name));
+                    lemma_columns_apart(name, "@id"@);
+                    lemma_columns_apart(name, "@ingesttimestamp"@);
+                    assert(column_of("@id"@) == "@id"@);
+                    assert(column_of("@ingesttimestamp"@) == "@ingesttimestamp"@);
+                }
+                assert(all_there(flow.cols.kept().0, new));
+            }
             assert forall|p: means::Plan| #[trigger] says_plan(node.formal(), p) implies says_map(p, under, of, None, Seq::empty()) by {
                 lemma_sets(node.formal(), under, of, p);
             }
@@ -997,7 +1173,8 @@ impl Lowerer<'_> {
             split_args(*call) == Some(field@),
             old(flow).cols.layout().lists.contains(list_column(field@)),
             old(flow).cols.layout().changed,
-            old(flow).cols.kept().0 == Set::<Text>::empty(),
+            forall|name: Text| #[trigger]
+                old(flow).cols.kept().0.contains(name) ==> !goes_on_in(name, field@),
             old(flow).cols.kept().1.len() == 0,
             !old(flow).cols.layout().numbers.contains("@id"@),
             field@.len() > 0 && field@[0] != '$' && field@[0] != '@' && field@[0] != '#',
@@ -1054,7 +1231,6 @@ impl Lowerer<'_> {
             assert(after.made =~= cols.made.insert(column_of(field@)).insert("_index"@));
             assert(after.numbers =~= cols.numbers.remove(column_of(field@)));
             assert(t.by =~= super::super::super::flow::sort_nodes::any_order());
-            assert(start.cols.kept().0 == Set::<Text>::empty());
             reveal_strlit("@id");
             lemma_no_list_name(start.cols, field@);
             lemma_no_list_name(start.cols, "_index"@);
@@ -1064,6 +1240,30 @@ impl Lowerer<'_> {
             let array = field@;
             let named = |name: Text| query_name(query, name);
             lemma_none_inside(query, array);
+            let present = start.cols.kept().0;
+            assert(flow.cols.kept().0 =~= present.remove(array).remove("_index"@));
+            assert forall|g: Ground, row: Record, new: Record|
+                #![trigger (s.also)(g, row), (s.also)(g, new)]
+                (s.also)(g, row) && (forall|c: Text| !own(c) ==> value_at(new, c) == value_at(row, c))
+                    implies (s.also)(g, new) by {
+                assert(all_there(present, row));
+                assert forall|name: Text| #[trigger] present.contains(name) implies !(value_at(
+                    new,
+                    column_of(name),
+                ) is Missing) by {
+                    lemma_columns_apart(name, name);
+                }
+                assert(all_there(present, new));
+            }
+            assert forall|g: Ground, row: Record| #[trigger] (s.also)(g, row) implies carried(
+                t,
+                g,
+                row,
+                array,
+            ) by {
+                assert(all_there(present, row));
+                lemma_carried(t, g, row, present, array);
+            }
             lemma_pieces_flow_of(names, one_formal, under, s, was, array);
             lemma_split_column(flow.plan.formal(), one_formal, names, s, t, was, array, named);
             let stage = super::super::super::stages::named::on_named(
