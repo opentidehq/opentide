@@ -734,9 +734,11 @@ pub open spec fn answered(e: Event, t: Lookup, asked: spec_fn(Text) -> Value) ->
         }
 }
 
-/// What `match()` of one row makes of one event, where a module cannot place the rows: the
-/// event with what LogScale answers where the key has more rows than one, and else as
-/// [`match_event`].
+/// What `match()` by exact values makes of one event, where a module cannot place the
+/// rows: as [`match_event`] where at most `nrows` rows meet. Where more do, the page says
+/// which row one row is ("the last matching row", functions-match) and not which rows
+/// several are, so the choice is LogScale's: with one row, the event with what it answers;
+/// with more, `nrows` events, each with what it answers for that one.
 pub open spec fn match_event_counted(
     q: Asked,
     rows: Events,
@@ -746,7 +748,16 @@ pub open spec fn match_event_counted(
     asked: spec_fn(Text) -> Value,
 ) -> bool {
     if crowded(q, rows, t, e) {
-        made =~= seq![answered(e, t, asked)]
+        if t.nrows == 1 {
+            made =~= seq![answered(e, t, asked)]
+        } else {
+            // Nothing holds the answers of one of these events to those of another.
+            exists|each: Seq<spec_fn(Text) -> Value>| #[trigger]
+                each.len() == t.nrows && made =~= Seq::new(
+                    t.nrows,
+                    |i: int| answered(e, t, each[i]),
+                )
+        }
     } else {
         match_event(q, rows, t, e, made)
     }

@@ -1153,13 +1153,12 @@ pub open spec fn match_says(
     }
 }
 
-/// Whether a module asks LogScale for a key with more rows than one: a plain `match()` of
-/// one row, by exact values, of columns that `include` names.
+/// Whether a module asks LogScale for a key with more rows than are taken: a plain
+/// `match()`, by exact values, of columns that `include` names.
 pub open spec fn asks_for_many(t: Lookup, array: bool, negated: bool) -> bool {
     &&& !array
     &&& !negated
     &&& t.mode is Exact
-    &&& t.nrows == 1
     &&& t.include matches Include::Only(names) && names.len() > 0
 }
 
