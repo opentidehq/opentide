@@ -92,6 +92,7 @@ mod covers_range;
 mod covers_ranked;
 #[cfg(verus_keep_ghost)]
 mod covers_refused;
+#[cfg(verus_keep_ghost)]
 mod covers_starts;
 #[cfg(verus_keep_ghost)]
 mod covers_stats;
