@@ -164,7 +164,7 @@ proof fn lemma_collect_called(layout: Layout, call: Call, depth: nat)
 
 /// A call of `selectLast` is read as [`select_last_read`] says, and is none of the calls that
 /// have a meaning of their own in an entry.
-proof fn lemma_select_last_called(layout: Layout, call: Call, depth: nat)
+pub(super) proof fn lemma_select_last_called(layout: Layout, call: Call, depth: nat)
     requires
         call.name@ == "selectLast"@,
     ensures

@@ -49,9 +49,13 @@ use super::super::super::flow::Stage;
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::aggregates::groups::text_said;
 #[cfg(verus_keep_ghost)]
+use super::super::super::flow::all_alike;
+#[cfg(verus_keep_ghost)]
 use super::super::super::flow::bridge::lemma_worth_there;
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::chain::lemma_behind_closed;
+#[cfg(verus_keep_ghost)]
+use super::super::super::flow::drops::lemma_weaker;
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::folds::{Said, grouped_row, lemma_group_folds, on_none};
 #[cfg(verus_keep_ghost)]
@@ -89,6 +93,8 @@ use super::super::super::read::{known_number, lemma_known_number};
 #[cfg(verus_keep_ghost)]
 use super::super::super::stages::aggregates;
 #[cfg(verus_keep_ghost)]
+use super::super::super::stages::in_any_order;
+#[cfg(verus_keep_ghost)]
 use super::super::super::stages::read::aggregates::{OneField, one_field_read};
 #[cfg(verus_keep_ghost)]
 use super::super::super::stages::read::aggregates::{
@@ -96,13 +102,23 @@ use super::super::super::stages::read::aggregates::{
     list_reading, one_field_of, stats_of, unparened,
 };
 #[cfg(verus_keep_ghost)]
+use super::super::super::stages::read::aggregates::{
+    as_function, collect_read, count_reading, functions_of,
+};
+#[cfg(verus_keep_ghost)]
 use super::super::super::stages::read::aggregates::{fields_in, only, select_last_read, texts};
 #[cfg(verus_keep_ghost)]
 use super::super::super::stages::read::calls::{aggregate_means, is_box, stats_means};
+#[cfg(verus_keep_ghost)]
+use super::super::super::stages::read::columns::rows_asked;
+#[cfg(verus_keep_ghost)]
+use super::super::super::stages::{Asked, Events};
 use super::super::super::{Columns, DEPTH, Flow, Lowerer};
 #[cfg(verus_keep_ghost)]
 use super::super::chain::staged;
 use super::super::folds::count_written;
+#[cfg(verus_keep_ghost)]
+use super::super::folds::lemma_select_last_called;
 #[cfg(verus_keep_ghost)]
 use super::super::folds::written_of;
 use super::super::folds::{count_asked, extreme_asked, grouped_columns, mean_asked};
@@ -115,6 +131,8 @@ use super::latest::events_by_time;
 use crate::cql::flow::folds_sum::summed_shown;
 #[cfg(verus_keep_ghost)]
 use crate::cql::lemma_plans_vendors;
+#[cfg(verus_keep_ghost)]
+use crate::told::plans::Ground;
 
 /// What a function of a list is.
 #[verus_verify]
@@ -1876,6 +1894,101 @@ impl Lowerer<'_> {
         true
     }
 
+    /// A list of one `count()`, `sum()`, `collect()` or `selectLast()` as that function alone:
+    /// the plan is the function's, which leaves a row or none of no event open, and "of one
+    /// function" `stats()` may give that function's rows. Where the list is another, the flow
+    /// is as it was.
+    #[verus_spec(r =>
+        requires
+            old(flow).told(old(self).query@, old(self).plans()),
+        ensures
+            final(self).query == old(self).query,
+            final(self).depth == old(self).depth,
+            final(self).plans() == old(self).plans(),
+            r ==> final(flow).told(final(self).query@, final(self).plans()) && staged(*final(flow)) && (
+            list_reading(old(flow).cols.layout(), functions@, old(self).depth as nat) matches Some(reading)
+                && final(flow).may() == flow::behind(old(flow).may(), alone(reading))),
+            !r ==> *final(flow) == *old(flow),
+    )]
+    fn one_function_step(&mut self, functions: &[Arg], flow: &mut Flow, at: ByteSpan) -> bool {
+        if functions.len() != 1 || self.depth >= DEPTH - 1 {
+            return false;
+        }
+        let Given::Expr(x) = &functions[0].is else {
+            return false;
+        };
+        let Kind::Call(call) = &x.is else {
+            return false;
+        };
+        if call.negated {
+            return false;
+        }
+        proof_decl! {
+            let ghost (query, depth, layout) = (self.query@, self.depth as nat, flow.cols.layout());
+            let ghost was = flow.may();
+        }
+        proof! {
+            reveal_strlit("count");
+            reveal_strlit("sum");
+            reveal_strlit("collect");
+            reveal_strlit("selectLast");
+        }
+        let before = flow.cols.clone();
+        proof_decl! { let ghost mut read: Option<Reading> = None; }
+        if call.name.as_str() == "count" {
+            if !(self.count_step(call, flow, at) || self.distinct_step(call, flow, at)) {
+                return false;
+            }
+            // The rows from here on have columns of their own.
+            self.closes(&before);
+            proof! {
+                read = count_reading(*call);
+                reveal_with_fuel(called_reading, 2);
+            }
+        } else if call.name.as_str() == "selectLast" {
+            if !self.latest_step(call, flow, at) {
+                return false;
+            }
+            self.closes(&before);
+            proof! {
+                read = select_last_read(args_of(*call), call.stray);
+                lemma_select_last_called(layout, *call, depth + 1);
+            }
+        } else if call.name.as_str() == "sum" {
+            if !self.sum_step(call, flow, at) {
+                return false;
+            }
+            proof! {
+                read = one_field_read(OneField::Sum, aggregates::sum_as(), args_of(*call), call.stray);
+                assert("count"@.len() == 5);
+                reveal_with_fuel(called_reading, 2);
+                assert(one_field_of(call.name@) == Some((OneField::Sum, aggregates::sum_as())));
+            }
+        } else if call.name.as_str() == "collect" {
+            if !self.collect_step(call, flow, at) {
+                return false;
+            }
+            proof! {
+                read = collect_read(args_of(*call), call.stray);
+                reveal_with_fuel(called_reading, 2);
+            }
+        } else {
+            return false;
+        }
+        proof! {
+            let reading = read->Some_0;
+            assert(called_reading(layout, call.name@, args_of(*call), call.stray, depth + 1) == read);
+            lemma_one_listed(layout, functions@, depth, reading);
+            let outer = list_reading(layout, functions@, depth)->0;
+            lemma_one_wider(was, reading, outer);
+            let more = flow::behind(was, alone(outer));
+            lemma_weaker(flow.plan.formal(), self.plans(), flow.shape(query), flow.said@, more);
+            flow.said@ = more;
+            lemma_behind_closed(was, alone(outer));
+        }
+        true
+    }
+
     /// `[f(), g()]` as a stage: the lists that a step here proves, and whatever else is one
     /// that `stats_entry` has until its proof.
     #[verus_spec(
@@ -1898,7 +2011,7 @@ impl Lowerer<'_> {
             let ghost (query, depth, layout) = (self.query@, self.depth as nat, flow.cols.layout());
             let ghost was = flow.may();
         }
-        if self.list_step(functions, flow, at) {
+        if self.one_function_step(functions, flow, at) || self.list_step(functions, flow, at) {
             proof! {
                 let reading = list_reading(layout, functions@, depth)->0;
                 let s = alone(reading);
@@ -1941,7 +2054,9 @@ impl Lowerer<'_> {
         let Some(items) = items_in(function) else {
             return false;
         };
-        if !self.list_step(items.as_slice(), flow, call.at) {
+        if !(self.one_function_step(items.as_slice(), flow, call.at)
+            || self.list_step(items.as_slice(), flow, call.at))
+        {
             return false;
         }
         proof! {
@@ -1959,6 +2074,49 @@ impl Lowerer<'_> {
 }
 
 verus! {
+
+/// A list of one call is read as that call's reading in a list of its own.
+proof fn lemma_one_listed(cols: Layout, items: Seq<Arg>, depth: nat, reading: Reading)
+    requires
+        depth + 1 < DEPTH,
+        items.len() == 1,
+        items[0].is matches Given::Expr(x) && x.is matches Kind::Call(c) && !c.negated
+            && called_reading(cols, c.name@, args_of(c), c.stray, depth + 1) == Some(reading),
+    ensures
+        list_reading(cols, items, depth) matches Some(outer) && outer == stats_of(seq![reading]),
+{
+    assert(item_reading(cols, items[0], depth) == Some(reading)) by {
+        reveal_with_fuel(item_reading, 2);
+    }
+    lemma_read_list(cols, items, depth);
+    assert(readings(cols, items, depth) =~= seq![reading]);
+}
+
+/// "Of one function", `stats()` gives that function's rows.
+proof fn lemma_one_wider(was: flow::May, reading: Reading, outer: Reading)
+    requires
+        outer == stats_of(seq![reading]),
+    ensures
+        forall|g: Ground, a: Events| #[trigger]
+            flow::behind(was, alone(reading))(g, a) ==> flow::behind(was, alone(outer))(g, a),
+{
+    assert forall|q: Asked, before: Events, after: Events| #[trigger]
+        (reading.gives)(q, before, after) implies (outer.gives)(q, before, after) by {
+        reveal(stats_of);
+        reveal(aggregates::stats);
+        let functions = functions_of(q, seq![reading]);
+        assert(functions.len() == 1 && functions[0] == as_function(q, reading));
+        assert(aggregates::gives(functions[0], before, after));
+    }
+    assert forall|g: Ground, a: Events| #[trigger]
+        flow::behind(was, alone(reading))(g, a) implies flow::behind(was, alone(outer))(g, a) by {
+        let (before, made) = choose|before: Events, made: Events| #[trigger]
+            was(g, before) && #[trigger] alone(reading)(g, before, made) && all_alike(made, a);
+        let read = choose|read: Events| #[trigger]
+            in_any_order(before, read) && (reading.gives)(rows_asked(g), read, made);
+        assert(alone(outer)(g, before, made));
+    }
+}
 
 /// The row of functions that give the least or the greatest is as the module makes it: what
 /// they give of no event is no value already.

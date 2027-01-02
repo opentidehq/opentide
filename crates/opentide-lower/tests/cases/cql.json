@@ -31257,5 +31257,187 @@
     }
    }
   }
+ },
+ {
+  "name": "a list of one function, [count()], gives that function's row",
+  "query": "[count()]",
+  "covers": [
+   "function::stats"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-stats.html",
+  "events": [
+   {
+    "fields": {
+     "n": "3"
+    }
+   },
+   {
+    "fields": {
+     "n": "5"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "_count": 2
+   }
+  ]
+ },
+ {
+  "name": "a list of one function, stats([count()]), gives that function's row",
+  "query": "stats([count()])",
+  "covers": [
+   "function::stats"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-stats.html",
+  "events": [
+   {
+    "fields": {
+     "n": "3"
+    }
+   },
+   {
+    "fields": {
+     "n": "5"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "_count": 2
+   }
+  ]
+ },
+ {
+  "name": "a list of one function, [sum(n)], gives that function's row",
+  "query": "[sum(n)]",
+  "covers": [
+   "function::stats"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-stats.html",
+  "events": [
+   {
+    "fields": {
+     "n": "3"
+    }
+   },
+   {
+    "fields": {
+     "n": "5"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "_sum": 8.0
+   }
+  ]
+ },
+ {
+  "name": "a list of one function, [collect(n)], gives that function's row",
+  "query": "[collect(n)]",
+  "covers": [
+   "function::stats"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-stats.html",
+  "events": [
+   {
+    "fields": {
+     "n": "3"
+    }
+   },
+   {
+    "fields": {
+     "n": "5"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": "3\n5"
+   }
+  ]
+ },
+ {
+  "name": "a list of one function, stats([collect(n)]), gives that function's row",
+  "query": "stats([collect(n)])",
+  "covers": [
+   "function::stats"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-stats.html",
+  "events": [
+   {
+    "fields": {
+     "n": "3"
+    }
+   },
+   {
+    "fields": {
+     "n": "5"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": "3\n5"
+   }
+  ]
+ },
+ {
+  "name": "a list of one function, [count(n, distinct=true)], gives that function's row",
+  "query": "[count(n, distinct=true)]",
+  "covers": [
+   "function::stats"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-stats.html",
+  "events": [
+   {
+    "fields": {
+     "n": "3"
+    }
+   },
+   {
+    "fields": {
+     "n": "5"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "_count": 2
+   }
+  ]
+ },
+ {
+  "name": "a list of one function, stats([selectLast(n)]), gives that function's row",
+  "query": "stats([selectLast(n)])",
+  "covers": [
+   "function::stats"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-stats.html",
+  "events": [
+   {
+    "fields": {
+     "n": "3"
+    }
+   },
+   {
+    "fields": {
+     "n": "5"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": "5"
+   }
+  ]
  }
 ]
