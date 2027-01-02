@@ -27,6 +27,7 @@ mod json_read;
 pub(in crate::cql) mod json_step;
 mod kv_step;
 mod latest;
+mod picked;
 mod lists;
 mod matched;
 mod orders;
