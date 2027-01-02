@@ -72,6 +72,7 @@ pub(in crate::kql) open spec fn abreast(
         may: in_any_order(join_rows(q.names, t, u, pairs, looks_up, kind)),
         given: u.given,
         untold: t.untold || u.untold,
+        sorted: false,
     }
 }
 

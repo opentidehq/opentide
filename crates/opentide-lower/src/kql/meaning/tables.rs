@@ -382,6 +382,7 @@ pub(in crate::kql) open spec fn workspace(q: Asked, name: Text) -> Tabled {
             ),
             given: q.given,
             untold: false,
+            sorted: false,
         },
         None => Tabled {
             columns: Seq::empty(),
@@ -390,6 +391,7 @@ pub(in crate::kql) open spec fn workspace(q: Asked, name: Text) -> Tabled {
             may: in_any_order(exactly(Ok(events_of(q.events, name)))),
             given: q.given,
             untold: false,
+            sorted: false,
         },
     }
 }
@@ -412,6 +414,7 @@ pub(in crate::kql) open spec fn fitting(q: Asked, pattern: Text) -> Tabled {
         ),
         given: q.given,
         untold: false,
+        sorted: false,
     }
 }
 
@@ -573,6 +576,7 @@ pub(in crate::kql) open spec fn written_table(q: Asked, s: Source) -> Tabled
                         may: refused(),
                         given: q.given,
                         untold: false,
+                        sorted: false,
                     },
                 )
             } else {
@@ -591,6 +595,7 @@ pub(in crate::kql) open spec fn written_table(q: Asked, s: Source) -> Tabled
                     ),
                     given: q.given,
                     untold: false,
+                    sorted: false,
                 }
             }
         },
@@ -740,6 +745,7 @@ pub(in crate::kql) open spec fn external_table(q: Asked, s: Source) -> Tabled
                     ),
                     given: q.given,
                     untold: false,
+                    sorted: false,
                 },
                 _ => boxed_table(q, "externaldata"@, Seq::empty()),
             }
@@ -820,6 +826,7 @@ pub(in crate::kql) open spec fn ranged(q: Asked, s: Source) -> Tabled
                     ),
                     given: q.given,
                     untold: false,
+                    sorted: false,
                 },
                 // Of bounds the query does not write, what each comes to.
                 _ => Tabled {
@@ -841,6 +848,7 @@ pub(in crate::kql) open spec fn ranged(q: Asked, s: Source) -> Tabled
                             ),
                     given: q.given,
                     untold: false,
+                    sorted: false,
                 },
             }
         },
@@ -964,6 +972,7 @@ pub(in crate::kql) open spec fn printed(q: Asked, s: Source) -> Tabled
                 may: exactly(Ok(seq![Seq::empty()])),
                 given: q.given,
                 untold: false,
+                sorted: false,
             };
             let made = prints(q, s, start, items@.len());
             if stands_twice(items@) {
@@ -1155,6 +1164,7 @@ pub(in crate::kql) open spec fn only(made: Tabled, names: Seq<Text>) -> Tabled {
         ),
         given: made.given,
         untold: made.untold,
+        sorted: made.sorted,
     }
 }
 
@@ -1483,6 +1493,7 @@ pub(in crate::kql) open spec fn counted(before: Tabled, name: Text) -> Tabled {
         ),
         given: before.given,
         untold: false,
+        sorted: false,
     }
 }
 
@@ -1512,7 +1523,7 @@ pub(in crate::kql) open spec fn taken(before: Tabled, n: int) -> Tabled {
 
 /// "`sample`": so many of the rows, which the engine picks, in no order.
 pub(in crate::kql) open spec fn sampled(before: Tabled, n: int) -> Tabled {
-    taken(with_rows(before, in_any_order(before.may)), n)
+    Tabled { sorted: false, ..taken(with_rows(before, in_any_order(before.may)), n) }
 }
 
 /// Whether, of two rows' keys, the second is to come before the first: the
@@ -1679,16 +1690,26 @@ pub(in crate::kql) open spec fn first_stop(fates: Seq<Seq<Fate<Value>>>, n: nat)
 pub(in crate::kql) open spec fn in_keys_order(q: Asked, before: Tabled, s: Stage) -> Tabled
     decreases s, 0nat, 2nat,
 {
-    with_rows(
-        before,
-        then(
-            before.may,
-            |rows: Seq<Record>|
-                |f: Fate<Seq<Record>>|
-                    exists|fates: Seq<Seq<Fate<Value>>>, order: Seq<int>| #[trigger]
-                        sorted_of(sorts_of(s), keyed(q, before, s, rows), rows, fates, order, f),
-        ),
-    )
+    Tabled {
+        sorted: true,
+        ..with_rows(
+            before,
+            then(
+                before.may,
+                |rows: Seq<Record>|
+                    |f: Fate<Seq<Record>>|
+                        exists|fates: Seq<Seq<Fate<Value>>>, order: Seq<int>| #[trigger]
+                            sorted_of(
+                                sorts_of(s),
+                                keyed(q, before, s, rows),
+                                rows,
+                                fates,
+                                order,
+                                f,
+                            ),
+            ),
+        )
+    }
 }
 
 /// "`sort`" and "`order`": the rows in the order of their keys. "`top n by
@@ -1866,8 +1887,12 @@ pub(in crate::kql) open spec fn step(q: Asked, before: Tabled, s: Stage) -> Tabl
         Does::Take(word, n) => match count_of(after(q, before), n) {
             Some(n) => if word@ == "sample"@ {
                 sampled(before, n)
-            } else {
+            } else if before.sorted {
                 taken(before, n)
+            } else {
+                // "There is no guarantee which records are returned, unless the source data is
+                // sorted."
+                sampled(before, n)
             },
             // Of a count that the query does not write, a box of the stage.
             None => match n {
@@ -1916,6 +1941,7 @@ pub(in crate::kql) open spec fn step(q: Asked, before: Tabled, s: Stage) -> Tabl
                 may: then(before.may, |rows: Seq<Record>| boxed(q, name@, seq![rows])),
                 given: before.given,
                 untold: before.untold,
+                sorted: false,
             },
         },
     }
@@ -1960,6 +1986,7 @@ pub(in crate::kql) open spec fn invoked(q: Asked, before: Tabled, s: Stage) -> T
                 may: then(before.may, |rows: Seq<Record>| boxed(q, c.name@, seq![rows])),
                 given: before.given,
                 untold: before.untold,
+                sorted: false,
             },
         },
         _ => before,

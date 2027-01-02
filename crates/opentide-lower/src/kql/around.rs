@@ -14,7 +14,7 @@ use super::meaning::tables::grouped::{
     is_bare, limit_of, member, of_each_row, of_group, of_members, of_outcomes, one_value, places,
     stop_of, test_place, tests_at, values_at,
 };
-use super::meaning::tables::rows::{any_order, in_order_of};
+use super::meaning::tables::rows::in_order_of;
 use super::meaning::{
     Asked, Members, Tabled, argument_type, argument_types, call, call_type, chain_type, constant,
     constant_argument, declared, outside, own_function, plain, test, type_of, value,
@@ -182,7 +182,7 @@ pub(in crate::kql) proof fn lemma_bare_within(
 {
     let b = of_members(q, t, rows, r);
     let order = choose|order: Seq<int>| #[trigger]
-        is_order(order, rows.len()) && (any_order(t) || order == places(rows.len())) && value(
+        is_order(order, rows.len()) && (!t.sorted || order == places(rows.len())) && value(
             of_group(q, t, in_order_of(rows, order)),
             e,
         )(f);
@@ -194,7 +194,7 @@ pub(in crate::kql) proof fn lemma_bare_within(
     assert(value(b, e) == plain(b, e));
     assert(plain(b, e) == call(b, e));
     lemma_same_aggregate(a, c, e);
-    if !any_order(t) {
+    if t.sorted {
         assert(turned =~= rows);
         assert(c == b);
     }

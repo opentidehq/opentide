@@ -29,7 +29,6 @@ use super::super::meaning::tables::grouped::{
 };
 use super::super::meaning::tables::named::{apart, first_names, last_number};
 use super::super::meaning::tables::on_row;
-use super::super::meaning::tables::rows::any_order;
 use super::super::meaning::tables::shapes::shape_step;
 use super::super::meaning::{Asked, Tabled, found};
 use super::super::narrowed::read;
@@ -310,7 +309,7 @@ pub(in crate::kql) open spec fn covers_beside(
             #[trigger] other_names(aggs)[i],
         )
     &&& forall|i: int|
-        0 <= i < others.len() && read_of(item_value(#[trigger] others[i])) is Some ==> any_order(t)
+        0 <= i < others.len() && read_of(item_value(#[trigger] others[i])) is Some ==> !t.sorted
     &&& forall|i: int|
         0 <= i < others.len() ==> has_values(
             shape,

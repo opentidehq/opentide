@@ -23,7 +23,7 @@ use super::super::meaning::tables::grouped::{
     or_zero, places, present_at, rows_at, stop_of, test_place, tests_at, values_at,
 };
 use super::super::meaning::tables::on_row;
-use super::super::meaning::tables::rows::{any_order, in_order_of};
+use super::super::meaning::tables::rows::in_order_of;
 use super::super::meaning::{
     self, Asked, Members, Tabled, constant, number_type, test, type_of, value,
 };
@@ -1124,7 +1124,7 @@ pub(in crate::kql) proof fn lemma_said_of(
         made_ty(made) == reads_ty(q, t, ask),
         is_whole(made, ask),
         fits_type(ask.which, read_type(on_row(q, t, Seq::empty()), ask)),
-        ask.value is Some ==> any_order(t),
+        ask.value is Some ==> !t.sorted,
         forall|i: int| 0 <= i < members.len() ==> 0 <= #[trigger] members[i] < rows.len(),
         forall|i: int| 0 <= i < rows.len() ==> has_its_own(q, t, ask, (#[trigger] rows[i]).row),
         is_given(
@@ -1262,7 +1262,7 @@ proof fn lemma_reads_some(
         is_read(a, ask, made),
         made_ty(made) == reads_ty(q, t, ask),
         fits_type(ask.which, read_type(on_row(q, t, Seq::empty()), ask)),
-        any_order(t),
+        !t.sorted,
         forall|i: int| 0 <= i < members.len() ==> 0 <= #[trigger] members[i] < rows.len(),
         forall|i: int| 0 <= i < rows.len() ==> has_its_own(q, t, ask, (#[trigger] rows[i]).row),
         is_order(order, counted(rows, members, reads_where(q, t, ask)).len()),
@@ -1456,7 +1456,7 @@ proof fn lemma_says(q: Asked, t: Tabled, ask: Said, rows: Seq<Record>, order: Se
     requires
         fits_type(ask.which, reads_ty(q, t, ask)),
         is_order(order, rows.len()),
-        any_order(t) || order == places(rows.len()),
+        !t.sorted || order == places(rows.len()),
         forall|i: int|
             0 <= i < rows.len() ==> has_its_own(q, t, ask, #[trigger] in_order_of(rows, order)[i]),
         gives_of(
@@ -1511,7 +1511,7 @@ pub(in crate::kql) proof fn lemma_asked_gives(
 {
     let ask = said(e)->0;
     let order = choose|order: Seq<int>| #[trigger]
-        is_order(order, rows.len()) && (any_order(t) || order == places(rows.len())) && {
+        is_order(order, rows.len()) && (!t.sorted || order == places(rows.len())) && {
             let turned = in_order_of(rows, order);
             &&& forall|i: int|
                 0 <= i < turned.len() ==> has_its_own(q, t, ask, #[trigger] turned[i])

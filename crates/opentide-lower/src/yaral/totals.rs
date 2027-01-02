@@ -241,7 +241,7 @@ proof fn lemma_added_either(n: int, d: int, a: int, b: int, p: int, q: int)
 }
 
 /// The sum and the sum of squares do not depend on the order.
-proof fn lemma_sums_turned(xs: Seq<Value>, ys: Seq<Value>)
+pub(crate) proof fn lemma_sums_turned(xs: Seq<Value>, ys: Seq<Value>)
     requires
         xs.to_multiset() == ys.to_multiset(),
     ensures
@@ -271,7 +271,7 @@ proof fn lemma_sums_turned(xs: Seq<Value>, ys: Seq<Value>)
 }
 
 /// Of what sort the values are does not either.
-proof fn lemma_sort_turned(xs: Seq<Value>, ys: Seq<Value>)
+pub(crate) proof fn lemma_sort_turned(xs: Seq<Value>, ys: Seq<Value>)
     requires
         forall|v: Value| ys.contains(v) <==> xs.contains(v),
     ensures
@@ -339,7 +339,7 @@ proof fn lemma_extreme_stands(xs: Seq<Value>, greatest: bool)
 }
 
 /// So of values that are one where they stand alike it is the same in every order.
-pub(super) proof fn lemma_extreme_turned(xs: Seq<Value>, ys: Seq<Value>, greatest: bool)
+pub(crate) proof fn lemma_extreme_turned(xs: Seq<Value>, ys: Seq<Value>, greatest: bool)
     requires
         xs.len() > 0,
         ys.len() > 0,
@@ -458,7 +458,7 @@ pub(super) proof fn lemma_different_keys(xs: Seq<Value>)
 }
 
 /// How many are different does not depend on the order.
-proof fn lemma_different_turned(xs: Seq<Value>, ys: Seq<Value>)
+pub(crate) proof fn lemma_different_turned(xs: Seq<Value>, ys: Seq<Value>)
     requires
         forall|v: Value| ys.contains(v) <==> xs.contains(v),
     ensures

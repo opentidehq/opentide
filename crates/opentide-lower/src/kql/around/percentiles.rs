@@ -19,7 +19,7 @@ use super::super::meaning::tables::grouped::{
     present_at, several_of, types_given, values_at,
 };
 use super::super::meaning::tables::on_row;
-use super::super::meaning::tables::rows::{any_order, in_order_of};
+use super::super::meaning::tables::rows::in_order_of;
 use super::super::meaning::{Asked, Tabled, constant, type_of, value};
 use super::super::tabular::asks::Which;
 use super::super::tree::{Argument, Call, Expr, Item, Says};
@@ -283,7 +283,7 @@ pub(in crate::kql) proof fn lemma_percentiles_given(
             ),
         forall|j: int|
             0 <= j < rows.len() ==> has_its_own(q, t, percentile_said(c, 0)->0, #[trigger] rows[j]),
-        any_order(t) ==> reads_apart(q, t, percentile_said(c, 0)->0, rows),
+        !t.sorted ==> reads_apart(q, t, percentile_said(c, 0)->0, rows),
         gives_percentiles(q),
     ensures
         exists|xs: Seq<Fate<Value>>| #[trigger]
@@ -329,7 +329,7 @@ pub(in crate::kql) proof fn lemma_percentiles_given(
         let mine = percentile_said(c, i)->0;
         assert(ask_says(q, t, rows, mine, vals[i]));
         let order = choose|order: Seq<int>| #[trigger]
-            is_order(order, rows.len()) && (any_order(t) || order == places(rows.len())) && {
+            is_order(order, rows.len()) && (!t.sorted || order == places(rows.len())) && {
                 let turned = in_order_of(rows, order);
                 &&& forall|j: int|
                     0 <= j < turned.len() ==> has_its_own(q, t, mine, #[trigger] turned[j])
@@ -353,7 +353,7 @@ pub(in crate::kql) proof fn lemma_percentiles_given(
         let theirs = present_at(xs_of(q, t, mine, turned), kept_rows(n, None));
         assert(theirs == read.filter(there));
         assert(percentile_of(q, theirs, percent_at(c, i + 1)->0, vals[i]));
-        if any_order(t) {
+        if !t.sorted {
             assert(read =~= turned_to(raw, order));
             lemma_any_order_sorts(raw, order);
             lemma_turned(raw, order);
