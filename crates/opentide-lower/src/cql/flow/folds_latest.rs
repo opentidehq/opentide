@@ -303,7 +303,7 @@ pub open spec fn last_in_order(
             Value,
             opentide_semantics::env::Stop,
         >(value(table[i].row))
-    &&& a.order matches Some(order) && order.len() == 1 && order[0].dir is Asc && forall|
+    &&& a.order matches Some(order) && order.len() == 1 && forall|
         at: Scope,
         i: int,
     |
