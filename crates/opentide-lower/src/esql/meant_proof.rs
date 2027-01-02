@@ -39,7 +39,7 @@ use super::forked::{
     ran_branch, reorders, started_so,
 };
 use super::forked_proof::outs_of;
-use super::joined_proof::joined_may;
+use super::joined_proof::{come_united, joined_may, put_so};
 use super::looked::{is_look_of, names_of};
 use super::looked_proof::looks_as;
 use super::meaning::{Columns, single, stored, value};
@@ -65,7 +65,6 @@ use super::steps::{
     is_sayable, is_way, joined_so, leads_by, led, led_by, most_after, most_by, one_ready, pinned,
     plain_start, source_of, source_start, stirred,
 };
-use super::united_proof::one_of_each;
 use super::value::doubled;
 
 verus! {
@@ -1865,16 +1864,19 @@ proof fn lemma_joined_started(
     let parts = parts_of(t, ecs, source, by.runs);
     let cols = cols_of(by.after.env);
     assert(joined_may(parts, cols, source.is_series)(got));
-    let (subs, found) = choose|subs: Seq<Flow>, found: Seq<int>|
-        one_of_each(parts, subs) && super::joined_proof::all_tidy(
-            cols,
-            super::stages::all_rows(subs),
-        ) && #[trigger] super::joined_proof::put_so(subs, found, got.rows);
+    let (subs, names, tables, found) = choose|
+        subs: Seq<Flow>,
+        names: Set<Text>,
+        tables: Seq<Table>,
+        found: Seq<int>,
+    | #[trigger]
+        come_united(parts, cols, subs, names, tables) && #[trigger] put_so(tables, found, got.rows);
     let main = super::several_proof::count_main(source);
     assert(super::several_proof::main_part(t, ecs, source).len() == main);
     assert(super::united_proof::cols_in(parts).len() == parts.len());
     assert(source.subqueries@.len() > 0);
-    let meant = super::joined_proof::lemma_joined_meant(t, source, ecs, parts, subs, found, got);
+    let come = (subs, names, tables);
+    super::joined_proof::lemma_joined_meant(t, source, ecs, parts, come, found, got);
     let rest = subs.skip(main);
     assert forall|i: int| 0 <= i < rest.len() implies sub_ran(
         of_subquery(t, source.subqueries@[i]),
@@ -1890,7 +1892,7 @@ proof fn lemma_joined_started(
         assert(is_led(sub));
         lemma_sub_ran(by.runs[i], sub, t, cut, rest[i]);
     }
-    assert(joins_so(t, first.names@, of, cut, rest, meant));
+    assert(joins_so(t, first.names@, of, cut, rest, got));
 }
 
 /// The source of a query, and the commands behind it up to the first `FORK`.

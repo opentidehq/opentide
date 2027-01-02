@@ -18,7 +18,7 @@ use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Text, Value, column as cell_of, one};
+use opentide_semantics::value::{Record, Text, Value, column as cell_of, one};
 
 use super::coded::same_ty;
 use super::columns::in_order;
@@ -137,7 +137,23 @@ pub(super) open spec fn is_nulled(
     )
 }
 
-/// Whether a term is what a part's row has of a column of the union.
+/// What a part's row has of a column of the union.
+pub(super) open spec fn home_value(
+    e: Answers,
+    row: Record,
+    of: meaning::Columns,
+    parts: Seq<meaning::Columns>,
+    nulls: bool,
+    name: Text,
+) -> Value {
+    if is_nulled(parts, nulls, e, name) {
+        Value::Missing
+    } else {
+        one(cell_of(Value::Map(row), meaning::stored(of, name)))
+    }
+}
+
+/// Whether a term is that.
 pub(super) open spec fn gives_home(
     term: Term,
     of: meaning::Columns,
@@ -151,11 +167,7 @@ pub(super) open spec fn gives_home(
             w,
             term,
             at,
-            if is_nulled(parts, nulls, w.env, name) {
-                Value::Missing
-            } else {
-                one(cell_of(Value::Map(at.row), meaning::stored(of, name)))
-            },
+            home_value(w.env, at.row, of, parts, nulls, name),
         )
 }
 
@@ -506,7 +518,11 @@ fn differ(inputs: &[(Plan, Env)], name: &str) -> (bool, bool) {
 fn merged(inputs: &[(Plan, Env)], name: &str, is_fork: bool) -> Option<Column> {
     let mut found: Option<Column> = None;
     let (mut each, mut same, mut typed, mut one) = (true, true, true, true);
-    proof_decl! { let ghost all = cols_each(inputs@); }
+    proof_decl! {
+        let ghost all = cols_each(inputs@);
+        let ghost mut a: int = 0;
+        let ghost mut b: int = 0;
+    }
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
@@ -521,12 +537,11 @@ fn merged(inputs: &[(Plan, Env)], name: &str, is_fork: bool) -> Option<Column> {
                         ==> meaning::stored(all[k], name@) == f.stored@
                     &&& typed ==> forall|k: int| 0 <= k < i && may_have(#[trigger] all[k], name@)
                         ==> part_type(all[k], name@) == f.ty
-                    &&& exists|a: int| 0 <= a < i && may_have(#[trigger] all[a], name@)
-                        && part_type(all[a], name@) == f.ty
-                    &&& !typed ==> exists|b: int| 0 <= b < i && may_have(#[trigger] all[b], name@)
+                    &&& 0 <= a < i && may_have(all[a], name@) && part_type(all[a], name@) == f.ty
+                    &&& !typed ==> 0 <= b < i && may_have(all[b], name@)
                         && part_type(all[b], name@) != f.ty
                 },
-                None => forall|k: int| 0 <= k < i ==> !may_have(#[trigger] all[k], name@),
+                None => typed && forall|k: int| 0 <= k < i ==> !may_have(#[trigger] all[k], name@),
             },
         decreases inputs@.len() - i,
     ))]
@@ -542,9 +557,15 @@ fn merged(inputs: &[(Plan, Env)], name: &str, is_fork: bool) -> Option<Column> {
             }
             one = one && column.one;
             if let Some(first) = &found {
+                proof! {
+                    if typed && column.ty != first.ty {
+                        b = i as int;
+                    }
+                }
                 same = same && column.stored.as_str() == first.stored.as_str();
                 typed = typed && same_ty(column.ty, first.ty);
             } else {
+                proof! { a = i as int; }
                 found = Some(column);
             }
         } else {
@@ -558,11 +579,7 @@ fn merged(inputs: &[(Plan, Env)], name: &str, is_fork: bool) -> Option<Column> {
     let is_null = !is_fork && differ(inputs, name).0;
     proof! {
         let ty = first.ty;
-        let a = choose|a: int| 0 <= a < all.len() && may_have(#[trigger] all[a], name@)
-            && part_type(all[a], name@) == ty;
         if !typed {
-            let b = choose|b: int| 0 <= b < all.len() && may_have(#[trigger] all[b], name@)
-                && part_type(all[b], name@) != ty;
             assert forall|of: Ty| !#[trigger] all_typed(all, name@, of) by {
                 assert(may_have(all[a], name@) && may_have(all[b], name@));
             }
@@ -715,17 +732,9 @@ proof fn lemma_open_home(
             w,
             either,
             at,
-            if is_nulled(parts, nulls, w.env, name) {
-                Value::Missing
-            } else {
-                one(cell_of(Value::Map(at.row), place))
-            },
+            home_value(w.env, at.row, of, parts, nulls, name),
         ) by {
-        let v = if is_nulled(parts, nulls, w.env, name) {
-            Value::Missing
-        } else {
-            one(cell_of(Value::Map(at.row), place))
-        };
+        let v = home_value(w.env, at.row, of, parts, nulls, name);
         lemma_field_worth(w, there, at, place);
         assert(worth(w, none, at, Value::Missing)) by {
             assert forall|x: means::Term| #[trigger]
@@ -811,7 +820,7 @@ fn moved(of: &Env, all: &Env, types: &[Types]) -> Vec<(String, Term)> {
                 assert(set@.last().0@ == meaning::stored(u, name@));
                 assert(is_set(set@, meaning::stored(u, name@)));
             }
-            assert forall|at: Text| is_set(before, at) implies is_set(set@, at) by {
+            assert forall|at: Text| #[trigger] is_set(before, at) implies is_set(set@, at) by {
                 let k = choose|k: int| 0 <= k < before.len() && (#[trigger] before[k]).0@ == at;
                 assert(set@[k] == before[k]);
             }

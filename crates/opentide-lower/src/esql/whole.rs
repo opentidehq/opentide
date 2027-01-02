@@ -49,7 +49,7 @@ use opentide_semantics::json::Json;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::keys::Group;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Record, Text, Value};
+use opentide_semantics::value::{Record, Text, Value, value_at};
 use vstd::prelude::*;
 
 use super::Context;
@@ -74,7 +74,7 @@ use super::columns_proof::texts_in;
 #[cfg(verus_keep_ghost)]
 use super::columns_proof::{project_step, standing, tidy};
 #[cfg(verus_keep_ghost)]
-use super::columns_proof::{row_stands, stands_for};
+use super::columns_proof::{known_to, row_stands, seen, stands_for};
 #[cfg(verus_keep_ghost)]
 use super::dedup::dedup_step;
 #[cfg(verus_keep_ghost)]
@@ -158,7 +158,8 @@ use super::stages::{
 };
 #[cfg(verus_keep_ghost)]
 use super::stages::{
-    branch_rows, fork_union, forked, rows_of, set_column, taken_first, union_columns,
+    all_united, cell, fork_union, forked, may_have, mixed, numbered, row_united, rows_of,
+    set_column, table_united, tagged, taken_first,
 };
 #[cfg(verus_keep_ghost)]
 use super::stats_named;
@@ -187,11 +188,9 @@ use super::steps::{holds_in, is_sortless, lemma_holds_in_more, start_flags};
 #[cfg(verus_keep_ghost)]
 use super::turned_proof::sort_step;
 #[cfg(verus_keep_ghost)]
-use super::united_proof::{alike, of_one_shape};
-#[cfg(verus_keep_ghost)]
 use super::unsorted_proof::events_mind_no_sort;
 #[cfg(verus_keep_ghost)]
-use super::value::Ty;
+use super::value::{Ty, doubled};
 #[cfg(verus_keep_ghost)]
 use super::{
     evaluated_proof::{field_cols, field_static},
@@ -2448,9 +2447,9 @@ proof fn lemma_where_answers(
 }
 
 // A `FORK` of two `WHERE`s gives only rows that one of them keeps ------------------------------
-/// The columns behind a `FORK` of two branches that leave `cols`.
+/// The columns of a branch that leaves `cols`, with its name.
 spec fn both_cols(cols: Columns) -> Columns {
-    set_column(union_columns(seq![cols, cols]), "_fork"@, Ty::Text, true)
+    set_column(cols, "_fork"@, Ty::Text, true)
 }
 
 /// Whether `row`, of a table with the columns `got`, is a row of the source that `a` or `b`
@@ -2781,14 +2780,6 @@ proof fn lemma_forked_where_answers(
     }
     let after_cols = Seq::new(runs.len(), |i: int| cols_of(runs[i].after.env));
     assert(after_cols =~= seq![cols, cols]);
-    assert(of_one_shape(after_cols)) by {
-        assert forall|i: int| 0 <= i < after_cols.len() implies alike(
-            #[trigger] after_cols[i],
-            after_cols[0],
-        ) by {
-            assert(after_cols[i] == after_cols[0]);
-        }
-    }
     assert(fork_ready(before, of_branches, runs, t)) by {
         assert forall|i: int| 0 <= i < runs.len() implies (#[trigger] runs[i]).pipe.turns().len()
             == 0 by {
@@ -2847,15 +2838,22 @@ proof fn lemma_forked_where_answers(
                 outs_of(forked_by, start_of, outs) && fork_union(start_of, outs, meant);
             assert(outs.len() == 2);
             assert(forked_by.cols[0] == cols && forked_by.cols[1] == cols);
-            assert(outs.map_values(|o: Flow| o.cols) =~= seq![cols, cols]);
-            assert(meant.cols == both_cols(cols));
-            let n0 = outs[0].rows.len();
-            let parts_rows = branch_rows(outs);
-            assert(outs.drop_last().drop_last() =~= Seq::<Flow>::empty());
-            assert(outs.drop_last().last() == outs[0]);
-            assert(branch_rows(outs.drop_last().drop_last()) =~= Seq::<(int, Tuple)>::empty());
-            reveal_with_fuel(branch_rows, 3);
-            assert(parts_rows.len() == n0 + outs[1].rows.len());
+            let named = tagged(outs);
+            let tables = choose|tables: Seq<Table>| #[trigger]
+                all_united(named, meant.cols, Set::empty(), tables) && mixed(
+                    numbered(tables),
+                    meant.rows,
+                );
+            assert(tables.len() == 2);
+            assert(table_united(named[0], meant.cols, Set::empty(), tables[0]));
+            assert(table_united(named[1], meant.cols, Set::empty(), tables[1]));
+            let n0 = tables[0].len();
+            let parts_rows = numbered(tables);
+            assert(tables.drop_last().drop_last() =~= Seq::<Table>::empty());
+            assert(tables.drop_last().last() == tables[0]);
+            assert(numbered(tables.drop_last().drop_last()) =~= Seq::<(int, Tuple)>::empty());
+            reveal_with_fuel(numbered, 3);
+            assert(parts_rows.len() == n0 + tables[1].len());
             let places = choose|places: Seq<int>| #[trigger]
                 picks(rows_of(parts_rows), meant.rows, places) && (forall|i: int, j: int|
                     0 <= i < j < places.len() && parts_rows[#[trigger] places[i]].0
@@ -2873,7 +2871,15 @@ proof fn lemma_forked_where_answers(
                 q - n0
             };
             assert(meant.rows[p] == parts_rows[q].1);
-            assert(parts_rows[q].1.row == forked(outs[which].rows[at].row, which));
+            assert(parts_rows[q].1 == tables[which][at]);
+            assert(named[which].rows[at].row == forked(outs[which].rows[at].row, which));
+            assert(row_united(
+                named[which].cols,
+                named[which].rows[at].row,
+                meant.cols,
+                Set::empty(),
+                tables[which][at].row,
+            ));
             let cond = if which == 0 {
                 a
             } else {
@@ -2912,6 +2918,29 @@ proof fn lemma_forked_where_answers(
             lemma_branch_row(t, source, cond, Seq::empty(), start_of, outs[which], at);
             let s = outs[which].rows[at].row;
             assert(from_row(t, source, cols, unsorted(s)));
+            assert(named[which].cols == both_cols(cols));
+            let y = u.rows[p].row;
+            assert(row_stands(both_cols(cols), forked(s, which), u.cols, y)) by {
+                assert forall|name: Text| #[trigger]
+                    known_to(u.cols, name) && seen(both_cols(cols), forked(s, which), name) == seen(
+                        u.cols,
+                        y,
+                        name,
+                    ) || !known_to(u.cols, name) && value_at(y, doubled(name)) is Missing by {
+                    assert(may_have(both_cols(cols), name));
+                    let out = tables[which][at].row;
+                    assert(cell(meant.cols, out, name) == cell(
+                        both_cols(cols),
+                        forked(s, which),
+                        name,
+                    ));
+                    assert(known_to(u.cols, name) ==> seen(meant.cols, out, name) == seen(
+                        u.cols,
+                        y,
+                        name,
+                    ));
+                }
+            }
         }
     }
     lemma_gives_weaker(r, h, cols_of(now.env), false, whole, only);

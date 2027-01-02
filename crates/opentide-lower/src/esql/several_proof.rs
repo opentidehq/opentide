@@ -1,5 +1,5 @@
 //! What a `FROM` of several parts gives: the rows of its indices and those that each of its
-//! subqueries gives, where the parts know the columns alike.
+//! subqueries gives, each with its columns where the union has them.
 //!
 //! A subquery is a query of its own, so what is said of it is what
 //! [`leads_by`](super::steps::leads_by) says of every query. The theorem is on the plan of
@@ -15,25 +15,22 @@ use super::columns_proof::{tidy, tidy_row};
 use super::evaluated_proof::lemma_gives_more;
 use super::expr::{Env, Lower};
 use super::fits::{cols_of, extends};
+use super::homed_proof::{lemma_unions_give, united_may};
 use super::joined_proof::joined_may;
 use super::meaning::Columns;
 use super::sorted::Pipe;
 use super::sorted_proof::turned;
 use super::sources_proof::{events_ok, from_columns, from_may, is_plain, metadata_of, reads_well};
 use super::staged::{How, gives, gives_so, is_read, singles};
-use super::stages::{Flow, Told, all_rows, asked, of_subquery};
+use super::stages::{Flow, Told, asked, of_subquery, unites};
 use super::steps::{
     Been, Start, all_ready, begins, by_of, is_begun, is_for, leads_by, led_by, plain_start,
     source_of, source_start,
 };
-use super::united::{cols_each, plans_each};
-use super::united_proof::{
-    Part, alike, cols_in, lemma_gives_alike, lemma_gives_union, lemma_tidy_alike, of_one_shape,
-    one_of_each, rows_of_each, told_as,
-};
+use super::united::{cols_each, plans_each, unions};
+use super::united_proof::{Part, cols_in};
 use crate::form::{Plan, Value as _};
-use crate::made::nodes::is_node;
-use crate::made::{each, says_plan};
+use crate::made::says_plan;
 
 verus! {
 
@@ -102,7 +99,8 @@ pub(super) open spec fn joined_start(
         is_for: |t: Told|
             {
                 &&& all_runs_ready(t, ecs, source, by.runs)
-                &&& of_one_shape(cols_in(parts_of(t, ecs, source, by.runs)))
+                // A `FROM` names something: the reader refuses another.
+                &&& source.subqueries@.len() > 0
                 &&& by.after.env.series == source.is_series
                 // The rows of a `TS` are in no order that the engine gives them.
                 &&& forall|i: int|
@@ -258,12 +256,10 @@ pub(super) open spec fn all_runs_ready(t: Told, ecs: bool, of: Source, runs: Seq
             && runs[i].pipe.turns().len() == 0
 }
 
-/// What the lowering of a `FROM` of several parts says: where the parts know the columns
-/// alike, its plan gives the rows that each part gives, one part after the other, and its
-/// columns are those of each part. With [`lemma_union_stands`] this is the union that
+/// What the lowering of a `FROM` of several parts says: its plan gives the rows that each part
+/// gives, one part after the other, with the columns that the meaning says a union has. With
+/// [`lemma_joined_meant`](super::joined_proof::lemma_joined_meant) this is the union that
 /// [`from_command`](super::stages::from_command) says, of the tables that the parts give.
-///
-/// [`lemma_union_stands`]: super::united_proof::lemma_union_stands
 pub(super) open spec fn is_several(
     first: Lower<'_>,
     of: Source,
@@ -277,14 +273,12 @@ pub(super) open spec fn is_several(
     &&& now.last_cut == first.last_cut
     &&& now.names == first.names
     &&& forall|t: Told| #[trigger]
-        all_runs_ready(t, first.env.ecs, of, runs) && of_one_shape(
-            cols_in(parts_of(t, first.env.ecs, of, runs)),
-        ) ==> {
+        all_runs_ready(t, first.env.ecs, of, runs) && of.subqueries@.len() > 0 ==> {
             let h = How { t, named: now.s.named() };
             let parts = parts_of(t, first.env.ecs, of, runs);
-            &&& gives(r, h, cols_of(now.env), now.env.series, rows_of_each(parts))
-            &&& forall|i: int|
-                0 <= i < parts.len() ==> alike((#[trigger] parts[i]).cols, cols_of(now.env))
+            let cols = cols_of(now.env);
+            &&& unites(cols_in(parts), true, cols)
+            &&& gives(r, h, cols, now.env.series, united_may(parts, cols, true))
             &&& tidy(r, h, cols_of(now.env))
         }
 }
@@ -509,32 +503,6 @@ proof fn lemma_one_part(
     }
 }
 
-/// One part alone gives the rows of each part.
-proof fn lemma_gives_only(r: Json, h: How, parts: Seq<Part>, cols: Columns)
-    requires
-        parts.len() == 1,
-        alike(parts[0].cols, cols),
-        gives(r, h, parts[0].cols, parts[0].series, parts[0].may),
-    ensures
-        gives(r, h, cols, parts[0].series, rows_of_each(parts)),
-        tidy(r, h, parts[0].cols) ==> tidy(r, h, cols),
-{
-    let part = parts[0];
-    lemma_gives_alike(r, h, part.cols, cols, part.series, part.may);
-    let (had, whole) = (told_as(part.cols, part.may), rows_of_each(parts));
-    assert forall|f: Flow|
-        f.cols == cols && f.series == part.series && had(f) implies #[trigger] whole(f) by {
-        let sub = Flow { cols: part.cols, ..f };
-        let subs = seq![sub];
-        assert(one_of_each(parts, subs));
-        lemma_one_alone(sub);
-    }
-    super::sorted_proof::lemma_gives_weaker(r, h, cols, part.series, had, whole);
-    if tidy(r, h, part.cols) {
-        lemma_tidy_alike(r, h, part.cols, cols);
-    }
-}
-
 /// The plan of a `FROM` of several parts, from the plans of the parts.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_is_several(
@@ -555,16 +523,7 @@ pub(super) proof fn lemma_is_several(
         now.aggs is None,
         now.last_cut == first.last_cut,
         now.names == first.names,
-        of_one_shape(cols_each(inputs)) ==> {
-            &&& forall|i: int|
-                0 <= i < inputs.len() ==> alike(#[trigger] cols_each(inputs)[i], cols_of(now.env))
-            &&& inputs.len() == 1 ==> r == inputs[0].0.formal()
-            &&& inputs.len() > 1 ==> is_node(
-                r,
-                "union"@,
-                seq![("inputs"@, each(plans_each(inputs)))],
-            )
-        },
+        inputs.len() > 0 ==> unions(inputs, cols_of(now.env), true, r),
     ensures
         is_several(first, of, runs, now, r),
 {
@@ -572,7 +531,8 @@ pub(super) proof fn lemma_is_several(
     hide(are_parts);
     hide(in_line);
     hide(part_of);
-    hide(alike);
+    hide(unions);
+    hide(unites);
     hide(starts_several);
     let ecs = first.env.ecs;
     let cols = cols_of(now.env);
@@ -581,13 +541,11 @@ pub(super) proof fn lemma_is_several(
         reveal(are_parts);
     }
     assert forall|t: Told| #[trigger]
-        all_runs_ready(t, ecs, of, runs) && of_one_shape(
-            cols_in(parts_of(t, ecs, of, runs)),
-        ) implies {
+        all_runs_ready(t, ecs, of, runs) && of.subqueries@.len() > 0 implies {
         let h = How { t, named: now.s.named() };
         let parts = parts_of(t, ecs, of, runs);
-        &&& gives(r, h, cols, now.env.series, rows_of_each(parts))
-        &&& forall|i: int| 0 <= i < parts.len() ==> alike((#[trigger] parts[i]).cols, cols)
+        &&& unites(cols_in(parts), true, cols)
+        &&& gives(r, h, cols, now.env.series, united_may(parts, cols, true))
         &&& tidy(r, h, cols)
     } by {
         let h = How { t, named: now.s.named() };
@@ -602,38 +560,16 @@ pub(super) proof fn lemma_is_several(
             assert(plans[i] == inputs[i].0);
             lemma_one_part(t, first, of, runs, inputs, h, i);
         }
-        assert(cols_each(inputs) =~= cols_in(parts)) by {
-            assert forall|i: int| 0 <= i < parts.len() implies cols_each(inputs)[i] == cols_in(
-                parts,
-            )[i] by {
-                assert(parts[i].cols == cols_of(inputs[i].1));
-            }
-        }
-        assert forall|i: int| 0 <= i < parts.len() implies alike(
-            (#[trigger] parts[i]).cols,
-            cols,
-        ) by {
-            assert(cols_each(inputs)[i] == parts[i].cols);
+        assert forall|i: int| 0 <= i < parts.len() implies cols_each(inputs)[i] == (
+        #[trigger] parts[i]).cols by {
+            assert(parts[i].cols == cols_of(inputs[i].1));
         }
         assert(parts.len() > 0);
         if parts.len() == 1 {
-            assert(plans[0] == inputs[0].0);
             assert(parts[0].series == inputs[0].1.series);
-            lemma_gives_only(r, h, parts, cols);
-        } else {
-            lemma_gives_union(r, plans, h, parts, cols, now.env.series);
         }
+        lemma_unions_give(inputs, cols, true, r, h, parts, now.env.series);
     }
-}
-
-/// The rows of one table alone.
-proof fn lemma_one_alone(f: Flow)
-    ensures
-        all_rows(seq![f]) == f.rows,
-{
-    let tables = seq![f].map_values(|p: Flow| p.rows);
-    assert(tables =~= seq![f.rows]);
-    tables.lemma_flatten_one_element();
 }
 
 /// Whether an input is the indices of a `FROM`, as the lowering reads them.

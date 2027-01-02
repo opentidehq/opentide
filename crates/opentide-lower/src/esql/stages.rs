@@ -1043,9 +1043,7 @@ pub open spec fn tagged(outs: Seq<Flow>) -> Seq<Flow> {
         |n: int|
             Flow {
                 cols: set_column(outs[n].cols, "_fork"@, Ty::Text, true),
-                rows: outs[n].rows.map_values(
-                    |r: Tuple| of_events(r, forked(outs[n].cols, r.row, n)),
-                ),
+                rows: outs[n].rows.map_values(|r: Tuple| of_events(r, forked(r.row, n))),
                 series: outs[n].series,
             },
     )

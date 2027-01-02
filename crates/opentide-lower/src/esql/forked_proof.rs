@@ -6,7 +6,6 @@
 //! of them gives what [`fork_union`] says. Its premise on a branch is what
 //! [`super::steps`] proves of a pipeline, so it is asked with no open `SORT`: a branch that
 //! ends in one keeps its order in Elasticsearch, and the lowering leaves that order out.
-//! Branches that know a column differently are not told of, as in a `FROM` with subqueries.
 //!
 //! Only ghost code: a normal build has none of it.
 //!
@@ -25,21 +24,21 @@ use super::columns_proof::{
     lemma_with_flat, lemma_with_unmarked, no_other, row_stands, seen, stands_for, tidy, tidy_row,
 };
 use super::evaluated_proof::{lemma_map_names, lemma_map_rows};
-use super::fits::{named_type, said_single, singles_hold};
+use super::expr::Env;
+use super::fits::{cols_of, said_single, singles_hold};
+use super::homed_proof::{lemma_unions_give, may_null, united_may};
 use super::meaning::{Columns, read, stored};
 use super::staged::{How, gives, gives_so, is_read, singles, then};
 use super::stages::{
-    Flow, all_rows, asked, branch_rows, fork_union, forked, mixed, of_events, picks, rows_of,
-    set_column, union_columns,
+    self, Flow, all_united, asked, fork_union, forked, mixed, numbered, of_events, picks, rows_of,
+    set_column, unites,
 };
-use super::united_proof::{
-    Part, alike, has, lemma_gives_alike, lemma_gives_union, lemma_tidy_alike, lemma_union_alike,
-    of_one_shape, one_of_each, rows_of_each, told_as,
-};
+use super::united::{cols_each, plans_each, unions};
+use super::united_proof::{Part, cols_in, one_of_each};
 use super::value::{Ty, doubled};
 use crate::form::{Plan, Term, Value as _};
 use crate::made::nodes::is_node;
-use crate::made::{each, each_pair, pair, says_plan, says_term};
+use crate::made::{each_pair, pair, says_plan, says_term};
 use crate::told::{gives as term_gives, lemma_plain_gives};
 
 verus! {
@@ -225,39 +224,20 @@ pub(super) proof fn lemma_gives_tagged(
     }
 }
 
-/// The rows of the branches are those of each, one after the other.
-proof fn lemma_branch_rows(outs: Seq<Flow>, subs: Seq<Flow>)
-    requires
-        subs.len() == outs.len(),
-        forall|i: int|
-            0 <= i < outs.len() ==> tag_step(i, outs[i].cols)(outs[i], #[trigger] subs[i]),
+/// The rows of some tables without their numbers are those of each, one after the other.
+proof fn lemma_numbered(tables: Seq<Table>)
     ensures
-        rows_of(branch_rows(outs)) == all_rows(subs),
-        forall|k: int|
-            0 <= k < branch_rows(outs).len() ==> 0 <= (#[trigger] branch_rows(outs)[k]).0
-                < outs.len(),
-    decreases outs.len(),
+        rows_of(numbered(tables)) == tables.flatten(),
+    decreases tables.len(),
 {
-    let tables = subs.map_values(|f: Flow| f.rows);
     tables.lemma_flatten_and_flatten_alt_are_equivalent();
-    if outs.len() == 0 {
-        assert(rows_of(branch_rows(outs)) =~= all_rows(subs));
+    if tables.len() == 0 {
+        assert(rows_of(numbered(tables)) =~= tables.flatten());
     } else {
-        let (less, fewer) = (outs.drop_last(), subs.drop_last());
-        assert forall|i: int| 0 <= i < less.len() implies tag_step(i, less[i].cols)(
-            less[i],
-            #[trigger] fewer[i],
-        ) by {
-            assert(subs[i] == fewer[i]);
-        }
-        lemma_branch_rows(less, fewer);
-        let had = fewer.map_values(|f: Flow| f.rows);
-        assert(tables.drop_last() =~= had);
-        had.lemma_flatten_and_flatten_alt_are_equivalent();
-        let n = outs.len() - 1;
-        assert(tag_step(n, outs[n].cols)(outs[n], subs[n]));
-        assert(tables.last() == outs.last().rows.map_values(tagged(n)));
-        assert(rows_of(branch_rows(outs)) =~= all_rows(fewer) + tables.last());
+        let less = tables.drop_last();
+        lemma_numbered(less);
+        less.lemma_flatten_and_flatten_alt_are_equivalent();
+        assert(rows_of(numbered(tables)) =~= less.flatten() + tables.last());
     }
 }
 
@@ -270,89 +250,25 @@ proof fn lemma_unmixed(parts: Seq<(int, Tuple)>)
     assert(picks(rows_of(parts), rows_of(parts), places));
 }
 
-/// The columns of the branches with `_fork` are those of their union with it.
-proof fn lemma_fork_alike(all: Seq<Columns>, cols: Columns)
+/// A table stands for itself, where its rows are tidy.
+proof fn lemma_stands_itself(of: Flow)
     requires
-        of_one_shape(all),
-        alike(fork_columns(all[0]), cols),
+        forall|k: int| 0 <= k < of.rows.len() ==> tidy_row(of.cols, (#[trigger] of.rows[k]).row),
     ensures
-        alike(fork_columns(union_columns(all)), cols),
+        stands_for(of, of),
 {
-    lemma_union_alike(all);
-    lemma_fork_alike_one(union_columns(all), all[0]);
-    let (a, b) = (fork_columns(union_columns(all)), fork_columns(all[0]));
-    lemma_through(a, b, cols);
-}
-
-/// Columns known alike are so with `_fork`.
-pub(super) proof fn lemma_fork_alike_one(a: Columns, b: Columns)
-    requires
-        alike(a, b),
-    ensures
-        alike(fork_columns(a), fork_columns(b)),
-{
-    let (x, y) = (fork_columns(a), fork_columns(b));
-    assert(stored(a, "_fork"@) == stored(b, "_fork"@));
-    assert forall|name: Text| #[trigger] has(x, name) == has(y, name) by {
-        assert(has(a, name) == has(b, name));
-    }
-    assert forall|name: Text| #[trigger] stored(x, name) == stored(y, name) by {
-        assert(stored(a, name) == stored(b, name));
-    }
-    assert forall|name: Text| #[trigger] named_type(x, name) == named_type(y, name) by {
-        assert(named_type(a, name) == named_type(b, name));
-    }
-    assert forall|name: Text| #[trigger] said_single(x, name) == said_single(y, name) by {
-        assert(said_single(a, name) == said_single(b, name));
-    }
-}
-
-/// What is known alike to a second and to a third is so to the third.
-proof fn lemma_through(a: Columns, b: Columns, c: Columns)
-    requires
-        alike(a, b),
-        alike(b, c),
-    ensures
-        alike(a, c),
-{
-    assert forall|name: Text| #[trigger] has(a, name) == has(c, name) by {
-        assert(has(b, name) == has(c, name));
-    }
-    assert forall|name: Text| #[trigger] stored(a, name) == stored(c, name) by {
-        assert(stored(b, name) == stored(c, name));
-    }
-    assert forall|name: Text| #[trigger] named_type(a, name) == named_type(c, name) by {
-        assert(named_type(b, name) == named_type(c, name));
-    }
-    assert forall|name: Text| #[trigger] said_single(a, name) == said_single(c, name) by {
-        assert(said_single(b, name) == said_single(c, name));
-    }
-}
-
-/// A table whose columns are known alike stands for it, where its rows are tidy.
-proof fn lemma_alike_stands(a: Columns, b: Columns, rows: Table, series: bool)
-    requires
-        alike(a, b),
-        forall|k: int| 0 <= k < rows.len() ==> tidy_row(b, (#[trigger] rows[k]).row),
-    ensures
-        stands_for(Flow { cols: a, rows, series }, Flow { cols: b, rows, series }),
-{
-    assert forall|name: Text| #[trigger] known_to(b, name) implies named_type(a, name)
-        == named_type(b, name) && said_single(a, name) == said_single(b, name) by {}
-    assert forall|name: Text| #[trigger] known_to(a, name) implies known_to(b, name) by {
-        assert(super::united_proof::has(a, name) == super::united_proof::has(b, name));
-    }
-    assert forall|k: int| 0 <= k < rows.len() implies row_stands(
-        a,
-        (#[trigger] rows[k]).row,
-        b,
-        rows[k].row,
+    assert forall|k: int| 0 <= k < of.rows.len() implies row_stands(
+        of.cols,
+        (#[trigger] of.rows[k]).row,
+        of.cols,
+        of.rows[k].row,
     ) by {
-        assert(tidy_row(b, rows[k].row));
+        let row = of.rows[k].row;
+        assert(tidy_row(of.cols, row));
         assert forall|name: Text| #[trigger]
-            known_to(b, name) && seen(a, rows[k].row, name) == seen(b, rows[k].row, name)
-                || !known_to(b, name) && value_at(rows[k].row, doubled(name)) is Missing by {
-            assert(stored(a, name) == stored(b, name));
+            known_to(of.cols, name) && seen(of.cols, row, name) == seen(of.cols, row, name)
+                || !known_to(of.cols, name) && value_at(row, doubled(name)) is Missing by {
+            assert(no_other(of.cols, row));
         }
     }
 }
@@ -407,15 +323,6 @@ pub(super) open spec fn fork_step(of: Forked) -> spec_fn(Flow, Flow) -> bool {
             outs_of(of, before, outs) && fork_union(before, outs, after)
 }
 
-/// The draft of the whole: the union of the branches, or the one there is.
-pub(super) open spec fn puts_together(r: Json, made: Seq<Plan>) -> bool {
-    if made.len() == 1 {
-        r == made[0].formal()
-    } else {
-        is_node(r, "union"@, seq![("inputs"@, each(made))])
-    }
-}
-
 /// The parts that the union has.
 spec fn parts_of(of: Forked, series: bool, may: spec_fn(Flow) -> bool) -> Seq<Part> {
     Seq::new(
@@ -437,7 +344,7 @@ spec fn parts_of(of: Forked, series: bool, may: spec_fn(Flow) -> bool) -> Seq<Pa
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_gives_fork(
     r: Json,
-    made: Seq<Plan>,
+    made: Seq<(Plan, Env)>,
     of: Forked,
     h: How,
     cols: Columns,
@@ -447,57 +354,40 @@ pub(super) proof fn lemma_gives_fork(
     requires
         made.len() == of.plans.len(),
         made.len() > 0,
-        puts_together(r, made),
-        forall|i: int| 0 <= i < made.len() ==> tags((#[trigger] made[i]).formal(), of.plans[i], i),
+        unions(made, cols, false, r),
+        forall|i: int|
+            0 <= i < made.len() ==> tags((#[trigger] made[i]).0.formal(), of.plans[i], i)
+                && cols_of(made[i].1) == fork_columns(of.cols[i]),
         branches_give(of, h, series, may),
         leaves_fork(of.cols),
-        of_one_shape(of.cols),
-        alike(fork_columns(of.cols[0]), cols),
         forall|a: Flow, b: Flow| #[trigger] may(a) && #[trigger] may(b) ==> a == b,
         forall|a: Flow| #[trigger] may(a) ==> a.series == series,
     ensures
         gives(r, h, cols, series, then(may, super::columns_proof::standing(fork_step(of)))),
         tidy(r, h, cols),
 {
+    hide(unions);
     let parts = parts_of(of, series, may);
-    assert forall|i: int| 0 <= i < parts.len() implies alike((#[trigger] parts[i]).cols, cols)
-        && gives(made[i].formal(), h, parts[i].cols, parts[i].series, parts[i].may) && tidy(
-        made[i].formal(),
-        h,
-        parts[i].cols,
-    ) by {
-        assert(tags(made[i].formal(), of.plans[i], i));
+    assert forall|i: int| 0 <= i < parts.len() implies {
+        &&& (#[trigger] parts[i]).cols == cols_each(made)[i]
+        &&& gives(plans_each(made)[i].formal(), h, parts[i].cols, parts[i].series, parts[i].may)
+        &&& tidy(plans_each(made)[i].formal(), h, parts[i].cols)
+    } by {
+        assert(tags(made[i].0.formal(), of.plans[i], i));
         assert(gives(of.plans[i], h, of.cols[i], series, then(may, of.steps[i])));
         assert(stored(of.cols[i], "_fork"@) == doubled("_fork"@));
         lemma_gives_tagged(
             of.plans[i],
-            made[i].formal(),
+            made[i].0.formal(),
             i,
             h,
             of.cols[i],
             series,
             then(may, of.steps[i]),
         );
-        assert(alike(of.cols[i], of.cols[0]));
-        lemma_fork_alike_one(of.cols[i], of.cols[0]);
-        lemma_through(parts[i].cols, fork_columns(of.cols[0]), cols);
     }
-    let put = rows_of_each(parts);
-    if made.len() == 1 {
-        assert(alike(parts[0].cols, cols));
-        lemma_gives_alike(r, h, parts[0].cols, cols, series, parts[0].may);
-        lemma_tidy_alike(r, h, parts[0].cols, cols);
-        lemma_one_part(r, h, cols, series, parts);
-    } else {
-        lemma_gives_union(r, made, h, parts, cols, series);
-        assert forall|i: int| 0 <= i < parts.len() implies tidy(
-            made[i].formal(),
-            h,
-            (#[trigger] parts[i]).cols,
-        ) by {
-            assert(alike(parts[i].cols, cols));
-        }
-    }
+    lemma_unions_give(made, cols, false, r, h, parts, series);
+    let put = united_may(parts, cols, false);
     let next = then(may, super::columns_proof::standing(fork_step(of)));
     reveal(gives);
     reveal(tidy);
@@ -514,37 +404,6 @@ pub(super) proof fn lemma_gives_fork(
         assert(gives_so(p, h, w, at, cols, series, put));
         let rows = table(w, p, at)->Ok_0;
         lemma_fork_meant(of, cols, series, may, rows);
-    }
-}
-
-/// The union of one part is the part.
-proof fn lemma_one_part(r: Json, h: How, cols: Columns, series: bool, parts: Seq<Part>)
-    requires
-        parts.len() == 1,
-        parts[0].series == series,
-        gives(r, h, cols, series, told_as(parts[0].cols, parts[0].may)),
-    ensures
-        gives(r, h, cols, series, rows_of_each(parts)),
-{
-    reveal(gives);
-    let (one, all) = (told_as(parts[0].cols, parts[0].may), rows_of_each(parts));
-    assert forall|p: means::Plan, w: World, at: Scope|
-        says_plan(r, p) && is_read(h, w) implies #[trigger] gives_so(
-        p,
-        h,
-        w,
-        at,
-        cols,
-        series,
-        all,
-    ) by {
-        assert(gives_so(p, h, w, at, cols, series, one));
-        let rows = table(w, p, at)->Ok_0;
-        let subs = seq![Flow { cols: parts[0].cols, rows, series }];
-        assert(one_of_each(parts, subs));
-        let tables = subs.map_values(|f: Flow| f.rows);
-        tables.lemma_flatten_one_element();
-        assert(all_rows(subs) == rows);
     }
 }
 
@@ -571,18 +430,22 @@ proof fn lemma_fork_meant(
         of.plans.len() > 0,
         of.cols.len() == of.plans.len(),
         of.steps.len() == of.plans.len(),
-        of_one_shape(of.cols),
-        alike(fork_columns(of.cols[0]), cols),
+        unites(cols_in(parts_of(of, series, may)), false, cols),
         forall|a: Flow, b: Flow| #[trigger] may(a) && #[trigger] may(b) ==> a == b,
         forall|a: Flow| #[trigger] may(a) ==> a.series == series,
-        rows_of_each(parts_of(of, series, may))(Flow { cols, rows, series }),
+        united_may(parts_of(of, series, may), cols, false)(Flow { cols, rows, series }),
         forall|k: int| 0 <= k < rows.len() ==> tidy_row(cols, (#[trigger] rows[k]).row),
     ensures
         then(may, super::columns_proof::standing(fork_step(of)))(Flow { cols, rows, series }),
 {
     let parts = parts_of(of, series, may);
-    let subs = choose|subs: Seq<Flow>| #[trigger]
-        one_of_each(parts, subs) && rows == all_rows(subs);
+    let (subs, names, tables) = choose|subs: Seq<Flow>, names: Set<Text>, tables: Seq<Table>|
+        {
+            &&& one_of_each(parts, subs)
+            &&& may_null(cols_in(parts), false, names)
+            &&& #[trigger] all_united(subs, cols, names, tables)
+            &&& rows == tables.flatten()
+        };
     let n = of.plans.len();
     assert forall|i: int| 0 <= i < n implies has_come(of, may, i, #[trigger] subs[i]) by {
         assert((parts[i].may)(subs[i]) && subs[i].cols == parts[i].cols);
@@ -605,18 +468,21 @@ proof fn lemma_fork_meant(
         assert(own == before);
         assert(subs[i].cols == parts[i].cols);
     }
-    lemma_branch_rows(outs, subs);
-    lemma_unmixed(branch_rows(outs));
-    let all = outs.map_values(|o: Flow| o.cols);
-    assert(all =~= of.cols);
-    lemma_fork_alike(of.cols, cols);
-    let meant = Flow { cols: fork_columns(union_columns(of.cols)), rows, series };
+    assert(stages::tagged(outs) =~= subs) by {
+        assert forall|i: int| 0 <= i < n implies stages::tagged(outs)[i] == #[trigger] subs[i] by {
+            assert(tag_step(i, of.cols[i])(outs[i], subs[i]));
+            assert(stages::tagged(outs)[i].rows =~= subs[i].rows);
+        }
+    }
+    assert(subs.map_values(|p: Flow| p.cols) =~= cols_in(parts));
+    lemma_numbered(tables);
+    lemma_unmixed(numbered(tables));
     let after = Flow { cols, rows, series };
     assert(before.series == series);
-    assert(fork_union(before, outs, meant));
+    assert(fork_union(before, outs, after));
     assert(outs_of(of, before, outs));
-    assert(fork_step(of)(before, meant));
-    lemma_alike_stands(meant.cols, cols, rows, series);
+    assert(fork_step(of)(before, after));
+    lemma_stands_itself(after);
     assert(super::columns_proof::standing(fork_step(of))(before, after));
 }
 

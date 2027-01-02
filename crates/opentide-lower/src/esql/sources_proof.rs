@@ -266,7 +266,7 @@ proof fn lemma_own_names()
 
 /// The columns are apart, and are those of the query.
 #[verifier::spinoff_prover]
-proof fn lemma_from_columns(of: Source, ecs: bool)
+pub(super) proof fn lemma_from_columns(of: Source, ecs: bool)
     requires
         is_indexed(of),
         says_ecs(of, ecs),

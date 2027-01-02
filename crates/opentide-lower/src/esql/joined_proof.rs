@@ -3,8 +3,7 @@
 //! each subquery gives.
 //!
 //! [`several_proof`](super::several_proof) says what its plan gives: the rows of each part, one
-//! part after the other. Here those are told as the meaning tells them, where the parts know
-//! their columns alike.
+//! part after the other. Here those are told as the meaning tells them.
 //!
 //! Only ghost code: a normal build has none of it.
 use opentide_esql::reading::Source;
@@ -12,26 +11,26 @@ use opentide_semantics::env::{Scope, Table, Tuple, is_order};
 use opentide_semantics::json::Json;
 use opentide_semantics::meaning::{World, table};
 use opentide_semantics::module as means;
-use opentide_semantics::value::{Record, Text, one, value_at};
+use opentide_semantics::value::{Text, Value, value_at};
 use vstd::prelude::*;
 
 use super::columns_proof::{
     apart, known_to, lemma_stored_kinds, lemma_unsorted_at, no_other, row_stands, seen, stands_for,
     tidy, tidy_row,
 };
+use super::homed_proof::{may_null, united_may};
 use super::meaning::{Columns, stored};
 use super::meant_proof::looks_like;
 use super::sorted_proof::{allowed, in_turn, turned, unsorted};
-use super::sources_proof::{from_columns, from_may, metadata_of, reads_well};
+use super::sources_proof::{from_columns, from_may, lemma_from_columns, metadata_of, reads_well};
 use super::staged::{How, gives, gives_so, is_read};
 use super::stages::{
-    Flow, Told, all_rows, elsewhere, emptied, from_command, from_union, indexed, nulled,
-    nulled_columns, picks, rearranged, source_columns, two_types, union_columns,
+    Flow, Told, all_typed, all_united, cell, from_command, from_union, indexed, is_named, may_have,
+    nulled, of_events, part_single, part_type, picks, rearranged, row_united, source_columns,
+    table_united, two_types, type_unsaid, union_typed, unites,
 };
-use super::united_proof::{
-    Part, alike, cols_in, lemma_union_alike, of_one_shape, one_of_each, rows_of_each,
-};
-use super::value::doubled;
+use super::united_proof::{Part, cols_in, one_of_each};
+use super::value::{Ty, doubled};
 use crate::made::says_plan;
 
 verus! {
@@ -43,8 +42,22 @@ pub(super) open spec fn all_tidy(cols: Columns, rows: Table) -> bool {
 }
 
 /// Whether these are the rows of some tables, one table after the other, in an order.
-pub(super) open spec fn put_so(subs: Seq<Flow>, found: Seq<int>, rows: Table) -> bool {
-    is_order(found, all_rows(subs).len()) && rows == in_turn(all_rows(subs), found)
+pub(super) open spec fn put_so(tables: Seq<Table>, found: Seq<int>, rows: Table) -> bool {
+    is_order(found, tables.flatten().len()) && rows == in_turn(tables.flatten(), found)
+}
+
+/// Whether these are tables of the parts, with each of their columns where the union has it.
+pub(super) open spec fn come_united(
+    parts: Seq<Part>,
+    cols: Columns,
+    subs: Seq<Flow>,
+    names: Set<Text>,
+    tables: Seq<Table>,
+) -> bool {
+    &&& one_of_each(parts, subs)
+    &&& nulled(cols_in(parts), names)
+    &&& all_united(subs, cols, names, tables)
+    &&& all_tidy(cols, tables.flatten())
 }
 
 /// The tables that a `FROM` with subqueries may give: the rows of its parts in some order.
@@ -56,10 +69,10 @@ pub(super) open spec fn joined_may(parts: Seq<Part>, cols: Columns, series: bool
             &&& f.cols == cols
             &&& f.series == series
             &&& apart(cols)
-            &&& alike(parts[0].cols, cols)
-            &&& exists|subs: Seq<Flow>, found: Seq<int>|
-                one_of_each(parts, subs) && all_tidy(cols, all_rows(subs)) && #[trigger] put_so(
-                    subs,
+            &&& unites(cols_in(parts), true, cols)
+            &&& exists|subs: Seq<Flow>, names: Set<Text>, tables: Seq<Table>, found: Seq<int>|
+                #[trigger] come_united(parts, cols, subs, names, tables) && #[trigger] put_so(
+                    tables,
                     found,
                     f.rows,
                 )
@@ -75,9 +88,9 @@ pub(super) proof fn lemma_gives_joined(
     series: bool,
 )
     requires
-        gives(j, h, cols, series, rows_of_each(parts)),
+        gives(j, h, cols, series, united_may(parts, cols, true)),
         tidy(j, h, cols),
-        alike(parts[0].cols, cols),
+        unites(cols_in(parts), true, cols),
     ensures
         gives(j, h, cols, series, turned(Seq::empty(), joined_may(parts, cols, series))),
 {
@@ -94,19 +107,22 @@ pub(super) proof fn lemma_gives_joined(
         series,
         whole,
     ) by {
-        assert(gives_so(p, h, w, at, cols, series, rows_of_each(parts)));
+        assert(gives_so(p, h, w, at, cols, series, united_may(parts, cols, true)));
         let rows = table(w, p, at)->Ok_0;
         let f = Flow { cols, rows, series };
-        let subs = choose|subs: Seq<Flow>| #[trigger]
-            one_of_each(parts, subs) && f.rows == all_rows(subs);
-        assert(all_tidy(cols, all_rows(subs)));
+        let (subs, names, tables) = choose|subs: Seq<Flow>, names: Set<Text>, tables: Seq<Table>|
+            {
+                &&& one_of_each(parts, subs)
+                &&& may_null(cols_in(parts), true, names)
+                &&& #[trigger] all_united(subs, cols, names, tables)
+                &&& f.rows == tables.flatten()
+            };
+        assert(come_united(parts, cols, subs, names, tables));
         assert forall|found: Seq<int>| #[trigger] allowed(Seq::empty(), f.rows, found) implies (
         joined_may(parts, cols, series))(Flow { rows: in_turn(f.rows, found), ..f }) by {
             let g = Flow { rows: in_turn(f.rows, found), ..f };
-            assert(is_order(found, all_rows(subs).len()));
-            assert(put_so(subs, found, g.rows));
-            assert(one_of_each(parts, subs) && all_tidy(cols, all_rows(subs)));
-            assert(apart(cols) && alike(parts[0].cols, cols));
+            assert(is_order(found, tables.flatten().len()));
+            assert(put_so(tables, found, g.rows));
             assert(g.cols == cols && g.series == series);
         }
         assert(whole(f));
@@ -114,83 +130,208 @@ pub(super) proof fn lemma_gives_joined(
 }
 
 // The same, as it is meant ------------------------------------------------------------------
-/// Whether two rows are of the same events and read alike in columns that are stored as `cols`
-/// says.
-spec fn same_there(cols: Columns, a: Tuple, b: Tuple) -> bool {
-    a.behind == b.behind && forall|name: Text|
-        known_to(cols, name) ==> one(value_at(a.row, #[trigger] stored(cols, name))) == one(
-            value_at(b.row, stored(cols, name)),
-        )
+/// Whether the rows of a table read alike in the columns of two parts that have the same.
+spec fn same_rows(a: Columns, x: Table, b: Columns, y: Table) -> bool {
+    x.len() == y.len() && forall|k: int|
+        0 <= k < x.len() ==> (#[trigger] x[k]).behind == y[k].behind && forall|name: Text|
+            may_have(b, name) ==> #[trigger] cell(a, x[k].row, name) == cell(b, y[k].row, name)
 }
 
-/// Whether two tables have such rows, one for one.
-spec fn same_rows(cols: Columns, a: Table, b: Table) -> bool {
-    a.len() == b.len() && forall|k: int|
-        0 <= k < a.len() ==> same_there(cols, #[trigger] a[k], b[k])
+/// Whether two parts have the same columns, whatever their names in the rows.
+spec fn same_part(a: Columns, b: Columns) -> bool {
+    &&& a.open == b.open
+    &&& a.ecs == b.ecs
+    &&& forall|name: Text| #[trigger] is_named(a, name) == is_named(b, name)
+    &&& forall|name: Text| #[trigger] part_type(a, name) == part_type(b, name)
+    &&& forall|name: Text| #[trigger] part_single(a, name) == part_single(b, name)
 }
 
-/// Tables that are so one for one are so together.
-proof fn lemma_same_flat(cols: Columns, a: Seq<Table>, b: Seq<Table>)
+/// A union asks of its parts only that.
+proof fn lemma_same_unites(a: Seq<Columns>, b: Seq<Columns>, of: Columns, names: Set<Text>)
     requires
         a.len() == b.len(),
-        forall|i: int| 0 <= i < a.len() ==> same_rows(cols, #[trigger] a[i], b[i]),
+        forall|i: int| 0 <= i < a.len() ==> same_part(#[trigger] a[i], b[i]),
+        unites(a, true, of),
+        nulled(a, names),
     ensures
-        same_rows(cols, a.flatten(), b.flatten()),
-    decreases a.len(),
+        unites(b, true, of),
+        nulled(b, names),
 {
-    hide(same_there);
-    if a.len() > 0 {
-        let (rest, more) = (a.drop_first(), b.drop_first());
-        assert forall|i: int| 0 <= i < rest.len() implies same_rows(
-            cols,
-            #[trigger] rest[i],
-            more[i],
-        ) by {
-            assert(same_rows(cols, a[i + 1], b[i + 1]));
+    assert forall|i: int, name: Text| 0 <= i < a.len() implies {
+        &&& #[trigger] may_have(a[i], name) == may_have(b[i], name)
+        &&& is_named(a[i], name) == is_named(b[i], name)
+        &&& part_type(a[i], name) == part_type(b[i], name)
+        &&& part_single(a[i], name) == part_single(b[i], name)
+    } by {
+        assert(same_part(a[i], b[i]));
+        assert(is_named(a[i], name) == is_named(b[i], name));
+    }
+    assert forall|i: int| 0 <= i < a.len() implies (#[trigger] a[i]).open == b[i].open && a[i].ecs
+        == b[i].ecs by {
+        assert(same_part(a[i], b[i]));
+    }
+    lemma_same_types(a, b);
+    assert forall|name: Text| #[trigger]
+        is_named(of, name) == exists|i: int| 0 <= i < b.len() && is_named(#[trigger] b[i], name) by {
+        if is_named(of, name) {
+            let i = choose|i: int| 0 <= i < a.len() && is_named(#[trigger] a[i], name);
+            assert(may_have(a[i], name) == may_have(b[i], name));
+            assert(is_named(b[i], name));
         }
-        lemma_same_flat(cols, rest, more);
-        assert(same_rows(cols, a[0], b[0]));
-        let (x, y) = (rest.flatten(), more.flatten());
-        assert(a.flatten() == a[0] + x);
-        assert(b.flatten() == b[0] + y);
-        assert forall|k: int| 0 <= k < (a[0] + x).len() implies same_there(
-            cols,
-            #[trigger] (a[0] + x)[k],
-            (b[0] + y)[k],
-        ) by {
-            if k >= a[0].len() {
-                assert(same_there(cols, x[k - a[0].len()], y[k - a[0].len()]));
-            } else {
-                assert(same_there(cols, a[0][k], b[0][k]));
+        if exists|i: int| 0 <= i < b.len() && is_named(#[trigger] b[i], name) {
+            let i = choose|i: int| 0 <= i < b.len() && is_named(#[trigger] b[i], name);
+            assert(may_have(a[i], name) == may_have(b[i], name));
+            assert(is_named(a[i], name));
+        }
+    }
+    assert forall|name: Text| may_have(of, name) implies union_typed(
+        b,
+        true,
+        name,
+        #[trigger] part_type(of, name),
+    ) by {
+        assert(union_typed(a, true, name, part_type(of, name)));
+    }
+    assert forall|name: Text| #[trigger]
+        part_single(of, name) implies forall|i: int|
+        0 <= i < b.len() && may_have(#[trigger] b[i], name) ==> part_single(b[i], name) by {
+        assert forall|i: int| 0 <= i < b.len() && may_have(
+            #[trigger] b[i],
+            name,
+        ) implies part_single(b[i], name) by {
+            assert(may_have(a[i], name));
+            assert(part_single(a[i], name));
+        }
+    }
+    assert(of.open == exists|i: int| 0 <= i < b.len() && (#[trigger] b[i]).open) by {
+        if exists|i: int| 0 <= i < a.len() && (#[trigger] a[i]).open {
+            let i = choose|i: int| 0 <= i < a.len() && (#[trigger] a[i]).open;
+            assert(b[i].open);
+        }
+        if exists|i: int| 0 <= i < b.len() && (#[trigger] b[i]).open {
+            let i = choose|i: int| 0 <= i < b.len() && (#[trigger] b[i]).open;
+            assert(a[i].open);
+        }
+    }
+    assert(of.ecs == (of.open && forall|i: int|
+        0 <= i < b.len() && (#[trigger] b[i]).open ==> b[i].ecs)) by {
+        if of.ecs {
+            assert forall|i: int| 0 <= i < b.len() && (#[trigger] b[i]).open implies b[i].ecs by {
+                assert(a[i].open);
             }
+        } else if of.open {
+            let i = choose|i: int| 0 <= i < a.len() && (#[trigger] a[i]).open && !a[i].ecs;
+            assert(b[i].open && !b[i].ecs);
+        }
+    }
+}
+
+/// So are their types.
+proof fn lemma_same_types(a: Seq<Columns>, b: Seq<Columns>)
+    requires
+        a.len() == b.len(),
+        forall|i: int, name: Text|
+            0 <= i < a.len() ==> #[trigger] may_have(a[i], name) == may_have(b[i], name)
+                && part_type(a[i], name) == part_type(b[i], name),
+    ensures
+        forall|name: Text|
+            #![trigger two_types(a, name)]
+            #![trigger two_types(b, name)]
+            two_types(a, name) == two_types(b, name),
+        forall|name: Text|
+            #![trigger type_unsaid(a, name)]
+            #![trigger type_unsaid(b, name)]
+            type_unsaid(a, name) == type_unsaid(b, name),
+        forall|name: Text, ty: Ty|
+            #![trigger all_typed(a, name, ty)]
+            #![trigger all_typed(b, name, ty)]
+            all_typed(a, name, ty) == all_typed(b, name, ty),
+{
+    lemma_same_way(a, b);
+    assert forall|i: int, name: Text| 0 <= i < b.len() implies #[trigger] may_have(b[i], name)
+        == may_have(a[i], name) && part_type(b[i], name) == part_type(a[i], name) by {
+        assert(may_have(a[i], name) == may_have(b[i], name));
+    }
+    lemma_same_way(b, a);
+}
+
+/// The same one way.
+proof fn lemma_same_way(a: Seq<Columns>, b: Seq<Columns>)
+    requires
+        a.len() == b.len(),
+        forall|i: int, name: Text|
+            0 <= i < a.len() ==> #[trigger] may_have(a[i], name) == may_have(b[i], name)
+                && part_type(a[i], name) == part_type(b[i], name),
+    ensures
+        forall|name: Text| #[trigger] two_types(a, name) ==> two_types(b, name),
+        forall|name: Text| #[trigger] type_unsaid(a, name) ==> type_unsaid(b, name),
+        forall|name: Text, ty: Ty| #[trigger] all_typed(a, name, ty) ==> all_typed(b, name, ty),
+{
+    assert forall|name: Text| #[trigger] two_types(a, name) implies two_types(b, name) by {
+        let (i, j) = choose|i: int, j: int|
+            {
+                &&& 0 <= i < j < a.len()
+                &&& may_have(#[trigger] a[i], name)
+                &&& may_have(#[trigger] a[j], name)
+                &&& !(part_type(a[i], name) is Unknown)
+                &&& !(part_type(a[j], name) is Unknown)
+                &&& part_type(a[i], name) != part_type(a[j], name)
+            };
+        assert(may_have(b[i], name) && may_have(b[j], name));
+    }
+    assert forall|name: Text| #[trigger] type_unsaid(a, name) implies type_unsaid(b, name) by {
+        let (i, j) = choose|i: int, j: int|
+            {
+                &&& 0 <= i < j < a.len()
+                &&& may_have(#[trigger] a[i], name)
+                &&& may_have(#[trigger] a[j], name)
+                &&& part_type(a[i], name) is Unknown || part_type(a[j], name) is Unknown
+            };
+        assert(may_have(b[i], name) && may_have(b[j], name));
+    }
+    assert forall|name: Text, ty: Ty| #[trigger] all_typed(a, name, ty) implies all_typed(
+        b,
+        name,
+        ty,
+    ) by {
+        assert forall|i: int| 0 <= i < b.len() && may_have(#[trigger] b[i], name) implies part_type(
+            b[i],
+            name,
+        ) == ty by {
+            assert(may_have(a[i], name));
         }
     }
 }
 
 /// The columns of a `FROM` of indices, as the meaning has them and as the lowering has them.
-proof fn lemma_source_alike(of: Source, ecs: bool)
+proof fn lemma_source_same(of: Source, ecs: bool)
     requires
         super::sources_proof::says_ecs(of, ecs),
     ensures
-        alike(
-            source_columns(metadata_of(of.indices@), metadata_of(of.metadata@)),
+        same_part(
             from_columns(metadata_of(of.metadata@), ecs),
+            source_columns(metadata_of(of.indices@), metadata_of(of.metadata@)),
         ),
 {
+    assert(metadata_of(of.indices@).len() == of.indices@.len());
 }
 
 /// The table of the indices of a `FROM`, as it is meant, with its rows in the order that the plan
 /// gives them.
-proof fn lemma_main_meant(t: Told, of: Source, ecs: bool, cols: Columns, got: Flow) -> (rows: Table)
+proof fn lemma_main_meant(t: Told, of: Source, ecs: bool, got: Flow) -> (rows: Table)
     requires
+        of.indices@.len() > 0,
         reads_well(t, of, ecs),
         got.cols == from_columns(metadata_of(of.metadata@), ecs),
-        alike(got.cols, cols),
-        apart(cols),
         turned(Seq::empty(), from_may(t, of))(got),
     ensures
         indexed(t, metadata_of(of.indices@), metadata_of(of.metadata@), rows),
-        same_rows(cols, rows, got.rows),
+        same_rows(
+            source_columns(metadata_of(of.indices@), metadata_of(of.metadata@)),
+            rows,
+            got.cols,
+            got.rows,
+        ),
 {
     let n = got.rows.len();
     let found = Seq::new(n, |i: int| i);
@@ -198,185 +339,117 @@ proof fn lemma_main_meant(t: Told, of: Source, ecs: bool, cols: Columns, got: Fl
     let last = Flow { rows: in_turn(got.rows, found), ..got };
     let meant = choose|meant: Flow| #[trigger]
         from_command(t, of, Seq::empty(), meant) && stands_for(meant, last);
-    lemma_source_alike(of, ecs);
-    assert forall|k: int| 0 <= k < n implies same_there(
-        cols,
-        #[trigger] meant.rows[k],
-        got.rows[k],
-    ) by {
+    lemma_from_columns(of, ecs);
+    assert forall|k: int| 0 <= k < n implies (#[trigger] meant.rows[k]).behind == got.rows[k].behind
+        && forall|name: Text|
+        may_have(got.cols, name) ==> #[trigger] cell(meant.cols, meant.rows[k].row, name) == cell(
+            got.cols,
+            got.rows[k].row,
+            name,
+        ) by {
         assert(last.rows[k].row == unsorted(got.rows[k].row));
         assert(row_stands(meant.cols, meant.rows[k].row, last.cols, last.rows[k].row));
-        assert forall|name: Text| known_to(cols, name) implies one(
-            value_at(meant.rows[k].row, #[trigger] stored(cols, name)),
-        ) == one(value_at(got.rows[k].row, stored(cols, name))) by {
+        assert forall|name: Text| may_have(got.cols, name) implies #[trigger] cell(
+            meant.cols,
+            meant.rows[k].row,
+            name,
+        ) == cell(got.cols, got.rows[k].row, name) by {
             assert(known_to(last.cols, name));
             assert(seen(meant.cols, meant.rows[k].row, name) == seen(
                 last.cols,
                 last.rows[k].row,
                 name,
             ));
-            assert(stored(meant.cols, name) == stored(last.cols, name));
-            assert(stored(last.cols, name) == stored(cols, name));
-            lemma_stored_kinds(cols, name);
-            lemma_unsorted_at(got.rows[k].row, stored(cols, name));
+            lemma_stored_kinds(got.cols, name);
+            lemma_unsorted_at(got.rows[k].row, stored(got.cols, name));
         }
     }
     meant.rows
 }
 
-/// A union of parts that know their columns alike has no column that is null for its types.
-proof fn lemma_none_nulled(parts: Seq<Flow>)
-    requires
-        of_one_shape(parts.map_values(|p: Flow| p.cols)),
-    ensures
-        nulled(parts.map_values(|p: Flow| p.cols), Set::empty()),
-        nulled_columns(union_columns(parts.map_values(|p: Flow| p.cols)), Set::empty())
-            == union_columns(parts.map_values(|p: Flow| p.cols)),
-        parts.map_values(|p: Flow| emptied(p, Set::empty())) == parts,
-{
-    let cols = parts.map_values(|p: Flow| p.cols);
-    assert forall|name: Text| !#[trigger] two_types(cols, name) by {
-        assert forall|i: int, j: int| 0 <= i < j < cols.len() implies super::stages::part_type(
-            #[trigger] cols[i],
-            name,
-        ) == super::stages::part_type(#[trigger] cols[j], name) by {
-            assert(alike(cols[i], cols[0]) && alike(cols[j], cols[0]));
-            assert(super::fits::named_type(cols[i], name) == super::fits::named_type(
-                cols[0],
-                name,
-            ));
-            assert(super::fits::named_type(cols[j], name) == super::fits::named_type(
-                cols[0],
-                name,
-            ));
-        }
-    }
-    let u = union_columns(cols);
-    assert(nulled_columns(u, Set::empty()).known =~= u.known);
-    assert forall|i: int| 0 <= i < parts.len() implies emptied(#[trigger] parts[i], Set::empty())
-        == parts[i] by {
-        let p = parts[i];
-        assert forall|k: int| 0 <= k < p.rows.len() implies (#[trigger] emptied(
-            p,
-            Set::empty(),
-        ).rows[k]) == p.rows[k] by {
-            lemma_all_kept(p.rows[k].row, elsewhere(p.cols, Set::empty()));
-        }
-        assert(emptied(p, Set::empty()).rows =~= p.rows);
-    }
-    assert(parts.map_values(|p: Flow| emptied(p, Set::empty())) =~= parts);
+/// The rows of a table without the columns of a sort.
+spec fn each_unsorted(rows: Table) -> Table {
+    rows.map_values(|t: Tuple| of_events(t, unsorted(t.row)))
 }
 
-/// A row of which everything is kept stays as it is.
-proof fn lemma_all_kept(row: Record, kept: spec_fn((Text, opentide_semantics::value::Value)) -> bool)
-    requires
-        forall|e: (Text, opentide_semantics::value::Value)| #[trigger] kept(e),
+/// The same of some tables, together as one by one.
+proof fn lemma_flat_unsorted(tables: Seq<Table>)
     ensures
-        row.filter(kept) == row,
-    decreases row.len(),
+        tables.map_values(|t: Table| each_unsorted(t)).flatten() == each_unsorted(tables.flatten()),
+    decreases tables.len(),
 {
-    reveal(Seq::filter);
-    if row.len() > 0 {
-        lemma_all_kept(row.drop_last(), kept);
-        assert(kept(row.last()));
-        assert(row.drop_last().push(row.last()) =~= row);
+    let f = |t: Table| each_unsorted(t);
+    let all = tables.map_values(f);
+    if tables.len() > 0 {
+        let rest = tables.drop_first();
+        lemma_flat_unsorted(rest);
+        assert(all.drop_first() =~= rest.map_values(f));
+        assert(all[0] == each_unsorted(tables[0]));
+        assert(all.flatten() == all[0] + all.drop_first().flatten());
+        assert(tables.flatten() == tables[0] + rest.flatten());
+        assert(each_unsorted(tables[0] + rest.flatten()) =~= each_unsorted(tables[0])
+            + each_unsorted(rest.flatten()));
     } else {
-        assert(row.filter(kept) =~= row);
+        assert(all.flatten() =~= Seq::empty());
+        assert(each_unsorted(tables.flatten()) =~= Seq::empty());
     }
 }
 
-/// Tables that have the same rows, each in the same order, in columns of one shape.
-spec fn told_alike(cols: Columns, meant: Seq<Flow>, subs: Seq<Flow>) -> bool {
-    &&& meant.len() == subs.len()
-    &&& of_one_shape(meant.map_values(|p: Flow| p.cols))
-    &&& alike(meant[0].cols, cols)
-    &&& forall|i: int|
-        0 <= i < subs.len() ==> same_rows(cols, (#[trigger] meant[i]).rows, subs[i].rows)
-}
-
-/// The union of some tables, and the same rows as a plan gives them.
-proof fn lemma_union_like(
-    meant: Seq<Flow>,
-    subs: Seq<Flow>,
-    found: Seq<int>,
-    got: Flow,
-) -> (after: Flow)
+/// A part's rows where the union has its columns, of the table that the meaning has.
+proof fn lemma_united_meant(
+    meant: Flow,
+    sub: Flow,
+    cols: Columns,
+    names: Set<Text>,
+    rows: Table,
+)
     requires
-        told_alike(got.cols, meant, subs),
-        apart(got.cols),
-        all_tidy(got.cols, all_rows(subs)),
-        put_so(subs, found, got.rows),
+        apart(cols),
+        same_part(sub.cols, meant.cols),
+        same_rows(meant.cols, meant.rows, sub.cols, sub.rows),
+        table_united(sub, cols, names, rows),
     ensures
-        from_union(meant, after),
-        after.series == got.series,
-        looks_like(after, got),
+        table_united(meant, cols, names, each_unsorted(rows)),
 {
-    let cols = got.cols;
-    let of = meant.map_values(|p: Flow| p.cols);
-    let u = union_columns(of);
-    lemma_union_alike(of);
-    lemma_none_nulled(meant);
-    assert(of[0] == meant[0].cols);
-    let (whole, had) = (all_rows(meant), all_rows(subs));
-    let (a, b) = (meant.map_values(|p: Flow| p.rows), subs.map_values(|p: Flow| p.rows));
-    assert forall|i: int| 0 <= i < a.len() implies same_rows(cols, #[trigger] a[i], b[i]) by {
-        assert(same_rows(cols, meant[i].rows, subs[i].rows));
-    }
-    lemma_same_flat(cols, a, b);
-    assert(same_rows(cols, whole, had));
-    crate::told::lemma_is_order(found, had.len());
-    let rows = Seq::new(found.len(), |k: int| whole[found[k]]);
-    assert(picks(whole, rows, found));
-    assert(rearranged(whole, rows));
-    let after = Flow { cols: u, rows, series: got.series };
-    assert(from_union(meant, after)) by {
-        assert(nulled(of, Set::empty()));
-    }
-    assert forall|k: int| 0 <= k < rows.len() implies (#[trigger] rows[k]).behind
-        == got.rows[k].behind && row_stands(u, rows[k].row, cols, got.rows[k].row) by {
-        let i = found[k];
-        assert(found.contains(i));
-        assert(0 <= i < had.len());
-        assert(same_there(cols, whole[i], had[i]));
-        assert(got.rows[k].row == unsorted(had[i].row));
-        assert(tidy_row(cols, had[i].row));
+    let out = each_unsorted(rows);
+    assert forall|k: int| 0 <= k < out.len() implies (#[trigger] out[k]).behind
+        == meant.rows[k].behind && row_united(
+        meant.cols,
+        meant.rows[k].row,
+        cols,
+        names,
+        out[k].row,
+    ) by {
+        assert(rows[k].behind == sub.rows[k].behind);
+        assert(row_united(sub.cols, sub.rows[k].row, cols, names, rows[k].row));
+        assert(meant.rows[k].behind == sub.rows[k].behind);
         assert forall|name: Text| #[trigger]
-            known_to(cols, name) && seen(u, rows[k].row, name) == seen(cols, got.rows[k].row, name)
-                || !known_to(cols, name) && value_at(got.rows[k].row, doubled(name)) is Missing by {
+            cell(cols, out[k].row, name) == if may_have(meant.cols, name) && !names.contains(name) {
+                cell(meant.cols, meant.rows[k].row, name)
+            } else {
+                Value::Missing
+            } by {
             lemma_stored_kinds(cols, name);
-            assert(stored(u, name) == stored(of[0], name));
-            assert(stored(of[0], name) == stored(cols, name));
-            lemma_unsorted_at(had[i].row, stored(cols, name));
-            lemma_unsorted_at(had[i].row, doubled(name));
-            assert(no_other(cols, had[i].row));
+            lemma_unsorted_at(rows[k].row, stored(cols, name));
+            assert(cell(cols, rows[k].row, name) == cell(cols, out[k].row, name));
+            assert(is_named(sub.cols, name) == is_named(meant.cols, name));
+            assert(may_have(sub.cols, name) == may_have(meant.cols, name));
         }
     }
-    assert forall|name: Text| #[trigger] known_to(cols, name) implies super::fits::named_type(
-        u,
-        name,
-    ) == super::fits::named_type(cols, name) && super::fits::said_single(u, name)
-        == super::fits::said_single(cols, name) by {
-        assert(super::fits::named_type(u, name) == super::fits::named_type(of[0], name));
-        assert(super::fits::said_single(u, name) == super::fits::said_single(of[0], name));
-    }
-    assert forall|name: Text| #[trigger] known_to(u, name) implies known_to(cols, name) by {
-        assert(super::united_proof::has(u, name) == super::united_proof::has(of[0], name));
-        assert(super::united_proof::has(of[0], name) == super::united_proof::has(cols, name));
-    }
-    after
 }
 
 /// **A `FROM` with subqueries.** Of tables that its parts may give, the plan gives what
-/// [`from_command`] says, where the parts know their columns alike.
+/// [`from_command`] says.
+#[verifier::spinoff_prover]
 pub(super) proof fn lemma_joined_meant(
     t: Told,
     of: Source,
     ecs: bool,
     parts: Seq<Part>,
-    subs: Seq<Flow>,
+    come: (Seq<Flow>, Set<Text>, Seq<Table>),
     found: Seq<int>,
     got: Flow,
-) -> (after: Flow)
+)
     requires
         of.indices@.len() > 0 ==> {
             &&& reads_well(t, of, ecs)
@@ -385,69 +458,97 @@ pub(super) proof fn lemma_joined_meant(
         },
         of.subqueries@.len() > 0,
         parts.len() == of.subqueries@.len() + super::several_proof::count_main(of),
-        of_one_shape(cols_in(parts)),
-        alike(parts[0].cols, got.cols),
+        unites(cols_in(parts), true, got.cols),
         got.series == of.is_series,
-        one_of_each(parts, subs),
+        come_united(parts, got.cols, come.0, come.1, come.2),
         apart(got.cols),
-        all_tidy(got.cols, all_rows(subs)),
-        put_so(subs, found, got.rows),
+        put_so(come.2, found, got.rows),
     ensures
-        from_command(t, of, subs.skip(super::several_proof::count_main(of)), after),
-        looks_like(after, got),
+        from_command(t, of, come.0.skip(super::several_proof::count_main(of)), got),
+        looks_like(got, got),
 {
+    hide(unites);
+    hide(nulled);
+    hide(same_part);
+    hide(same_rows);
+    hide(table_united);
     let cols = got.cols;
+    let (subs, names, tables) = come;
     let main = super::several_proof::count_main(of);
     let rest = subs.skip(main);
     let (indices, metadata) = (metadata_of(of.indices@), metadata_of(of.metadata@));
     let of_main = source_columns(indices, metadata);
     assert(rest.len() == of.subqueries@.len());
-    assert forall|i: int| 0 <= i < subs.len() implies alike(#[trigger] subs[i].cols, cols) by {
-        assert(subs[i].cols == parts[i].cols);
-        assert(cols_in(parts)[i] == parts[i].cols && cols_in(parts)[0] == parts[0].cols);
-        assert(alike(cols_in(parts)[i], cols_in(parts)[0]));
-        lemma_alike_trans(parts[i].cols, parts[0].cols, cols);
-    }
     let (rows, meant) = if main == 1 {
         assert((parts[0].may)(subs[0]));
-        let rows = lemma_main_meant(t, of, ecs, cols, subs[0]);
-        lemma_source_alike(of, ecs);
-        lemma_alike_trans(of_main, subs[0].cols, cols);
+        let rows = lemma_main_meant(t, of, ecs, subs[0]);
+        lemma_source_same(of, ecs);
         (rows, seq![Flow { cols: of_main, rows, series: false }] + rest)
     } else {
         (lemma_indexed_some(t, indices, metadata), rest)
     };
     let shape = meant.map_values(|p: Flow| p.cols);
-    assert forall|i: int| 0 <= i < shape.len() implies alike(#[trigger] shape[i], shape[0])
-        && alike(shape[i], cols) by {
-        assert(alike(shape[i], cols)) by {
-            if i >= main {
-                assert(shape[i] == subs[i].cols);
-            }
-        }
-        assert(alike(shape[0], cols)) by {
-            if 0 >= main {
-                assert(shape[0] == subs[0].cols);
-            }
-        }
-        lemma_alike_back(shape[0], cols);
-        lemma_alike_trans(shape[i], cols, shape[0]);
-    }
-    assert forall|i: int| 0 <= i < subs.len() implies same_rows(
-        cols,
-        (#[trigger] meant[i]).rows,
-        subs[i].rows,
-    ) by {
+    assert forall|i: int| 0 <= i < subs.len() implies same_part(
+        (#[trigger] subs[i]).cols,
+        meant[i].cols,
+    ) && same_rows(meant[i].cols, meant[i].rows, subs[i].cols, subs[i].rows) by {
         if i >= main {
             assert(meant[i] == subs[i]);
+            reveal(same_part);
+            reveal(same_rows);
         }
     }
-    let after = lemma_union_like(meant, subs, found, got);
+    assert forall|i: int| 0 <= i < shape.len() implies same_part(
+        #[trigger] cols_in(parts)[i],
+        shape[i],
+    ) by {
+        assert(same_part(subs[i].cols, meant[i].cols));
+    }
+    lemma_same_unites(cols_in(parts), shape, cols, names);
+    let plain = |t: Table| each_unsorted(t);
+    let given = tables.map_values(plain);
+    assert forall|i: int| 0 <= i < meant.len() implies table_united(
+        meant[i],
+        cols,
+        names,
+        #[trigger] given[i],
+    ) by {
+        assert(table_united(subs[i], cols, names, tables[i]));
+        assert(same_part(subs[i].cols, meant[i].cols));
+        lemma_united_meant(meant[i], subs[i], cols, names, tables[i]);
+    }
+    assert(all_united(meant, cols, names, given));
+    lemma_flat_unsorted(tables);
+    let (whole, had) = (given.flatten(), tables.flatten());
+    crate::told::lemma_is_order(found, had.len());
+    assert forall|i: int| 0 <= i < found.len() implies 0 <= #[trigger] found[i] < whole.len() by {
+        assert(found.contains(found[i]));
+    }
+    assert(picks(whole, got.rows, found));
+    assert(rearranged(whole, got.rows));
+    assert(from_union(meant, got));
     assert(indexed(t, indices, metadata, rows));
     assert(of.indices@.map_values(|s: String| s@) == indices);
     assert(of.metadata@.map_values(|s: String| s@) == metadata);
     assert(indices.len() == of.indices@.len());
-    after
+    assert forall|k: int| 0 <= k < got.rows.len() implies row_stands(
+        cols,
+        (#[trigger] got.rows[k]).row,
+        cols,
+        got.rows[k].row,
+    ) by {
+        let i = found[k];
+        assert(tidy_row(cols, had[i].row));
+        assert(got.rows[k].row == unsorted(had[i].row));
+        assert forall|name: Text| !#[trigger] known_to(cols, name) implies value_at(
+            got.rows[k].row,
+            doubled(name),
+        ) is Missing by {
+            lemma_stored_kinds(cols, name);
+            lemma_unsorted_at(had[i].row, doubled(name));
+            assert(no_other(cols, had[i].row));
+        }
+    }
 }
 
 /// The events of some indices are some table.
@@ -467,25 +568,6 @@ proof fn lemma_indexed_some(t: Told, indices: Seq<Text>, metadata: Seq<Text>) ->
     );
     assert(picks(all, all, Seq::new(all.len(), |i: int| i)));
     all
-}
-
-/// Columns that are known alike as others are known as those.
-proof fn lemma_alike_trans(a: Columns, b: Columns, c: Columns)
-    requires
-        alike(a, b),
-        alike(b, c),
-    ensures
-        alike(a, c),
-{
-}
-
-/// Columns that are known alike are so both ways.
-proof fn lemma_alike_back(a: Columns, b: Columns)
-    requires
-        alike(a, b),
-    ensures
-        alike(b, a),
-{
 }
 
 } // verus!

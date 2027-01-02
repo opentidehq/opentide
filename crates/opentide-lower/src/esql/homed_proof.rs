@@ -36,7 +36,7 @@ use super::stages::{
     row_united, table_united, two_types, type_unsaid, union_typed, unites,
 };
 use super::united::{
-    all_home, all_set_home, cols_each, gives_home, half_said, is_nulled, is_set, is_undecided,
+    all_home, all_set_home, cols_each, gives_home, half_said, home_value, is_nulled, is_set, is_undecided,
     joins_columns, moves_home, plans_each, rests, sets_homes, stored_by_all, unions,
 };
 use super::united_proof::{Part, alike, cols_in, lemma_gives_union, one_of_each, rows_of_each};
@@ -137,11 +137,57 @@ proof fn lemma_unnamed_typed(parts: Seq<Columns>, nulls: bool, of: Columns, name
 
 /// The columns of a union that are null, by what the engine answers.
 pub(super) open spec fn nulled_names(parts: Seq<Columns>, nulls: bool, e: Env) -> Set<Text> {
-    Set::new(
+    names_in(parts).filter(
         |name: Text|
             is_nulled(parts, nulls, e, name) && exists|i: int|
                 0 <= i < parts.len() && is_named(#[trigger] parts[i], name),
     )
+}
+
+/// The names of the columns of some parts, and `@timestamp`.
+pub(super) open spec fn names_in(parts: Seq<Columns>) -> Set<Text>
+    decreases parts.len(),
+{
+    if parts.len() == 0 {
+        Set::empty().insert("@timestamp"@)
+    } else {
+        names_in(parts.drop_last()).union(parts.last().known.dom())
+    }
+}
+
+/// Each name of a part is one of them.
+proof fn lemma_names_in(parts: Seq<Columns>)
+    ensures
+        names_in(parts).contains("@timestamp"@),
+        forall|i: int, name: Text|
+            0 <= i < parts.len() && #[trigger] is_named(parts[i], name) ==> names_in(
+                parts,
+            ).contains(name),
+    decreases parts.len(),
+{
+    if parts.len() > 0 {
+        let less = parts.drop_last();
+        lemma_names_in(less);
+        assert forall|i: int, name: Text|
+            0 <= i < parts.len() && #[trigger] is_named(parts[i], name) implies names_in(
+            parts,
+        ).contains(name) by {
+            if i < less.len() {
+                assert(is_named(less[i], name));
+            }
+        }
+    }
+}
+
+/// Which those are.
+proof fn lemma_nulled_has(parts: Seq<Columns>, nulls: bool, e: Env, name: Text)
+    ensures
+        nulled_names(parts, nulls, e).contains(name) == (is_nulled(parts, nulls, e, name) && exists|
+            i: int,
+        |
+            0 <= i < parts.len() && is_named(#[trigger] parts[i], name)),
+{
+    lemma_names_in(parts);
 }
 
 /// Whether these may be null in a union: in a `FORK` none is.
@@ -173,9 +219,11 @@ proof fn lemma_nulled_names(parts: Seq<Columns>, nulls: bool, e: Env)
                     &&& part_type(parts[i], name) != part_type(parts[j], name)
                 };
             assert(is_named(parts[i], name) || is_named(parts[j], name));
+            lemma_nulled_has(parts, nulls, e, name);
         }
         assert forall|name: Text| #[trigger] names.contains(name) implies two_types(parts, name)
             || type_unsaid(parts, name) by {
+            lemma_nulled_has(parts, nulls, e, name);
             if !two_types(parts, name) {
                 assert(half_said(parts, name));
                 let i = choose|i: int|
@@ -226,11 +274,7 @@ spec fn name_at(m: Home, k: int) -> Text {
 
 /// What it sets it to.
 spec fn value_to(m: Home, e: Env, row: Record, name: Text) -> Value {
-    if is_nulled(m.parts, m.nulls, e, name) {
-        Value::Missing
-    } else {
-        one(column(Value::Map(row), stored(m.of, name)))
-    }
+    home_value(e, row, m.of, m.parts, m.nulls, name)
 }
 
 /// What the `map` sets of a row.
@@ -323,6 +367,7 @@ proof fn lemma_home_united(m: Home, e: Env, row: Record)
                     n,
                 );
             assert(n == name);
+            lemma_nulled_has(m.parts, m.nulls, e, name);
             assert(names.contains(name) == is_nulled(m.parts, m.nulls, e, name));
         } else if named {
             assert(rests(m.of, m.all, m.parts, m.nulls, name));
@@ -666,7 +711,7 @@ pub(super) proof fn lemma_unions_give(
     hide(table_united);
     let of = cols_in(parts);
     assert(cols_each(inputs) =~= of) by {
-        assert forall|i: int| 0 <= i < parts.len() implies cols_each(inputs)[i] == of[i] by {
+        assert forall|i: int| 0 <= i < parts.len() implies #[trigger] cols_each(inputs)[i] == of[i] by {
             assert(parts[i].cols == cols_each(inputs)[i]);
         }
     }

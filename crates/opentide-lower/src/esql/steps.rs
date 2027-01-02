@@ -44,9 +44,7 @@
 //!   below. `MV_SORT`, which takes no column of one value, reads them, and the bound is what it
 //!   needs. A `STATS` with a first or a last value reads them too, and asks that a key leave
 //!   the mark of its column as it was: where a key has the name of that column and another
-//!   value, flags that fit and say too little can make that premise false. So can they where a
-//!   `FORK` puts the columns of its branches together
-//!   ([`of_one_shape`](super::united_proof::of_one_shape)), if two branches compute one column.
+//!   value, flags that fit and say too little can make that premise false.
 //! - The same flags of a `SORT`: its premise is asked with none of the columns known or with
 //!   whichever they are, so they only ease it.
 //! - The columns of the last `SORT` (`turns`).
@@ -184,8 +182,6 @@ use super::stats_whole::known_single;
 use super::stats_whole::{covers_stats, quiet_keys};
 #[cfg(verus_keep_ghost)]
 use super::turned_proof::sort_step;
-#[cfg(verus_keep_ghost)]
-use super::united_proof::{alike, cols_in, of_one_shape};
 #[cfg(verus_keep_ghost)]
 use super::unsorted_proof::events_mind_no_sort;
 #[cfg(verus_keep_ghost)]
@@ -2081,13 +2077,11 @@ proof fn lemma_joined_given(
     } by {
         let h = How { t, named: after.s.named() };
         let parts = parts_of(t, first.env.ecs, source, runs);
-        assert(all_runs_ready(t, first.env.ecs, source, runs) && of_one_shape(cols_in(parts)));
+        assert(all_runs_ready(t, first.env.ecs, source, runs) && source.subqueries@.len() > 0);
         assert forall|i: int| 0 <= i < runs.len() implies (#[trigger] runs[i]).pipe.turns().len()
             == 0 by {
             assert(run_ready(t, runs[i], source.subqueries@[i]));
         }
-        assert(cols_in(parts).len() == parts.len());
-        assert(alike(parts[0].cols, cols));
         lemma_gives_joined(made, h, parts, cols, source.is_series);
         super::sorted_proof::lemma_gives_weaker(
             made,
