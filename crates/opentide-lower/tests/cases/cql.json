@@ -30069,5 +30069,89 @@
     "b": "9007199254740993"
    }
   ]
+ },
+ {
+  "name": "selectFromMax compares whole numbers above 2^53 exactly",
+  "query": "selectFromMax(n, include=h)",
+  "covers": [
+   "function::selectFromMax"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-selectfrommax.html",
+  "events": [
+   {
+    "fields": {
+     "n": "9007199254740993",
+     "h": "big"
+    }
+   },
+   {
+    "fields": {
+     "n": "9007199254740992",
+     "h": "small"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "h": "big"
+   }
+  ]
+ },
+ {
+  "name": "selectFromMax compares whole numbers above 2^53 exactly, the other way round",
+  "query": "selectFromMax(n, include=h)",
+  "covers": [
+   "function::selectFromMax"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-selectfrommax.html",
+  "events": [
+   {
+    "fields": {
+     "n": "9007199254740992",
+     "h": "small"
+    }
+   },
+   {
+    "fields": {
+     "n": "9007199254740993",
+     "h": "big"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "h": "big"
+   }
+  ]
+ },
+ {
+  "name": "selectFromMin compares whole numbers above 2^53 exactly",
+  "query": "selectFromMin(n, include=h)",
+  "covers": [
+   "function::selectFromMax"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-selectfrommax.html",
+  "events": [
+   {
+    "fields": {
+     "n": "9007199254740993",
+     "h": "big"
+    }
+   },
+   {
+    "fields": {
+     "n": "9007199254740992",
+     "h": "small"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "h": "small"
+   }
+  ]
  }
 ]

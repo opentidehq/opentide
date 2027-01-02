@@ -848,7 +848,7 @@ impl Lowerer<'_> {
                     if numeric {
                         read
                     } else {
-                        of.real_of_key(&read, call.at)
+                        of.number_of_key(&read, call.at)
                     }
                 }
             };
