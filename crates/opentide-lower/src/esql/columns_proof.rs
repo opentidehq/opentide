@@ -20,7 +20,7 @@ use opentide_semantics::module as means;
 use opentide_semantics::nodes::{fits_name, names_it, staying};
 use opentide_semantics::value::{
     Record, Text, Value, below, column, columns, gathered, holds, listed, one, over, own, place,
-    value_at,
+    value_at, with,
 };
 use vstd::prelude::*;
 
@@ -28,7 +28,7 @@ use super::chained_proof::lemma_with_at;
 use super::fits::{named_type, said_single, singles_hold};
 use super::meaning::{Columns, read, stored};
 use super::sorted_proof::{
-    Turns, allowed, in_turn, sort_column, turn_values, turned, unsorted, ways,
+    Turns, allowed, in_turn, is_own, sort_column, turn_values, turned, unsorted, ways,
 };
 use super::staged::{How, gives, gives_so, is_read, singles, then};
 use super::stages::{
@@ -50,11 +50,12 @@ pub(super) open spec fn known_to(cols: Columns, name: Text) -> bool {
     cols.open || cols.known.contains_key(name) || cols.clock && name == "@timestamp"@
 }
 
-/// Whether the columns that `b` has are as `a` knows them.
+/// Whether `b` has the columns of `a`, and those that it has are as `a` knows them.
 pub(super) open spec fn cols_stand(a: Columns, b: Columns) -> bool {
-    forall|name: Text| #[trigger]
+    &&& forall|name: Text| #[trigger]
         known_to(b, name) ==> named_type(a, name) == named_type(b, name) && said_single(a, name)
             == said_single(b, name)
+    &&& forall|name: Text| #[trigger] known_to(a, name) ==> known_to(b, name)
 }
 
 /// What a row has of a column.
@@ -118,7 +119,7 @@ pub(super) open spec fn flat_row(row: Record) -> bool {
 pub(super) open spec fn apart(cols: Columns) -> bool {
     &&& forall|name: Text|
         cols.known.contains_key(name) ==> (#[trigger] cols.known[name]).stored == doubled(name)
-            || own(cols.known[name].stored) && !sort_column(cols.known[name].stored)
+            || own(cols.known[name].stored) && !is_own(cols.known[name].stored)
     &&& forall|a: Text, b: Text| #[trigger] stored(cols, a) == #[trigger] stored(cols, b) ==> a == b
 }
 
@@ -151,32 +152,32 @@ pub(super) open spec fn tidy_row(cols: Columns, row: Record) -> bool {
     flat_row(row) && no_other(cols, row) && unmarked(row)
 }
 
-/// Whether a row has no column under the mark of a join. A join drops its own when it is done.
+/// Whether a column is one that a join or the aggregates of an `INLINE STATS` put beside the
+/// query's for a while.
+pub(super) open spec fn marked(c: Text) -> bool {
+    "$lookup."@.is_prefix_of(c) || "$agg."@.is_prefix_of(c)
+}
+
+/// Whether a row has no column of a join's or of an aggregate's: each command drops its own when
+/// it is done.
 pub(super) open spec fn unmarked(row: Record) -> bool {
-    forall|c: Text| "$lookup."@.is_prefix_of(c) ==> #[trigger] value_at(row, c) is Missing
+    forall|c: Text| marked(c) ==> #[trigger] value_at(row, c) is Missing
 }
 
 /// No name of a column of the query's, and none of a sort's or the event's, is under a mark.
 pub(super) proof fn lemma_unmarked_names()
     ensures
-        forall|x: Text| !"$lookup."@.is_prefix_of(#[trigger] doubled(x)),
-        forall|s: Text| #[trigger] sort_column(s) ==> !"$lookup."@.is_prefix_of(s),
+        forall|x: Text| !marked(#[trigger] doubled(x)),
+        forall|s: Text| #[trigger] sort_column(s) ==> !marked(s),
 {
-    letters!["$lookup." "$sort."];
-    let m = "$lookup."@;
-    assert forall|x: Text| !m.is_prefix_of(#[trigger] doubled(x)) by {
-        let d = doubled(x);
-        if m.is_prefix_of(d) {
-            assert(d.subrange(0, m.len() as int) == m);
-            assert(d[0] == m[0] && d[1] == m[1]);
-        }
+    letters!["$sort."];
+    assert forall|x: Text| !marked(#[trigger] doubled(x)) by {
+        lemma_mark_begins(doubled(x));
     }
-    assert forall|s: Text| #[trigger] sort_column(s) implies !m.is_prefix_of(s) by {
-        if m.is_prefix_of(s) {
-            assert(s.subrange(0, m.len() as int) == m);
-            assert(s.subrange(0, "$sort."@.len() as int) == "$sort."@);
-            assert(s[1] == m[1] && s[1] == "$sort."@[1]);
-        }
+    assert forall|s: Text| #[trigger] sort_column(s) implies !marked(s) by {
+        lemma_mark_begins(s);
+        assert(s.subrange(0, "$sort."@.len() as int) == "$sort."@);
+        assert(s[1] == "$sort."@[1]);
     }
 }
 
@@ -188,11 +189,8 @@ pub(super) proof fn lemma_own_unmarked(row: Record, made: Record)
     ensures
         unmarked(made),
 {
-    letters!["$lookup."];
-    let m = "$lookup."@;
-    assert forall|c: Text| m.is_prefix_of(c) implies #[trigger] value_at(made, c) is Missing by {
-        assert(c.subrange(0, m.len() as int) == m);
-        assert(c[0] == m[0] && c[1] == m[1]);
+    assert forall|c: Text| marked(c) implies #[trigger] value_at(made, c) is Missing by {
+        lemma_mark_begins(c);
         assert(own(c));
     }
 }
@@ -200,27 +198,29 @@ pub(super) proof fn lemma_own_unmarked(row: Record, made: Record)
 /// How a name under a mark begins.
 pub(super) proof fn lemma_mark_begins(name: Text)
     ensures
-        "$lookup."@.is_prefix_of(name) ==> name.len() > 1 && name[0] == '$' && name[1] == 'l',
+        marked(name) ==> name.len() > 2 && name[0] == '$' && (name[1] == 'l' || name[1] == 'a'
+            && name[2] == 'g'),
 {
-    letters!["$lookup."];
-    let m = "$lookup."@;
+    letters!["$lookup." "$agg."];
+    let (m, n) = ("$lookup."@, "$agg."@);
     if m.is_prefix_of(name) {
         assert(name.subrange(0, m.len() as int) == m);
         assert(name[0] == m[0] && name[1] == m[1]);
+    }
+    if n.is_prefix_of(name) {
+        assert(name.subrange(0, n.len() as int) == n);
+        assert(name[0] == n[0] && name[1] == n[1] && name[2] == n[2]);
     }
 }
 
 /// A row with no column named under a mark is unmarked.
 pub(super) proof fn lemma_unnamed_unmarked(row: Record)
     requires
-        forall|i: int| 0 <= i < row.len() ==> !"$lookup."@.is_prefix_of((#[trigger] row[i]).0),
+        forall|i: int| 0 <= i < row.len() ==> !marked((#[trigger] row[i]).0),
     ensures
         unmarked(row),
 {
-    assert forall|c: Text| "$lookup."@.is_prefix_of(c) implies #[trigger] value_at(
-        row,
-        c,
-    ) is Missing by {
+    assert forall|c: Text| marked(c) implies #[trigger] value_at(row, c) is Missing by {
         lemma_place_named(row, c);
     }
 }
@@ -229,11 +229,11 @@ pub(super) proof fn lemma_unnamed_unmarked(row: Record)
 pub(super) proof fn lemma_with_unmarked(row: Record, name: Text, v: Value)
     requires
         unmarked(row),
-        !"$lookup."@.is_prefix_of(name),
+        !marked(name),
     ensures
         unmarked(opentide_semantics::value::with(row, name, v)),
 {
-    assert forall|c: Text| "$lookup."@.is_prefix_of(c) implies #[trigger] value_at(
+    assert forall|c: Text| marked(c) implies #[trigger] value_at(
         opentide_semantics::value::with(row, name, v),
         c,
     ) is Missing by {
@@ -246,13 +246,17 @@ pub(super) open spec fn named_turns(by: Turns) -> bool {
     forall|k: int| 0 <= k < by.len() ==> sort_column((#[trigger] by[k]).0)
 }
 
-/// A column of a sort is the module's own.
+/// A column of a sort or of an aggregate is the module's own.
 pub(super) proof fn lemma_sort_own(s: Text)
     ensures
         sort_column(s) ==> own(s),
+        is_own(s) ==> own(s),
         forall|name: Text| #[trigger] doubled(name) == s ==> !own(s) && !sort_column(s),
 {
-    letters!["$sort."];
+    letters!["$sort." "$agg."];
+    if "$agg."@.is_prefix_of(s) {
+        assert(s[0] == "$agg."@[0] && s[1] == "$agg."@[1]);
+    }
     if sort_column(s) {
         assert(s[0] == "$sort."@[0] && s[1] == "$sort."@[1]);
     }
@@ -364,10 +368,73 @@ proof fn lemma_filter_none(of: Seq<Value>, f: spec_fn(Value) -> bool)
     }
 }
 
+/// Whether each column of a row is flat but for those of the aggregates beside it.
+pub(super) open spec fn flat_beside(row: Record) -> bool {
+    forall|i: int|
+        0 <= i < row.len() ==> flat((#[trigger] row[i]).1) || "$agg."@.is_prefix_of(row[i].0)
+}
+
+/// One more aggregate beside a row leaves the others as they were.
+proof fn lemma_with_beside(r: Record, name: Text, v: Value)
+    requires
+        flat_beside(r),
+        "$agg."@.is_prefix_of(name),
+    ensures
+        flat_beside(with(r, name, v)),
+    decreases r.len(),
+{
+    if r.len() > 0 {
+        let less = r.drop_last();
+        assert forall|i: int| 0 <= i < less.len() implies flat((#[trigger] less[i]).1)
+            || "$agg."@.is_prefix_of(less[i].0) by {
+            assert(less[i] == r[i]);
+        }
+        assert(flat(r[r.len() - 1].1) || "$agg."@.is_prefix_of(r[r.len() - 1].0));
+        lemma_with_beside(less, name, v);
+    }
+}
+
+/// A flat row with aggregates beside it.
+pub(super) proof fn lemma_over_beside(row: Record, added: Record)
+    requires
+        flat_row(row),
+        forall|i: int| 0 <= i < added.len() ==> "$agg."@.is_prefix_of((#[trigger] added[i]).0),
+    ensures
+        flat_beside(over(row, added)),
+    decreases added.len(),
+{
+    if added.len() > 0 {
+        let less = added.drop_last();
+        assert forall|i: int| 0 <= i < less.len() implies "$agg."@.is_prefix_of(
+            (#[trigger] less[i]).0,
+        ) by {
+            assert(less[i] == added[i]);
+        }
+        lemma_over_beside(row, less);
+        assert("$agg."@.is_prefix_of(added[added.len() - 1].0));
+        lemma_with_beside(over(row, less), added.last().0, added.last().1);
+    }
+}
+
+/// Such a row reads the name of no aggregate from the column of that name.
+pub(super) proof fn lemma_beside_reads(row: Record, name: Text)
+    requires
+        flat_beside(row),
+        !"$agg."@.is_prefix_of(name),
+    ensures
+        column(Value::Map(row), name) == value_at(row, name),
+{
+    reveal(column);
+    lemma_place(row, name);
+    if !holds(row, name) {
+        lemma_below_flat(row, name, name.len());
+    }
+}
+
 /// Below the names of a flat row there is nothing.
 proof fn lemma_below_flat(row: Record, name: Text, most: nat)
     requires
-        flat_row(row),
+        flat_row(row) || flat_beside(row) && !"$agg."@.is_prefix_of(name),
     ensures
         below(Value::Map(row), name, most) is Missing,
     decreases most,
@@ -377,7 +444,15 @@ proof fn lemma_below_flat(row: Record, name: Text, most: nat)
         let at = most - 1;
         let i = place(row, name.take(at));
         if name[at] == '.' && 0 <= i < row.len() {
-            assert(flat(row[i].1));
+            lemma_place_named(row, name.take(at));
+            assert(flat(row[i].1)) by {
+                if !flat_row(row) && "$agg."@.is_prefix_of(row[i].0) {
+                    let n = "$agg."@.len() as int;
+                    assert(row[i].0 == name.take(at) && n <= at);
+                    assert(name.take(at).subrange(0, n) =~= name.subrange(0, n));
+                    assert("$agg."@.is_prefix_of(name));
+                }
+            }
             lemma_nothing_under(row[i].1, name.skip(at + 1));
             assert(below(Value::Map(row), name, most) == column(row[i].1, name.skip(at + 1)));
         } else {
@@ -1406,15 +1481,15 @@ pub(super) proof fn lemma_stored_kinds(cols: Columns, name: Text)
         apart(cols),
     ensures
         stored(cols, name) == doubled(name) || own(stored(cols, name)),
-        !sort_column(stored(cols, name)),
-        !sort_column(doubled(name)),
+        !is_own(stored(cols, name)),
+        !is_own(doubled(name)),
         !own(doubled(name)),
 {
-    letters!["$time" "$sort."];
+    letters!["$time" "$sort." "$agg."];
     lemma_sort_own(stored(cols, name));
     lemma_sort_own(doubled(name));
-    if sort_column("$time"@) {
-        assert("$time"@[1] == "$sort."@[1]);
+    if is_own("$time"@) {
+        assert("$time"@[1] == "$sort."@[1] || "$time"@[1] == "$agg."@[1]);
     }
 }
 
@@ -1607,8 +1682,109 @@ pub(super) proof fn lemma_gives_drop(
     lemma_tidy_remade(input, node, made, h, cols, after);
 }
 
+/// `DROP`, of the rows as they are: each without the columns that the `map` drops.
+pub(super) open spec fn dropped_step(of: Seq<Pattern>) -> spec_fn(Flow, Flow) -> bool {
+    |before: Flow, after: Flow|
+        exists|drop: means::Naming|
+            {
+                &&& #[trigger] drops(before.cols, piece_texts(of), drop)
+                &&& after.cols == projected_columns(before.cols, piece_texts(of), false)
+                &&& after.series == before.series
+                &&& after.rows == before.rows.map_values(
+                    remade_tuple(row_maker(Seq::empty(), None, drop)),
+                )
+            }
+}
+
+/// The same of a table that no `SORT` left its keys in.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_gives_dropped(
+    input: Json,
+    node: Json,
+    of: Seq<Pattern>,
+    drop: means::Naming,
+    h: How,
+    cols: Columns,
+    series: bool,
+    may: spec_fn(Flow) -> bool,
+)
+    requires
+        gives(input, h, cols, series, may),
+        tidy(input, h, cols),
+        drops(cols, piece_texts(of), drop),
+        forall|p: means::Plan| #[trigger]
+            says_plan(node, p) ==> map_read(p, input, Seq::empty(), None, drop),
+    ensures
+        gives(
+            node,
+            h,
+            projected_columns(cols, piece_texts(of), false),
+            series,
+            then(may, dropped_step(of)),
+        ),
+{
+    hide(row_maker);
+    let made = row_maker(Seq::empty(), None, drop);
+    let pieces = piece_texts(of);
+    let after = projected_columns(cols, pieces, false);
+    lemma_map_remakes(input, node, h, Seq::empty(), None, drop);
+    reveal(gives);
+    reveal(tidy);
+    reveal(remakes);
+    assert forall|p: means::Plan, w: World, at: Scope|
+        says_plan(node, p) && is_read(h, w) implies #[trigger] gives_so(
+        p,
+        h,
+        w,
+        at,
+        after,
+        series,
+        then(may, dropped_step(of)),
+    ) by {
+        assert(is_remade(p, w, at, input, made));
+        let (q, there) = choose|q: means::Plan, there: Scope|
+            says_plan(input, q) && table(w, p, at) == match #[trigger] table(w, q, there) {
+                Err(stop) => Err(stop),
+                Ok(rows) => Ok(rows.map_values(remade_tuple(made))),
+            };
+        assert(gives_so(q, h, w, there, cols, series, may));
+        let rows = table(w, q, there)->Ok_0;
+        let out = rows.map_values(remade_tuple(made));
+        assert forall|k: int| 0 <= k < out.len() implies singles_hold(
+            asked(h.t, after, (#[trigger] out[k]).row),
+        ) by {
+            assert(tidy_row(cols, rows[k].row));
+            lemma_drop_row(h.t, Seq::empty(), cols, pieces, drop, rows[k].row);
+            assert(singles_hold(asked(h.t, cols, rows[k].row)));
+        }
+        let (before, now) = (Flow { cols, rows, series }, Flow { cols: after, rows: out, series });
+        assert(drops(before.cols, piece_texts(of), drop));
+        assert(now.rows == before.rows.map_values(
+            remade_tuple(row_maker(Seq::empty(), None, drop)),
+        ));
+        assert(dropped_step(of)(before, now));
+        assert(may(before));
+        assert(then(may, dropped_step(of))(now));
+    }
+}
+
+/// A plan whose rows are tidy gives tidy rows in a module of more plans.
+pub(super) proof fn lemma_tidy_more(j: Json, h: How, more: How, cols: Columns)
+    requires
+        more.t == h.t,
+        h.named.is_prefix_of(more.named),
+        tidy(j, h, cols),
+    ensures
+        tidy(j, more, cols),
+{
+    reveal(tidy);
+    assert forall|w: World| #[trigger] super::staged::is_read(more, w) implies is_read(h, w) by {
+        super::staged::lemma_read_less(h, more, w);
+    }
+}
+
 /// The columns that a `DROP` leaves are apart.
-proof fn lemma_dropped_apart(cols: Columns, of: Seq<Seq<Text>>)
+pub(super) proof fn lemma_dropped_apart(cols: Columns, of: Seq<Seq<Text>>)
     requires
         apart(cols),
     ensures
@@ -1665,6 +1841,7 @@ pub(super) open spec fn is_moved(cols: Columns, of: Seq<Seq<Text>>, one: (Text, 
 pub(super) open spec fn kept_as(cols: Columns, of: Seq<Seq<Text>>, after: Columns) -> bool {
     &&& !after.clock
     &&& after.open ==> cols.open && after.ecs == cols.ecs
+    &&& projected_columns(cols, of, true).open ==> after.open
     &&& forall|name: Text| #[trigger]
         after.known.contains_key(name) ==> matched_by(of, name) && after.known[name] == own_column(
             cols,
@@ -1733,10 +1910,7 @@ pub(super) proof fn lemma_keep_made(
     lemma_moved_at(set, keep, drop, row, Seq::empty());
     assert(unmarked(made)) by {
         lemma_unmarked_names();
-        assert forall|c: Text| "$lookup."@.is_prefix_of(c) implies #[trigger] value_at(
-            made,
-            c,
-        ) is Missing by {
+        assert forall|c: Text| marked(c) implies #[trigger] value_at(made, c) is Missing by {
             lemma_moved_at(set, keep, drop, row, c);
             assert forall|k: int| 0 <= k < set.len() implies (#[trigger] set[k]).0 != c by {
                 assert(is_moved(cols, of, set[k]));
@@ -1886,6 +2060,11 @@ pub(super) proof fn lemma_kept_stand(cols: Columns, of: Seq<Seq<Text>>, after: C
         } else {
             assert(after.open);
             assert(known_to(cols, name));
+        }
+    }
+    assert forall|name: Text| #[trigger] known_to(meant, name) implies known_to(after, name) by {
+        if meant.known.contains_key(name) {
+            assert(matched_by(of, name));
         }
     }
     assert forall|a: Text, b: Text| #[trigger]

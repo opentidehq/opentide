@@ -327,10 +327,11 @@ mod tests {
             assert!(module.contains(&own), "{language}: {module}");
             // A word of Lucene's asks whether its value's tokens are a module's words, by a
             // pattern of `pcre` that is read; the pattern of the query is not.
-            let read = if language == "lucene" {
-                !module.contains("\"dialect\":\"lucene\"")
-            } else {
-                !module.contains("\"dialect\":")
+            // So does KQL of a list's JSON, by one of `re2`.
+            let read = match language {
+                "lucene" => !module.contains("\"dialect\":\"lucene\""),
+                "kql" => !module.contains("\"dialect\":\"kusto\""),
+                _ => !module.contains("\"dialect\":"),
             };
             assert!(read, "{language}: {module}");
             assert!(module.contains("{\"const\":\"k\""), "{language}: {module}");

@@ -1,7 +1,7 @@
 //! The rows of several parts under one set of columns: the inputs of a `FROM` with
 //! subqueries, and the branches of a `FORK`.
 //!
-//! Verus: pending #5242
+//! Verus: proved in #5242
 //!
 //! Proved: where the parts know the columns alike (`united_proof::of_one_shape`), the plan
 //! is the `union` of their plans, or the plan of the only one, and the query's columns

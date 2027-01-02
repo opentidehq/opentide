@@ -57,7 +57,8 @@ use super::staged::{
 use super::stages::{Flow, Told};
 #[cfg(verus_keep_ghost)]
 use super::steps::{
-    Been, Start, all_ready, is_for, is_given, is_serial, leads_by, led_by, lemma_eased, lemma_more,
+    Been, Start, all_ready, given_at, is_for, is_given, is_serial, leads_by, led_by, lemma_eased,
+    lemma_more,
 };
 #[cfg(verus_keep_ghost)]
 use super::united::{cols_each, plans_each};
@@ -381,19 +382,9 @@ proof fn lemma_branch_given(
         is_given(l, pipe, shared, branch_start(b, of, runs)),
 {
     let start = branch_start(b, of, runs);
-    assert forall|t: Told| #[trigger] is_for(t, l, start) implies {
-        let h = How { t, named: l.s.named() };
-        &&& l.aggs is None
-        &&& (start.cols)(t, Seq::empty(), cols_of(l.env))
-        &&& gives(
-            shared,
-            h,
-            cols_of(l.env),
-            start.series,
-            turned(Seq::empty(), (start.may)(t, Seq::empty())),
-        )
-        &&& tidy(shared, h, cols_of(l.env))
-    } by {
+    assert forall|t: Told| #[trigger] is_for(t, l, start) implies forall|flags: Seq<bool>|
+     #[trigger]
+        given_at(l, shared, start, t, flags) by {
         assert(branch_asks(b, of, runs, t));
         let (cols, series) = (cols_of(b.first.env), b.first.env.series);
         let h0 = How { t, named: b.first.s.named() };
@@ -688,7 +679,7 @@ pub(super) proof fn lemma_forked_eased(
     ensures
         r == *env,
 )]
-fn env_again(env: &Env) -> Env {
+pub(super) fn env_again(env: &Env) -> Env {
     env.clone()
 }
 

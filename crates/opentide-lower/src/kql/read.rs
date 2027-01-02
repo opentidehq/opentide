@@ -16,7 +16,8 @@ use opentide_parse::ast::AstNode as _;
 use rowan::{NodeOrToken, WalkEvent};
 
 use super::copies::{
-    LetLists, LostLets, keep_asked, list_for, listed_lets, mark_copied, read_by_table,
+    LetLists, LostLets, keep_asked, list_for, listed_lets, mark_copied, read_by_function,
+    read_by_table,
 };
 use super::kinds::Kinds;
 use super::shown::shown_before;
@@ -24,7 +25,7 @@ use super::tree::{self, Body, Called, Does, Gives, Keeps, Of, Primary, Reach, Sa
 use super::types::Type;
 use super::{literal, outline};
 use crate::esql::value::stored;
-use crate::form::Constant;
+use crate::form::{Constant, list};
 use crate::seal::Connective;
 use crate::session::{Refused, Session};
 
@@ -46,6 +47,7 @@ pub(super) fn query(
         return Err(Refused::Empty);
     };
     outline::draw(session, &file);
+    let profile = session.profile;
     let reader = |listed: LetLists| Reader {
         source,
         catalog,
@@ -55,7 +57,7 @@ pub(super) fn query(
         named: BTreeSet::new(),
         listed,
         read: LetLists::new(),
-        lost: LostLets::new(),
+        lost: LostLets::new(catalog, profile),
         lets: tree::Lets::default(),
     };
     let (query, read) = reader(LetLists::new()).file(&file, last)?;
@@ -442,7 +444,7 @@ struct Reader<'q> {
     /// value, as in a `toscalar`.
     read: LetLists,
     /// The columns that lose a list of one in each `let`.
-    lost: LostLets,
+    lost: LostLets<'q>,
     lets: tree::Lets,
 }
 
@@ -843,22 +845,27 @@ impl Reader<'_> {
             Some((_, of)) => of.takes.iter().any(|one| one.is_table),
             None => self.catalog.function(&name).is_none(),
         };
-        let args = of
+        let args: Vec<_> = of
             .arguments()
             .map(|a| self.argument(&a, of_table))
             .collect();
+        if of_table && stands.function().is_some() {
+            read_by_function(&args, &mut self.lost, &mut self.read);
+        }
         let reach = if name == "table" {
             self.reach.clone()
         } else {
             Reach::default()
         };
-        Some(tree::Call {
+        let mut call = tree::Call {
             at: span(of.syntax()),
             name,
             stands,
             args,
             reach,
-        })
+        };
+        put_together(&mut call);
+        Some(call)
     }
 
     /// An argument, of a function that may take a table or takes none.
@@ -1503,6 +1510,68 @@ fn called_by(source: &tree::Source, stages: &mut [tree::Stage]) -> Called {
         }
     }
     called
+}
+
+/// Gives `array_concat` and `set_union` the lists that such a call among their arguments is given,
+/// in place of it: that nests less, and gives the same. A union of a union is one union, and so is
+/// one of lists put together. Only a null is told apart: `array_concat` counts one that such a call
+/// gives as `[]`, so the call that had one is given a `[]` too, and is never null.
+// unproved(pending #5243): how the query is read
+fn put_together(call: &mut tree::Call) {
+    let puts = |of: &tree::Call| {
+        matches!(of.stands, Stands::Nothing)
+            && matches!(of.name.as_str(), "array_concat" | "set_union")
+    };
+    let inner = |of: &tree::Argument| match of {
+        tree::Argument::Of(of) => match &of.says {
+            Says::Call(inner) if puts(inner) => Some(of.at),
+            _ => None,
+        },
+        _ => None,
+    };
+    if !puts(call) {
+        return;
+    }
+    let Some(at) = call.args.iter().find_map(inner) else {
+        return;
+    };
+    let is_union = call.name == "set_union";
+    let plain = |of: &tree::Call| {
+        (is_union || of.name == "array_concat")
+            && !of.args.is_empty()
+            && (of.args.iter()).all(|one| matches!(one, tree::Argument::Of(_)))
+    };
+    let mut all = Vec::with_capacity(call.args.len());
+    for one in call.args.drain(..) {
+        match one {
+            tree::Argument::Of(tree::Expr {
+                says: Says::Call(inner),
+                ..
+            }) if puts(&inner) && plain(&inner) => all.extend(inner.args),
+            one => all.push(one),
+        }
+    }
+    if !is_union && !all.iter().any(is_empty_list) {
+        all.push(tree::Argument::Of(tree::Expr {
+            at,
+            outer: at,
+            says: Says::Dynamic(Constant::Json(list(Vec::new()))),
+        }));
+    }
+    call.args = all;
+}
+
+/// Whether an argument is written as a list of nothing.
+fn is_empty_list(of: &tree::Argument) -> bool {
+    match of {
+        tree::Argument::Of(of) => match &of.says {
+            Says::Dynamic(Constant::Json(value)) => {
+                matches!(&value.kind, opentide_mir::Kind::List(all) if all.is_empty())
+            }
+            _ => false,
+        },
+        _ => false,
+    }
 }
 
 /// What `search` calls the rows that a pipeline begins with. A pipeline that

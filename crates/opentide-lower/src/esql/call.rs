@@ -1,6 +1,6 @@
 //! A call of a function, by what its row says it lowers to.
 //!
-//! Verus: pending #5242
+//! Verus: proved in #5242
 
 use opentide_core::ByteSpan;
 use opentide_esql::reading::{Call, Expr, Kind, Says};

@@ -138,6 +138,10 @@ name = "relative_time"
 reason = "The documentation of this argument does not settle what its value means."
 
 [[open]]
+name = "eval_target"
+reason = "array:eval() or array:filter() into another array than the one it reads: the page of array:sort() says that other array functions leave the elements past those they write, and those of these two say nothing of an array that the event has already."
+
+[[open]]
 name = "format_missing"
 reason = "The page says that format() gives null for a value that is not of the type asked for. It does not say what that writes in the text, nor what `%s` writes for a field the event lacks."
 
@@ -160,10 +164,6 @@ reason = "No page says what stdDev() gives for one value."
 [[open]]
 name = "json_invalid"
 reason = "The page says that parseJson() gives no event or one for each, and not whether a text that is not JSON is what gives none."
-
-[[open]]
-name = "json_text"
-reason = "No page says how parseJson() writes true and false. A number with a fraction is the JSON text of the same number: the page shows 7.0 and 4.2."
 
 [[open]]
 name = "parse_int_range"
@@ -240,10 +240,6 @@ reason = "jitterTolerance lets events of a sequence be out of order by up to tha
 [[open]]
 name = "once_root"
 reason = "The page does not say whether the `maxPerRoot` of includeMatchesOnceOnly counts every match of a root, or only those that keep to events not used before."
-
-[[open]]
-name = "eval_target"
-reason = "The page of array:sort() says that other array functions leave the elements past those they write too; that of array:eval() says that the array does not exist where no element passes, and nothing of an array the event has already."
 
 [[open]]
 name = "intersection_missing"

@@ -8,9 +8,9 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::aggregate::{aggregate, aggregated};
+use opentide_semantics::aggregate::{aggregate, aggregated, own_scope};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Site, Table, each, is_order};
+use opentide_semantics::env::{Crumb, Site, Table, each, is_order, picked};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::equation::window_is;
 #[cfg(verus_keep_ghost)]
@@ -22,7 +22,7 @@ use opentide_semantics::meaning::{agg, aggs as aggs_of, frame, keyed, ordering, 
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::nodes::{FrameOf, framed, parts, windowed};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Record, over};
+use opentide_semantics::value::{Record, Text, over};
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::seq_lib::{group_seq_properties, group_to_multiset_ensures};
@@ -297,7 +297,8 @@ pub proof fn lemma_told_turned(
                 let order = choose|order: Seq<int>| #[trigger]
                     is_order(order, mine.len()) && {
                         let every = order.map_values(|i: int| read_of(a.each, rows, one, read)[i]);
-                        exact == aggregated(e, a, every, present(every))
+                        &&& is_arranged(a) ==> in_turn(every, is_falling(a))
+                        &&& exact == aggregated(e, a, every, present(every))
                     };
                 let every = order.map_values(|i: int| mine[i]);
                 assert(every =~= order.map_values(|i: int| read_of(a.each, rows, one, read)[i]));
@@ -405,6 +406,118 @@ pub open spec fn is_beside(
             )) && t.row == over(rows[i].row, Seq::new(aggs.len(), |k: int| (aggs[k].name, said[k])))
 }
 
+/// Where an aggregate of a `window` over the whole of each group is read, for one row: `at` is
+/// where the `window` is.
+pub open spec fn row_site(at: Site, row: nat, name: Text) -> Site {
+    at.at(Crumb::Part(3)).at(Crumb::Part(row)).at(Crumb::Part(1)).at(Crumb::Aggregate(name))
+}
+
+/// Held of an engine that computes an aggregate once for the rows of a group, and gives each
+/// row of the group that value: the order in which the aggregate reads the rows and the
+/// estimate that is made of them are the same for each row. Without it a `window` may read the
+/// rows of a group in one order for one row and in another for the next.
+pub open spec fn computes_once(e: Env) -> bool {
+    forall|at: Site, i: nat, j: nat, name: Text|
+        #![trigger row_site(at, i, name), row_site(at, j, name)]
+        {
+            &&& forall|n: nat| #[trigger]
+                picked(e, row_site(at, i, name), n) == picked(e, row_site(at, j, name), n)
+            &&& forall|v: Value| #[trigger]
+                (e.estimates)(row_site(at, i, name), v) == (e.estimates)(row_site(at, j, name), v)
+        }
+}
+
+/// What the aggregates of a `window` say of a row of a group, whose rows are read as `part`.
+spec fn row_told(
+    w: World,
+    aggs: Seq<means::Aggregate>,
+    table: Table,
+    part: Seq<int>,
+    at: Scope,
+    row: int,
+    read: Seq<Option<spec_fn(Record) -> Value>>,
+    only: Seq<Option<spec_fn(Record) -> bool>>,
+) -> Seq<Value> {
+    Seq::new(
+        aggs.len(),
+        |k: int|
+            aggregate_as(
+                w,
+                aggs[k],
+                table,
+                counted(table, part, only[k]),
+                at.part(1).site,
+                row_site(at.site, row as nat, aggs[k].name),
+                read[k],
+            ),
+    )
+}
+
+/// It is the same of each row, of such an engine.
+proof fn lemma_told_once(
+    w: World,
+    aggs: Seq<means::Aggregate>,
+    table: Table,
+    part: Seq<int>,
+    at: Scope,
+    i: int,
+    j: int,
+    read: Seq<Option<spec_fn(Record) -> Value>>,
+    only: Seq<Option<spec_fn(Record) -> bool>>,
+)
+    requires
+        computes_once(w.env),
+    ensures
+        row_told(w, aggs, table, part, at, i, read, only) == row_told(
+            w,
+            aggs,
+            table,
+            part,
+            at,
+            j,
+            read,
+            only,
+        ),
+{
+    let a = row_told(w, aggs, table, part, at, i, read, only);
+    let b = row_told(w, aggs, table, part, at, j, read, only);
+    assert forall|k: int| 0 <= k < aggs.len() implies a[k] == b[k] by {
+        let (x, y) = (
+            row_site(at.site, i as nat, aggs[k].name),
+            row_site(at.site, j as nat, aggs[k].name),
+        );
+        assert(forall|n: nat| #[trigger] picked(w.env, x, n) == picked(w.env, y, n));
+        assert(forall|v: Value| #[trigger] (w.env.estimates)(x, v) == (w.env.estimates)(y, v));
+    }
+    assert(a =~= b);
+}
+
+/// [`is_beside`] with these values of the aggregates.
+pub open spec fn is_beside_told(
+    e: Env,
+    rows: Table,
+    aggs: Seq<means::Aggregate>,
+    read: Seq<Option<spec_fn(Record) -> Value>>,
+    only: Seq<Option<spec_fn(Record) -> bool>>,
+    members: Seq<int>,
+    i: int,
+    t: Tuple,
+    said: Seq<Value>,
+) -> bool {
+    &&& t.behind == rows[i].behind
+    &&& said.len() == aggs.len()
+    &&& forall|k: int|
+        0 <= k < aggs.len() ==> is_told(
+            e,
+            aggs[k],
+            rows,
+            counted(rows, members, only[k]),
+            read[k],
+            #[trigger] said[k],
+        )
+    &&& t.row == over(rows[i].row, Seq::new(aggs.len(), |k: int| (aggs[k].name, said[k])))
+}
+
 /// Whether an aggregate is one of a group too, and not the place of a row or another row.
 pub open spec fn is_of_group(a: means::Aggregate) -> bool {
     !(a.agg is RowNumber || a.agg is Rank || a.agg is Lag || a.agg is Lead)
@@ -445,9 +558,21 @@ proof fn lemma_beside_row(
             Stop,
         >(seq![t]),
         is_beside(w.env, table, list, read, only, members, part[i], t),
+        is_beside_told(
+            w.env,
+            table,
+            list,
+            read,
+            only,
+            members,
+            part[i],
+            t,
+            row_told(w, list, table, part, at, part[i], read, only),
+        ),
 {
     hide(is_told);
     hide(reads_as);
+    hide(aggregate_as);
     reveal(opentide_semantics::meaning::aggs);
     reveal(agg);
     let by = aggs_of(w, list);
@@ -467,14 +592,8 @@ proof fn lemma_beside_row(
         assert(within(here, top));
     }
     assert forall|a: int| 0 <= a < by.len() implies (#[trigger] f(a)) is Ok && by[a].agg == list[a]
-        && is_told(
-        w.env,
-        list[a],
-        table,
-        counted(table, members, only[a]),
-        read[a],
-        f(a)->Ok_0,
-    ) by {
+        && is_told(w.env, list[a], table, counted(table, members, only[a]), read[a], f(a)->Ok_0)
+        && f(a)->Ok_0 == row_told(w, list, table, part, at, part[i], read, only)[a] by {
         assert(by[a] == agg(w, list[a]));
         assert(by[a].agg == list[a]);
         assert(is_of_group(list[a]));
@@ -482,6 +601,11 @@ proof fn lemma_beside_row(
         assert(reads_as(w, list[a], top, read[a], only[a], good));
         lemma_reads_below(w, list[a], top, here.part(1), read[a], only[a], good);
         lemma_aggregate_each(w, list[a], table, part, turn, here.part(1), read[a], only[a], good);
+        assert(own_scope(list[a], here.part(1)).site == row_site(
+            at.site,
+            part[i] as nat,
+            list[a].name,
+        ));
         if let Some(holds) = only[a] {
             lemma_filter_once(part, |i: int| holds(table[i].row));
             lemma_filter_once(members, |i: int| holds(table[i].row));
@@ -523,6 +647,21 @@ proof fn lemma_beside_row(
         assert(f(k) is Ok);
     }
     assert(said.len() == list.len());
+    assert(said =~= row_told(w, list, table, part, at, part[i], read, only)) by {
+        assert forall|k: int| 0 <= k < said.len() implies #[trigger] said[k] == row_told(
+            w,
+            list,
+            table,
+            part,
+            at,
+            part[i],
+            read,
+            only,
+        )[k] by {
+            assert(f(k) == Ok::<Value, Stop>(said[k]));
+            assert(f(k) is Ok);
+        }
+    }
     assert(window_row(w, by, whole_frame(), table, placed, i, at) == Ok::<Table, Stop>(seq![t]))
         by {
         broadcast use opentide_semantics::lineage::each_same;
@@ -586,6 +725,47 @@ pub open spec fn is_of_groups(
         )
 }
 
+/// What the aggregates of a `window` say of the rows of a group, as of its first row.
+spec fn group_told(
+    w: World,
+    aggs: Seq<means::Aggregate>,
+    table: Table,
+    members: Seq<int>,
+    at: Scope,
+    read: Seq<Option<spec_fn(Record) -> Value>>,
+    only: Seq<Option<spec_fn(Record) -> bool>>,
+) -> Seq<Value> {
+    let part = in_picked_order(w.env, table, members, at.part(1));
+    row_told(w, aggs, table, part, at, part[0], read, only)
+}
+
+/// Whether a row is that of a row of one of some groups, with the values that the aggregates
+/// have for the group.
+pub open spec fn is_of_groups_told(
+    e: Env,
+    rows: Table,
+    aggs: Seq<means::Aggregate>,
+    read: Seq<Option<spec_fn(Record) -> Value>>,
+    only: Seq<Option<spec_fn(Record) -> bool>>,
+    groups: Seq<Group>,
+    said: Seq<Seq<Value>>,
+    i: int,
+    t: Tuple,
+) -> bool {
+    exists|g: int|
+        0 <= g < groups.len() && (#[trigger] groups[g]).rows.contains(i) && is_beside_told(
+            e,
+            rows,
+            aggs,
+            read,
+            only,
+            groups[g].rows,
+            i,
+            t,
+            said[g],
+        )
+}
+
 /// The rows of a group in a window.
 #[verifier::spinoff_prover]
 proof fn lemma_beside_group(
@@ -626,10 +806,24 @@ proof fn lemma_beside_group(
                     #[trigger] part[k],
                     out[k],
                 )
+            &&& computes_once(w.env) ==> forall|k: int|
+                0 <= k < part.len() ==> is_beside_told(
+                    w.env,
+                    table,
+                    list,
+                    read,
+                    only,
+                    members,
+                    #[trigger] part[k],
+                    out[k],
+                    group_told(w, list, table, members, at, read, only),
+                )
         }),
 {
     hide(window_row);
     hide(is_beside);
+    hide(is_beside_told);
+    hide(row_told);
     hide(read_each);
     hide(in_picked_order);
     let by = aggs_of(w, list);
@@ -650,8 +844,23 @@ proof fn lemma_beside_group(
     let made = |i: int| f(i)->Ok_0[0];
     assert forall|i: int| 0 <= i < part.len() implies #[trigger] f(i) == Ok::<Table, Stop>(
         seq![made(i)],
-    ) && is_beside(w.env, table, list, read, only, members, part[i], made(i)) by {
+    ) && is_beside(w.env, table, list, read, only, members, part[i], made(i)) && (computes_once(
+        w.env,
+    ) ==> is_beside_told(
+        w.env,
+        table,
+        list,
+        read,
+        only,
+        members,
+        part[i],
+        made(i),
+        group_told(w, list, table, members, at, read, only),
+    )) by {
         let t = lemma_beside_row(w, list, read, only, good, table, members, part, i, at, top);
+        if computes_once(w.env) {
+            lemma_told_once(w, list, table, part, at, part[i], part[0], read, only);
+        }
         assert(f(i) == Ok::<Table, Stop>(seq![t]));
         assert(seq![t][0] == t);
     }
@@ -692,6 +901,19 @@ proof fn lemma_beside_group(
     ) by {
         assert(f(k) == Ok::<Table, Stop>(seq![made(k)]));
     }
+    assert forall|k: int| computes_once(w.env) && 0 <= k < part.len() implies is_beside_told(
+        w.env,
+        table,
+        list,
+        read,
+        only,
+        members,
+        #[trigger] part[k],
+        out[k],
+        group_told(w, list, table, members, at, read, only),
+    ) by {
+        assert(f(k) == Ok::<Table, Stop>(seq![made(k)]));
+    }
     out
 }
 
@@ -716,7 +938,8 @@ proof fn lemma_all_below(of: Seq<int>, n: nat)
 }
 
 /// A `window` over the whole of each group, whose keys are read whole, a null like another:
-/// it gives each row, in any order, with what the aggregates say of the rows of its group.
+/// it gives each row, in any order, with what the aggregates say of the rows of its group. Of
+/// an engine that computes each aggregate once, that is the same for each row of a group.
 #[verifier::spinoff_prover]
 pub proof fn lemma_window_each(
     w: World,
@@ -744,9 +967,26 @@ pub proof fn lemma_window_each(
             0 <= i < rows.len() ==> good(#[trigger] rows[i].row),
     ensures
         table(w, *p->Window_input, at.part(0)) matches Ok(rows) && table(w, p, at) matches Ok(out)
-            && out.len() == rows.len() && exists|groups: Seq<Group>, which: Seq<int>|
-            #![trigger groups.len(), which.len()]
+            && out.len() == rows.len() && exists|
+            groups: Seq<Group>,
+            which: Seq<int>,
+            said: Seq<Seq<Value>>,
+        |
+            #![trigger groups.len(), which.len(), said.len()]
             {
+                &&& said.len() == groups.len()
+                &&& computes_once(w.env) ==> forall|k: int|
+                    0 <= k < rows.len() ==> is_of_groups_told(
+                        w.env,
+                        rows,
+                        p->Window_aggs,
+                        read,
+                        only,
+                        groups,
+                        said,
+                        #[trigger] which[k],
+                        out[k],
+                    )
                 &&& is_grouped(rows, keys_by(w.env, p->Window_partition, values), groups)
                 &&& is_order(which, rows.len())
                 &&& forall|k: int|
@@ -763,6 +1003,8 @@ pub proof fn lemma_window_each(
             },
 {
     hide(is_beside);
+    hide(is_beside_told);
+    hide(group_told);
     hide(read_each);
     hide(window_group);
     hide(window_alone);
@@ -795,7 +1037,10 @@ pub proof fn lemma_window_each(
         window_group(w, aggs_of(w, list), whole_frame(), None, None, rows, groups[g].rows, top);
     let outs = |g: int| f(g)->Ok_0;
     let whichs = |g: int| in_picked_order(w.env, rows, groups[g].rows, top.part(1));
-    let pair = |i: int, t: Tuple| is_of_groups(w.env, rows, list, read, only, groups, i, t);
+    let said = Seq::new(n, |g: int| group_told(w, list, rows, groups[g].rows, top, read, only));
+    let pair = |i: int, t: Tuple|
+        is_of_groups(w.env, rows, list, read, only, groups, i, t) && (computes_once(w.env)
+            ==> is_of_groups_told(w.env, rows, list, read, only, groups, said, i, t));
     assert forall|g: int| 0 <= g < n implies #[trigger] f(g) == Ok::<Table, Stop>(outs(g)) && {
         &&& whichs(g).len() == outs(g).len()
         &&& whichs(g).no_duplicates()
@@ -811,6 +1056,7 @@ pub proof fn lemma_window_each(
         ) by {
             assert(whichs(g).contains(whichs(g)[k]));
             assert(groups[g].rows.contains(whichs(g)[k]));
+            assert(said[g] == group_told(w, list, rows, groups[g].rows, top, read, only));
         }
     }
     lemma_each_row_is(n, f, outs);
@@ -868,7 +1114,20 @@ pub proof fn lemma_window_each(
         }
     }
     lemma_all_below(which, rows.len());
-    assert(groups.len() >= 0 && which.len() == rows.len());
+    assert(groups.len() >= 0 && which.len() == rows.len() && said.len() == n);
+    assert forall|k: int| computes_once(w.env) && 0 <= k < rows.len() implies is_of_groups_told(
+        w.env,
+        rows,
+        list,
+        read,
+        only,
+        groups,
+        said,
+        #[trigger] which[k],
+        out[k],
+    ) by {
+        assert(pair(which[k], out[k]));
+    }
     assert forall|k: int| 0 <= k < rows.len() implies is_of_groups(
         w.env,
         rows,

@@ -9,6 +9,7 @@ use super::beside::with_number;
 use crate::form::Term;
 use crate::kql::Kql;
 use crate::kql::convert::one_row;
+use crate::kql::copies::Copies;
 #[cfg(verus_keep_ghost)]
 use crate::kql::frame::{is_nothing, lemma_one_more_term, walks_terms};
 #[cfg(verus_keep_ghost)]
@@ -171,7 +172,12 @@ impl Kql<'_> {
         proof_decl! { let ghost under = below; }
         let keep: Vec<String> = Vec::new();
         proof_decl! { let ghost kept = keep@; }
-        let r = Table::new(below.project(set, keep), columns, false);
+        let mut copies = Copies::none();
+        copies.all_stay(copies.made(&set));
+        let r = Table {
+            copies,
+            ..Table::new(below.project(set, keep), columns, false)
+        };
         proof! { lemma_printed_any(*old(self), *self, none, row, r, under, kept, of@, all, made); }
         r
     }

@@ -1,0 +1,1 @@
+- **An explained KQL query gives an empty row for `mv-apply … on (summarize arg_max(i, *))` over an empty list** ([#6256](https://github.com/opentidehq/opentide/issues/6256)). It kept the columns of the row around the pipeline, where Kusto has null in each. Of a table that nobody declared, only the columns that the pipeline names are null.

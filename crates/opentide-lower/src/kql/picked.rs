@@ -24,6 +24,7 @@ use super::tree::{Argument, Expr, Gives, Item, Says, Stage};
 use super::types::Type;
 use crate::esql::value::doubled;
 
+pub(in crate::kql) mod alone;
 pub(in crate::kql) mod beside;
 mod columns;
 mod rows;
@@ -194,6 +195,14 @@ pub(in crate::kql) open spec fn picked_by(keys: Seq<Item>, aggs: Seq<Item>) -> S
     } else {
         few
     }
+}
+
+/// What both forms ask of the words, of keys or of none: the columns follow from this alone.
+pub(in crate::kql) open spec fn picks_some(keys: Seq<Item>, aggs: Seq<Item>) -> bool {
+    &&& aggs.len() == 1
+    &&& pick_of(aggs[0]) is Some
+    &&& forall|i: int| 0 <= i < keys.len() ==> key_column(#[trigger] keys[i]) is Some
+    &&& all_differ(picked_by(keys, aggs) + named_in(shown_of(aggs)))
 }
 
 /// Whether a `summarize` is written as one that picks a row of each group.
@@ -415,7 +424,7 @@ proof fn lemma_each_given(
 )
     requires
         s.is is Summarize,
-        picks_rows(keys_of(s), aggregates_of(s)),
+        picks_some(keys_of(s), aggregates_of(s)),
         picks_from(t, picked_by(keys_of(s), aggregates_of(s)), shown_of(aggregates_of(s))),
         forall|i: int|
             0 <= i < rows.len() ==> picks_at(
@@ -495,7 +504,7 @@ proof fn lemma_one_shown(
 )
     requires
         s.is is Summarize,
-        picks_rows(keys_of(s), aggregates_of(s)),
+        picks_some(keys_of(s), aggregates_of(s)),
         picks_from(t, picked_by(keys_of(s), aggregates_of(s)), shown_of(aggregates_of(s))),
         forall|i: int|
             0 <= i < rows.len() ==> picks_at(
@@ -557,7 +566,7 @@ proof fn lemma_one_shown(
 proof fn lemma_shown_columns(q: Asked, t: Tabled, s: Stage)
     requires
         s.is is Summarize,
-        picks_rows(keys_of(s), aggregates_of(s)),
+        picks_some(keys_of(s), aggregates_of(s)),
         picks_from(t, picked_by(keys_of(s), aggregates_of(s)), shown_of(aggregates_of(s))),
     ensures
         ({
@@ -585,6 +594,59 @@ proof fn lemma_shown_columns(q: Asked, t: Tabled, s: Stage)
     }
 }
 
+/// Of all that is shown of its parts, rows are what a `summarize` that takes a row whole gives.
+#[verifier::spinoff_prover]
+proof fn lemma_summary_is(
+    q: Asked,
+    t: Tabled,
+    s: Stage,
+    rows: Seq<Record>,
+    names: Seq<Text>,
+    ks: Seq<Seq<Fate<Value>>>,
+    groups: Seq<Seq<int>>,
+    xs: Seq<Seq<Seq<Fate<Value>>>>,
+    vs: Seq<Seq<Fate<Seq<Value>>>>,
+    out: Seq<Record>,
+)
+    requires
+        s.is is Summarize,
+        keys_at(q, t, s, rows, ks),
+        stop_of(ks.flatten()) is None,
+        is_grouping(ks, keys_of(s).len() > 0, groups),
+        ks.len() == rows.len(),
+        xs.len() == groups.len(),
+        vs.len() == groups.len(),
+        all_given(q, t, s, rows, groups, xs, vs),
+        stop_of(vs.flatten()) is None,
+        gives_the_row(aggregates_of(s)),
+        shown_alike(shown_as(q, t, s), out, rows_of(names, keys_of(s).len(), ks, groups, vs)),
+    ensures
+        summary_of(q, t, s, rows, names, ks, groups, xs, vs, Ok(out)),
+{
+    reveal(all_given);
+}
+
+/// What a `summary_of` allows is among what the stage gives.
+proof fn lemma_among_summaries(
+    q: Asked,
+    t: Tabled,
+    s: Stage,
+    rows: Seq<Record>,
+    names: Seq<Text>,
+    ks: Seq<Seq<Fate<Value>>>,
+    groups: Seq<Seq<int>>,
+    xs: Seq<Seq<Seq<Fate<Value>>>>,
+    vs: Seq<Seq<Fate<Seq<Value>>>>,
+    f: Fate<Seq<Record>>,
+)
+    requires
+        of_as_many(rows, ks, groups, xs, vs),
+        summary_of(q, t, s, rows, names, ks, groups, xs, vs, f),
+    ensures
+        summaries(q, t, s, names)(rows)(f),
+{
+}
+
 /// What a `summarize` that takes a row whole gives, of all that is shown of its parts.
 #[verifier::spinoff_prover]
 proof fn lemma_summaries_are(
@@ -601,10 +663,9 @@ proof fn lemma_summaries_are(
 )
     requires
         s.is is Summarize,
-        keys_of(s).len() > 0,
         keys_at(q, t, s, rows, ks),
         stop_of(ks.flatten()) is None,
-        is_grouping(ks, true, groups),
+        is_grouping(ks, keys_of(s).len() > 0, groups),
         ks.len() == rows.len(),
         xs.len() == groups.len(),
         vs.len() == groups.len(),
@@ -615,9 +676,14 @@ proof fn lemma_summaries_are(
     ensures
         summaries(q, t, s, names)(rows)(Ok(out)),
 {
-    reveal(all_given);
+    hide(summary_of);
+    hide(summaries);
+    hide(shown_alike);
+    hide(is_grouping);
+    hide(keys_at);
+    lemma_summary_is(q, t, s, rows, names, ks, groups, xs, vs, out);
     assert(of_as_many(rows, ks, groups, xs, vs));
-    assert(summary_of(q, t, s, rows, names, ks, groups, xs, vs, Ok(out)));
+    lemma_among_summaries(q, t, s, rows, names, ks, groups, xs, vs, Ok(out));
 }
 
 /// The rows made of the groups show what their picked rows do.
@@ -632,7 +698,7 @@ proof fn lemma_all_shown(
 )
     requires
         s.is is Summarize,
-        picks_rows(keys_of(s), aggregates_of(s)),
+        picks_some(keys_of(s), aggregates_of(s)),
         picks_from(t, picked_by(keys_of(s), aggregates_of(s)), shown_of(aggregates_of(s))),
         forall|i: int|
             0 <= i < rows.len() ==> picks_at(

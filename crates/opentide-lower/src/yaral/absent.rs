@@ -535,7 +535,7 @@ fn others_of(open: &[&BTreeSet<usize>], input: usize, there: &[usize]) -> Vec<BT
         proof! {
             if forall|k: int| 0 <= k < open@.len() ==> btree_set_inv(#[trigger] open@[k]) {
                 assert(btree_set_inv(open@[i as int]));
-                assert forall|j: int| 0 <= j < out@.len() implies btree_set_inv(&#[trigger] out@[j]) by {
+                assert forall|j: int| #![trigger out@[j]] 0 <= j < out@.len() implies btree_set_inv(&out@[j]) by {
                     if j < had.len() {
                         assert(out@[j] == had[j]);
                     }

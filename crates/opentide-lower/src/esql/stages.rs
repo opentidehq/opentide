@@ -34,7 +34,10 @@
 //!   (`SubstituteSurrogateAggregations.java`): `AVG`, `SUM`, `MIN` and others
 //!   of it over no rows.
 //! - A sum of fractions is the exact sum rounded once, and the engine's is a
-//!   compensated one: in the last bit.
+//!   compensated one: in the last bit. So is a `VARIANCE`, which the engine
+//!   computes of doubles one value at a time (Welford): in the last bit, and of
+//!   whole numbers past 2^53 by more (of 9007199254740993 and 9007199254740991
+//!   it is 0.5, here 1.0). And a `STD_DEV`, its root.
 //! - A `SUM` of a column whose type only the mapping says, where the sum of some of the
 //!   rows passes a `long`: the engine gives null, and here it is the exact sum.
 //! - An aggregate inside `IN`, `LIKE`, `RLIKE` or `MATCH` of a `STATS`: the
@@ -93,7 +96,7 @@ use opentide_esql::reading::{
 #[cfg(verus_keep_ghost)]
 use opentide_esql::reading::{Does, Key as SortKey, Pattern, Rename, Step};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::aggregate::{mean, percentile, total, variance};
+use opentide_semantics::aggregate::{deviation, mean, percentile, total, variance};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Env, Table, Tuple, behind, is_order};
 #[cfg(verus_keep_ghost)]
@@ -121,10 +124,11 @@ use vstd::prelude::*;
 use crate::esql::fits::everywhere;
 #[cfg(verus_keep_ghost)]
 use crate::esql::meaning::{
-    Asked, Column, Columns, argument_ids, as_truth, as_value, call_type, called, cast_type,
-    cast_value, column_name, comparison, ecs_type, holds, joined_type, kept, mapped, mapping_id,
-    meet, minus_value, one_column, opaque, operand_name, operate, row_free, single, source_at,
-    stored, type_of, uncased, upper, value, whole_type,
+    Asked, Column, Columns, argument_ids, as_truth, as_value, call_of, called, case_value, cast_of,
+    cast_type, column_name, compared, comparison, ecs_type, holds, is_casing, joined_type, kept,
+    mapped, mapping_id, meet, negate_if, negated, one_column, opaque, operand_name, operate,
+    order_id, row_free, single, source_at, stored, text_literal, type_of, uncased, upper, value,
+    whole_type,
 };
 #[cfg(verus_keep_ghost)]
 use crate::esql::value::{Ty, doubled};
@@ -1283,16 +1287,37 @@ pub open spec fn sample_command(before: Flow, after: Flow) -> bool {
     &&& exists|places: Seq<int>| #[trigger] picks(before.rows, after.rows, places)
 }
 
+/// What `DEDUP` tells rows apart by: the value of each of these columns.
+pub open spec fn row_key(cols: Columns, names: Seq<Text>) -> spec_fn(Record) -> Seq<Value> {
+    |r: Record| names.map_values(|name: Text| one(column(Value::Map(r), stored(cols, name))))
+}
+
+/// Whether these are the names that the query knows, in some order.
+pub open spec fn lists_all(names: Seq<Text>, cols: Columns) -> bool {
+    &&& forall|i: int| 0 <= i < names.len() ==> cols.known.contains_key(#[trigger] names[i])
+    &&& forall|name: Text| #[trigger] cols.known.contains_key(name) ==> names.contains(name)
+}
+
 /// `DEDUP`: `LIMIT 1 BY` every column of the result, so the first of each in
-/// the order of the rows (`Dedup.java`).
+/// the order of the rows (`Dedup.java`). Where the query does not know every column, its
+/// columns are those that the row has.
 pub open spec fn dedup_command(before: Flow, after: Flow) -> bool {
     &&& after.cols == before.cols
     &&& after.series == before.series
-    &&& after.rows == limited_by(
-        before.rows,
-        |r: Record| seq![Value::Map(shown(before.cols, r))],
-        1,
-    )
+    &&& if before.cols.open {
+        after.rows == limited_by(
+            before.rows,
+            |r: Record| seq![Value::Map(shown(before.cols, r))],
+            1,
+        )
+    } else {
+        exists|names: Seq<Text>| #[trigger]
+            lists_all(names, before.cols) && after.rows == limited_by(
+                before.rows,
+                row_key(before.cols, names),
+                1,
+            )
+    }
 }
 
 // Aggregates -------------------------------------------------------------------------
@@ -1409,13 +1434,14 @@ pub open spec fn variance_of(values: Seq<Value>) -> Value {
     }
 }
 
-/// `STD_DEV`: the root of the variance.
+/// `STD_DEV`: the root of the exact variance of the population, rounded once.
+/// Elasticsearch's may differ in the last bit, as its `SUM` of doubles does: it
+/// takes the root of a variance that it computed one value at a time.
 pub open spec fn deviation_of(values: Seq<Value>) -> Value {
-    let v = variance_of(values);
-    if v is Missing {
-        v
+    if values.len() == 0 {
+        Value::Missing
     } else {
-        real_call(RealFunction::Sqrt, v, v)
+        deviation(values, Over::Population, OfOne::Zero)
     }
 }
 
@@ -1481,13 +1507,41 @@ pub open spec fn past_percent(p: Value) -> bool {
     }
 }
 
-/// `PERCENTILE` and `MEDIAN`: "usually" an estimate (a t-digest), so the engine
-/// is asked with the values and `p`; null of no value (`percentile.md`).
-pub open spec fn percentile_of(t: Told, values: Seq<Value>, p: Value) -> Value {
-    if values.len() == 0 || past_percent(p) {
+/// The value between the ranks around `p` of numbers in the order given: the exact
+/// one of them as fractions, rounded once.
+pub open spec fn between_ranks(values: Seq<Value>, p: Value) -> Value {
+    let numbers = opentide_semantics::aggregate::summed(values);
+    if numbers.len() == 0 {
         Value::Missing
     } else {
-        ask(t, "PERCENTILE"@, seq![Value::List(in_rank(values)), p])
+        opentide_semantics::aggregate::percentile(
+            opentide_semantics::function::sorted(
+                numbers,
+                |x: Value, y: Value|
+                    opentide_semantics::value::keys(
+                        opentide_semantics::value::key(x),
+                        opentide_semantics::value::key(y),
+                    ),
+            ),
+            p,
+            opentide_mir::Method::Linear,
+        )
+    }
+}
+
+/// `PERCENTILE` and `MEDIAN`: "usually" an estimate (a t-digest), null of no value
+/// (`percentile.md`). A relation: `v` is the exact value between ranks of the values,
+/// rounded once, or what the engine answers for them and `p`. The two differ for few
+/// values in the last bits, as Elasticsearch interpolates in doubles (`PERCENTILE(d,
+/// 90)` of -2.25 and 7.0 is 6.075000000000001 there, 6.075 exactly), and for many
+/// by the t-digest's estimate.
+pub open spec fn is_percentile(t: Told, values: Seq<Value>, p: Value, v: Value) -> bool {
+    if values.len() == 0 || past_percent(p) {
+        v == Value::Missing
+    } else {
+        ||| v == ask(t, "PERCENTILE"@, seq![Value::List(in_rank(values)), p])
+        ||| exists|taken: Seq<Value>|
+            taken.to_multiset() == values.to_multiset() && #[trigger] between_ranks(taken, p) == v
     }
 }
 
@@ -1825,9 +1879,9 @@ pub open spec fn by_rows(t: Told, cols: Columns, c: Call, rows: Seq<Record>, v: 
         } else if name == "count_distinct"@ {
             is_distinct(t, values, precision_of(second_arg), v)
         } else if name == "median"@ {
-            v == percentile_of(t, values, Value::Int(50))
+            is_percentile(t, values, Value::Int(50), v)
         } else if name == "percentile"@ && n == 2 {
-            v == percentile_of(t, values, second_arg)
+            is_percentile(t, values, second_arg, v)
         } else if name == "median_absolute_deviation"@ {
             v == if values.len() == 0 {
                 Value::Missing
@@ -1952,6 +2006,12 @@ pub open spec fn aggregate_single(cols: Columns, c: Call) -> bool {
     ||| name == "absent"@ || name == "min"@ || name == "max"@
     ||| (name == "first"@ || name == "last"@ || name == "earliest"@ || name == "latest"@)
         && c.args@.len() > 0 && single(cols, c.args@[0])
+    ||| name == "top"@ && (c.args@.len() == 2 || c.args@.len() == 3) && writes_one(c.args@[1])
+}
+
+/// Whether an expression is the number 1 as it is written: a `TOP` of one value gives no list.
+pub open spec fn writes_one(of: Expr) -> bool {
+    of.says matches Says::Number(s) && super::meaning::written_number(s@, false) == Value::Int(1)
 }
 
 /// The type of an expression over aggregates.
@@ -1962,8 +2022,7 @@ pub open spec fn over_type(cols: Columns, of: Expr) -> Ty
         Says::Call(c) => if c.kind is Aggregate {
             aggregate_type(cols, c)
         } else {
-            let types = over_types(cols, of, c.args@.len());
-            call_type(c.name@, types, first_typed(types))
+            call_of(c.name@, over_types(cols, of, c.args@.len()))
         },
         Says::Chain(first, rest) => over_chain_type(cols, of, rest@.len()),
         Says::Cast(x, name) => cast_type(name@, over_type(cols, *x)),
@@ -1997,19 +2056,6 @@ pub open spec fn over_chain_type(cols: Columns, of: Expr, n: nat) -> Ty
             joined_type(over_chain_type(cols, of, (n - 1) as nat), over_type(cols, rest@[n - 1].1))
         },
         _ => Ty::Unknown,
-    }
-}
-
-/// The first type that is not that of a null.
-pub open spec fn first_typed(types: Seq<Ty>) -> Ty
-    decreases types.len(),
-{
-    if types.len() == 0 {
-        Ty::Null
-    } else if types[0] is Null {
-        first_typed(types.skip(1))
-    } else {
-        types[0]
     }
 }
 
@@ -2049,8 +2095,18 @@ pub open spec fn over_value(
             value(q, of)
         } else {
             match of.says {
-                Says::Minus(x) => minus_value(q, *x, over_value(t, cols, row, keys_of, said, *x)),
-                Says::Cast(x, _) => cast_value(q, of, over_value(t, cols, row, keys_of, said, *x)),
+                Says::Minus(x) => negated(
+                    q,
+                    over_type(cols, *x),
+                    over_value(t, cols, row, keys_of, said, *x),
+                ),
+                Says::Cast(x, name) => cast_of(
+                    q,
+                    of,
+                    name@,
+                    over_type(cols, *x),
+                    over_value(t, cols, row, keys_of, said, *x),
+                ),
                 Says::Chain(first, rest) => over_chain(
                     t,
                     cols,
@@ -2086,16 +2142,33 @@ pub open spec fn over_value(
                     ),
                 ),
                 Says::Compare(op, left, right) => as_value(
-                    comparison(
-                        q,
-                        op,
-                        *left,
-                        *right,
-                        over_value(t, cols, row, keys_of, said, *left),
-                        over_value(t, cols, row, keys_of, said, *right),
-                        uncased(q, *left),
-                        uncased(q, *right),
-                    ),
+                    if is_casing(*left) || is_casing(*right) {
+                        comparison(
+                            q,
+                            op,
+                            *left,
+                            *right,
+                            over_value(t, cols, row, keys_of, said, *left),
+                            over_value(t, cols, row, keys_of, said, *right),
+                            uncased(q, *left),
+                            uncased(q, *right),
+                        )
+                    } else {
+                        negate_if(
+                            op is Ne,
+                            compared(
+                                q,
+                                op,
+                                over_value(t, cols, row, keys_of, said, *left),
+                                over_type(cols, *left),
+                                text_literal(*left),
+                                over_value(t, cols, row, keys_of, said, *right),
+                                over_type(cols, *right),
+                                text_literal(*right),
+                                order_id(q, *left, *right),
+                            ),
+                        )
+                    },
                 ),
                 Says::Not(x) => as_value(
                     not(as_truth(over_value(t, cols, row, keys_of, said, *x))),
@@ -2203,9 +2276,15 @@ pub open spec fn over_case(
         Says::Call(c) => if i >= c.args@.len() {
             Value::Missing
         } else if i == c.args@.len() - 1 {
-            over_value(t, cols, row, keys_of, said, c.args@[i as int])
+            case_value(
+                over_type(cols, of),
+                over_value(t, cols, row, keys_of, said, c.args@[i as int]),
+            )
         } else if as_truth(over_value(t, cols, row, keys_of, said, c.args@[i as int])) is True {
-            over_value(t, cols, row, keys_of, said, c.args@[i as int + 1])
+            case_value(
+                over_type(cols, of),
+                over_value(t, cols, row, keys_of, said, c.args@[i as int + 1]),
+            )
         } else {
             over_case(t, cols, row, keys_of, said, of, i + 2)
         },
@@ -2707,9 +2786,52 @@ pub open spec fn keyed_row(
     put_all(row, titles(t, by), by.map_values(|f: Field| key_term(t, cols, rows, f.value, row)))
 }
 
+/// Whether these are what the aggregates of an `INLINE STATS` give a row: without `BY` those of
+/// its one group, and else those of the groups that it is in.
+pub open spec fn inline_values(
+    by: Seq<Field>,
+    gives: Seq<Field>,
+    groups: Seq<Group>,
+    said: Seq<Seq<Value>>,
+    row: int,
+    values: Seq<Value>,
+) -> bool {
+    &&& values.len() == gives.len()
+    &&& forall|k: int|
+        0 <= k < gives.len() ==> if by.len() == 0 {
+            #[trigger] values[k] == said[0][k]
+        } else {
+            in_any_order(of_its_groups(groups, said, row, k), values[k])
+        }
+}
+
+/// Whether a row of an `INLINE STATS` is the one at `i` of those before with its keys and what
+/// the aggregates give it.
+pub open spec fn inline_row(
+    t: Told,
+    by: Seq<Field>,
+    gives: Seq<Field>,
+    before: Flow,
+    groups: Seq<Group>,
+    said: Seq<Seq<Value>>,
+    i: int,
+    row: Tuple,
+) -> bool {
+    &&& behind_inline(before.rows, groups, i, row.behind)
+    &&& exists|values: Seq<Value>| #[trigger]
+        inline_values(by, gives, groups, said, i, values) && row.row == put_all(
+            keyed_row(t, before.cols, before.rows, by, before.rows[i].row),
+            titles(t, gives),
+            values,
+        )
+}
+
 /// `INLINE STATS`: each row, in its order, with its keys as columns and the
 /// aggregates of its groups; one of a name a column has replaces it
 /// (`inline-stats-by.md`).
+///
+/// A group of no row, which an `INLINE STATS` without `BY` has of an empty table, gives its
+/// aggregates to no row, so what they are is not asked.
 pub open spec fn inline_command(
     t: Told,
     by: Seq<Field>,
@@ -2731,7 +2853,7 @@ pub open spec fn inline_command(
             &&& #[trigger] stats_groups(t, before.cols, before.rows, by, gives, groups)
             &&& #[trigger] said.len() == groups.len()
             &&& forall|g: int|
-                0 <= g < groups.len() ==> group_values(
+                0 <= g < groups.len() && groups[g].rows.len() > 0 ==> group_values(
                     t,
                     before.cols,
                     before.rows,
@@ -2741,24 +2863,16 @@ pub open spec fn inline_command(
                     #[trigger] said[g],
                 )
             &&& forall|i: int|
-                0 <= i < after.rows.len() ==> {
-                    &&& behind_inline(before.rows, groups, i, (#[trigger] after.rows[i]).behind)
-                    &&& exists|values: Seq<Value>|
-                        {
-                            &&& #[trigger] values.len() == gives.len()
-                            &&& forall|k: int|
-                                0 <= k < gives.len() ==> if by.len() == 0 {
-                                    #[trigger] values[k] == said[0][k]
-                                } else {
-                                    in_any_order(of_its_groups(groups, said, i, k), values[k])
-                                }
-                            &&& after.rows[i].row == put_all(
-                                keyed_row(t, before.cols, before.rows, by, before.rows[i].row),
-                                titles(t, gives),
-                                values,
-                            )
-                        }
-                }
+                0 <= i < after.rows.len() ==> inline_row(
+                    t,
+                    by,
+                    gives,
+                    before,
+                    groups,
+                    said,
+                    i,
+                    #[trigger] after.rows[i],
+                )
         }
 }
 
@@ -3232,24 +3346,26 @@ pub open spec fn newest_first(before: Table, after: Table) -> bool {
     )
 }
 
-/// The end of a query: the order a `TS` is given where no `LIMIT` comes first,
-/// the `LIMIT` a run puts after it, the limit every query is given, and no
-/// hidden column.
-pub open spec fn ended(t: Told, of: Query, put: Option<nat>, last: Flow, after: Flow) -> bool {
+/// How many rows the end of a query keeps: as many as the `LIMIT` that a run puts after it
+/// says, and never more than the limit that every query is given.
+pub open spec fn cut_at(of: Query, put: Option<nat>) -> int {
     let most = most_rows(series_stats(of.main.steps@), of.is_limited || put is Some);
-    let cut = match put {
+    match put {
         Some(n) => if n < most {
             n as int
         } else {
             most
         },
         None => most,
-    };
-    ended_at(t, of, cut, last, after)
+    }
 }
 
-/// The same, where this many rows are kept.
-pub open spec fn ended_at(t: Told, of: Query, cut: int, last: Flow, after: Flow) -> bool {
+/// The end of a query: the order a `TS` is given where no `LIMIT` comes first,
+/// the cut that a run and the engine put after it ([`cut_at`]), and no hidden column.
+///
+/// The cut has a name of its own, as a trigger with an `||` in it never fires.
+pub open spec fn ended(t: Told, of: Query, put: Option<nat>, last: Flow, after: Flow) -> bool {
+    let cut = cut_at(of, put);
     exists|arranged: Table|
         #![trigger taken_first(arranged, cut)]
         {
@@ -4265,8 +4381,9 @@ proof fn case_folds(t: Told, c: Call)
 /// `MEDIAN` of no value is null, and `PERCENTILE` past 100.
 proof fn case_percentile_nulls(t: Told, values: Seq<Value>)
     ensures
-        percentile_of(t, Seq::empty(), Value::Int(50)) is Missing,
-        percentile_of(t, values, Value::Int(101)) is Missing,
+        is_percentile(t, Seq::empty(), Value::Int(50), Value::Missing),
+        is_percentile(t, values, Value::Int(101), Value::Missing),
+        !is_percentile(t, values, Value::Int(101), Value::Int(0)),
 {
 }
 

@@ -1341,7 +1341,6 @@ proof fn lemma_apart_conditions(l: Lowering, sides: Seq<Side>, apart: Seq<bool>,
         forall|k: int| 0 <= k < sides.len() ==> #[trigger] apart[k] == defines_apart(l, sides[k]),
     ensures
         apart_conditions(sides, apart, name, n) == lone_conditions(l, sides, name, n),
-        apart_conditions(sides, apart, name, n).finite(),
     decreases n,
 {
     broadcast use vstd::set::group_set_lemmas;

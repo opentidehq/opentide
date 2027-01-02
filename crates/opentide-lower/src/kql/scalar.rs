@@ -592,6 +592,15 @@ fn negated_argument(call: &Call) -> Option<&Expr> {
     }
 }
 
+/// Whether an operator looks for a text within each text of a value: `has`, `contains` and
+/// their like.
+// unproved(no-decision): which of two walks is taken, and each has the same contract
+#[verus_verify(external_body)]
+pub(super) fn searches(written: &str) -> bool {
+    let plain = without_bang(written);
+    plain.starts_with("has") || plain.starts_with("contains")
+}
+
 /// What a list operator asks.
 enum Membership {
     /// An operator of texts, and how many of the values have to match.
@@ -679,6 +688,40 @@ impl Kql<'_> {
         let r = placed.into_term();
         proof! { lemma_as_term(*old(self), *old(row), *self, *row, *of, kept, r); }
         r
+    }
+
+    /// An expression as a term that is compared or converted: a `dynamic` column is read as the
+    /// row has it, for a list of one is no text and no number.
+    #[verus_spec(r =>
+        ensures
+            plainly(r.0.formal()),
+            walks_term(*old(self), *old(row), *final(self), *final(row), *of, r),
+            of.says is Star ==> star_read(*old(self), *old(row), *final(self), *final(row), Expressed::Value(r.0, r.1)),
+        decreases *of, 5nat,
+    )]
+    pub(super) fn compared(&mut self, of: &Expr, row: &mut Row<'_>) -> (Term, Type) {
+        if row.find_dyn(of) {
+            self.stored(of, row, false)
+        } else {
+            self.term(of, row)
+        }
+    }
+
+    /// The value that an operator asks about. A search looks in each text of a list, so a list of
+    /// one and its element are alike to it.
+    #[verus_spec(r =>
+        ensures
+            plainly(r.0.formal()),
+            walks_term(*old(self), *old(row), *final(self), *final(row), *of, r),
+            of.says is Star ==> star_read(*old(self), *old(row), *final(self), *final(row), Expressed::Value(r.0, r.1)),
+        decreases *of, 6nat,
+    )]
+    fn asked_about(&mut self, of: &Expr, written: &str, row: &mut Row<'_>) -> (Term, Type) {
+        if searches(written) {
+            self.term(of, row)
+        } else {
+            self.compared(of, row)
+        }
     }
 
     /// An expression as a predicate.
@@ -853,9 +896,9 @@ impl Kql<'_> {
         let Says::Compare(written, lhs, rhs) = &of.says else {
             return self.lost(of.at, "an expression");
         };
-        let left = self.term(lhs, row);
+        let left = self.asked_about(lhs, written, row);
         proof_decl! { let ghost (k1, row1) = (*self, *row); }
-        let right = self.term(rhs, row);
+        let right = self.compared(rhs, row);
         proof_decl! { let ghost (k3, row3, was_left, was_right) = (*self, *row, left, right); }
         let made = self.comparison(of.at, written, left, right);
         proof! {
@@ -878,11 +921,11 @@ impl Kql<'_> {
         let Says::Between(written, value, from, to) = &of.says else {
             return self.lost(of.at, "an expression");
         };
-        let value = self.term(value, row);
+        let value = self.compared(value, row);
         proof_decl! { let ghost (k1, row1) = (*self, *row); }
-        let from = self.term(from, row);
+        let from = self.compared(from, row);
         proof_decl! { let ghost (k2, row2) = (*self, *row); }
-        let to = self.term(to, row);
+        let to = self.compared(to, row);
         proof_decl! { let ghost (k3, row3, sides) = (*self, *row, (value, from, to)); }
         let written = written.as_str();
         if written != "between" && written != "!between" {
@@ -919,7 +962,7 @@ impl Kql<'_> {
             }
             return Expressed::Value(term, ty);
         }
-        let (term, ty) = self.term(operand, row);
+        let (term, ty) = self.compared(operand, row);
         proof_decl! { let ghost made = (term, ty); }
         let (term, ty) = convert::negative(self.s.followed(), term, ty);
         proof! { lemma_minus(k, row0, *self, *row, *of, **operand, made, (term, ty)); }
@@ -1099,7 +1142,7 @@ impl Kql<'_> {
                     if reads_stored(name, i) {
                         self.stored(value, row, !looks(name, i))
                     } else {
-                        self.term(value, row)
+                        self.compared(value, row)
                     }
                 }
                 // Every argument is a value.
@@ -1194,7 +1237,7 @@ impl Kql<'_> {
             return self.lost(of.at, "an expression");
         };
         proof_decl! { let ghost parts = parts_of(*of); }
-        let one = self.term(first, row);
+        let one = self.compared(first, row);
         let mut all = vec![one];
         let mut signs = Vec::with_capacity(rest.len());
         let mut i = 0;
@@ -1213,7 +1256,7 @@ impl Kql<'_> {
         while i < rest.len() {
             proof_decl! { let ghost (k1, row1, made) = (*self, *row, all@); }
             proof! { assert(rest@[i as int].1 == parts[i + 1]); }
-            let one = self.term(&rest[i].1, row);
+            let one = self.compared(&rest[i].1, row);
             all.push(one);
             signs.push(rest[i].0);
             proof! { lemma_one_more_term(k, row0, k1, row1, *self, *row, parts, i + 1, made, one); }
@@ -1256,7 +1299,7 @@ impl Kql<'_> {
         let Set::Listed(listed) = set else {
             return self.lost(of.at, "an expression");
         };
-        let left = self.term(lhs, row);
+        let left = self.asked_about(lhs, written, row);
         proof_decl! { let ghost (k1, row1) = (*self, *row); }
         let values = self.values(listed, row);
         proof_decl! { let ghost (was, made) = (left, values@); }
@@ -1290,7 +1333,7 @@ impl Kql<'_> {
         if lists(written) {
             match set {
                 Set::Listed(all) if all.len() == 1 && matches!(all[0].says, Says::Dynamic(_)) => {
-                    let left = self.term(lhs, row);
+                    let left = self.asked_about(lhs, written, row);
                     proof_decl! { let ghost (k1, row1) = (*self, *row); }
                     let list = self.term(&all[0], row);
                     proof_decl! { let ghost (was, made) = (left, list); }
@@ -1302,7 +1345,7 @@ impl Kql<'_> {
                 }
                 Set::Table(table) => match &table.source.is {
                     Primary::Named(name) if table.stages.is_empty() && names_a_list(name) => {
-                        let left = self.term(lhs, row);
+                        let left = self.asked_about(lhs, written, row);
                         proof_decl! { let ghost (k1, row1) = (*self, *row); }
                         let list = self.named(name, row);
                         proof_decl! {
@@ -1774,7 +1817,7 @@ impl Kql<'_> {
         rhs: &Expr,
         row: &mut Row<'_>,
     ) -> Expressed {
-        let left = self.term(lhs, row);
+        let left = self.asked_about(lhs, written, row);
         let right = self.term(rhs, row);
         match searched::written_op(written) {
             Some(op) if compared::relation(written, true).is_none() => {
@@ -1831,7 +1874,7 @@ impl Kql<'_> {
         set: &Set,
         row: &mut Row<'_>,
     ) -> Expressed {
-        let left = self.term(lhs, row);
+        let left = self.asked_about(lhs, written, row);
         let how = membership_of(without_bang(written));
         let values = self.set(set, element_type(&how, left.1), row);
         if matches!(how, Membership::Unsaid) {
@@ -1974,6 +2017,10 @@ impl Kql<'_> {
 #[verus_verify]
 impl Row<'_> {
     /// Whether an expression is the name of a `dynamic` column.
+    #[verus_spec(r =>
+        ensures
+            r ==> of.says is Name,
+    )]
     pub(super) fn find_dyn(&self, of: &Expr) -> bool {
         matches!(&of.says, Says::Name(name) if matches!(self.find(&name.text), Some(Type::Dyn)))
     }
@@ -2009,21 +2056,29 @@ pub(super) fn reads_stored(name: &str, i: usize) -> bool {
         ))
 }
 
-/// Whether a function only looks at the argument with this number: it gives on none of its
-/// elements, so the lists within them do not matter.
+/// Whether a function only looks at the argument with this number, or writes it as a text: it
+/// gives on none of its elements, so it asks for the column's own list alone.
 // unproved(no-decision): what is asked of the copies, and each answer has the same contract
 #[verus_verify(external_body)]
 pub(super) fn looks(name: &str, i: usize) -> bool {
-    i == 0
-        && matches!(
-            name,
-            "array_length"
-                | "arraylength"
-                | "array_index_of"
-                | "set_has_element"
-                | "strcat_array"
-                | "bag_keys"
-        )
+    writes_text(name)
+        || (i == 0
+            && matches!(
+                name,
+                "array_length"
+                    | "arraylength"
+                    | "array_index_of"
+                    | "set_has_element"
+                    | "strcat_array"
+                    | "bag_keys"
+            ))
+}
+
+/// Whether a function writes each of its arguments as a text.
+// unproved(no-decision): what is asked of the copies, and each answer has the same contract
+#[verus_verify(external_body)]
+pub(super) fn writes_text(name: &str) -> bool {
+    matches!(name, "tostring" | "strcat" | "strcat_delim")
 }
 
 /// The type of a column that no table is known to have, by its name.
@@ -2072,14 +2127,11 @@ mod tests {
         ] {
             assert!(reads_stored(name, 0) && looks(name, 0) && !looks(name, 1));
         }
-        for name in [
-            "array_concat",
-            "set_union",
-            "bag_pack",
-            "pack_array",
-            "tostring",
-        ] {
+        for name in ["array_concat", "set_union", "bag_pack", "pack_array"] {
             assert!(reads_stored(name, 0) && !looks(name, 0));
+        }
+        for name in ["tostring", "strcat"] {
+            assert!(reads_stored(name, 1) && looks(name, 1));
         }
     }
 }

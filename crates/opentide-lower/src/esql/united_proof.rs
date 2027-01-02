@@ -16,10 +16,12 @@ use opentide_semantics::module as means;
 use opentide_semantics::value::{Record, Text, Value, own, value_at};
 use vstd::prelude::*;
 
-use super::columns_proof::{apart, known_to, no_other, row_stands, stands_for, tidy, tidy_row};
+use super::columns_proof::{
+    apart, known_to, lemma_stored_kinds, no_other, row_stands, stands_for, tidy, tidy_row,
+};
 use super::fits::{named_type, said_single, singles_hold};
 use super::meaning::{Columns, stored};
-use super::sorted_proof::sort_column;
+use super::sorted_proof::is_own;
 use super::staged::{How, gives, gives_so, is_read, singles};
 use super::stages::{
     Flow, all_rows, asked, elsewhere, emptied, from_union, nulled, nulled_columns, part_type,
@@ -516,16 +518,11 @@ pub(super) proof fn lemma_apart_alike(a: Columns, b: Columns)
     ensures
         apart(b),
 {
-    reveal_strlit("$time");
-    reveal_strlit("$sort.");
-    assert(own("$time"@) && !sort_column("$time"@));
     assert forall|name: Text| b.known.contains_key(name) implies (#[trigger] b.known[name]).stored
-        == doubled(name) || own(b.known[name].stored) && !sort_column(b.known[name].stored) by {
-        assert(has(a, name) == has(b, name));
+        == doubled(name) || own(b.known[name].stored) && !is_own(b.known[name].stored) by {
         assert(stored(a, name) == stored(b, name));
-        if a.known.contains_key(name) {
-            assert(a.known[name].stored == stored(b, name));
-        }
+        assert(stored(b, name) == b.known[name].stored);
+        lemma_stored_kinds(a, name);
     }
     assert forall|x: Text, y: Text| #[trigger] stored(b, x) == #[trigger] stored(b, y) implies x
         == y by {
@@ -559,6 +556,10 @@ pub(super) proof fn lemma_union_stands(subs: Seq<Flow>, cols: Columns, series: b
         == named_type(cols, name) && said_single(u, name) == said_single(cols, name) by {
         assert(named_type(u, name) == named_type(of[0], name));
         assert(said_single(u, name) == said_single(of[0], name));
+    }
+    assert forall|name: Text| #[trigger] known_to(u, name) implies known_to(cols, name) by {
+        assert(has(u, name) == has(of[0], name));
+        assert(has(of[0], name) == has(cols, name));
     }
     let rows = all_rows(subs);
     assert forall|k: int| 0 <= k < rows.len() implies row_stands(

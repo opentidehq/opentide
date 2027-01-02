@@ -300,7 +300,7 @@ proof fn lemma_kept_ends<T>(xs: Seq<T>, stays: spec_fn(T) -> bool)
 
 // ---- One aggregate
 /// What an item of a row is, and how two of them stand.
-spec fn item_of(
+pub(crate) open spec fn item_of(
     table: Table,
     value: spec_fn(Record) -> Value,
     by: spec_fn(Record) -> Seq<Value>,
@@ -310,7 +310,7 @@ spec fn item_of(
 }
 
 /// What an aggregate reads of some rows that it reads in an order.
-proof fn lemma_items_placed(
+pub(crate) proof fn lemma_items_placed(
     w: World,
     a: means::Aggregate,
     table: Table,
@@ -321,7 +321,8 @@ proof fn lemma_items_placed(
     good: spec_fn(Record) -> bool,
 )
     requires
-        is_ending(w.env, a),
+        !a.each,
+        a.order matches Some(means::Choice::Set(_)),
         a.of matches Some(x) && forall|there: Scope|
             #![trigger within(there, here)]
             within(there, here) && good(there.row) ==> gives(w, x, there, value(there.row)),
@@ -419,12 +420,12 @@ proof fn lemma_items_placed(
 }
 
 /// How two items stand.
-spec fn item_order(order: Seq<By>) -> spec_fn(Item, Item) -> Order {
+pub(crate) open spec fn item_order(order: Seq<By>) -> spec_fn(Item, Item) -> Order {
     |x: Item, y: Item| places(order, x.place, y.place, order.len())
 }
 
 /// The items of some rows, sorted: one for each, and none after a later one.
-spec fn are_sorted(
+pub(crate) open spec fn are_sorted(
     order: Seq<By>,
     table: Table,
     read: Seq<int>,
@@ -446,13 +447,13 @@ spec fn are_sorted(
 }
 
 /// Whether one of some items is that of a row.
-spec fn has_item(out: Seq<Item>, i: int) -> bool {
+pub(crate) open spec fn has_item(out: Seq<Item>, i: int) -> bool {
     exists|k: int| 0 <= k < out.len() && (#[trigger] out[k]).row == i
 }
 
 /// Sorting the items of some rows gives those.
 #[verifier::spinoff_prover]
-proof fn lemma_items_sorted(
+pub(crate) proof fn lemma_items_sorted(
     order: Seq<By>,
     table: Table,
     read: Seq<int>,
@@ -472,6 +473,15 @@ proof fn lemma_items_sorted(
             by,
             sorted(turn.map_values(|i: int| item_of(table, value, by, i)), item_order(order)),
         ),
+        ({
+            let out = sorted(
+                turn.map_values(|i: int| item_of(table, value, by, i)),
+                item_order(order),
+            );
+            &&& out.len() == turn.len()
+            &&& forall|i: int, j: int|
+                0 <= i < j < turn.len() ==> (#[trigger] out[i]).row != (#[trigger] out[j]).row
+        }),
 {
     hide(places);
     hide(sorted);
@@ -496,6 +506,10 @@ proof fn lemma_items_sorted(
     }
     lemma_sorted_order(items, stand, row);
     let out = sorted(items, stand);
+    assert forall|i: int, j: int| 0 <= i < j < turn.len() implies (#[trigger] out[i]).row != (
+    #[trigger] out[j]).row by {
+        assert(row(out[i]) != row(out[j]));
+    }
     assert forall|k: int| 0 <= k < out.len() implies #[trigger] out[k] == item_of(
         table,
         value,

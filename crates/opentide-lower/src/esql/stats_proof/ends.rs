@@ -1,9 +1,10 @@
-//! `FIRST` and `LAST` of a `STATS`: the aggregate of the module that takes a row by an order
+//! `FIRST`, `LAST`, `EARLIEST` and `LATEST` of a `STATS`: the aggregate of the module that takes a row by an order
 //! is the one that the query asks for.
 //!
 //! Verus: proved in #5242
 //!
-//! The module orders the rows by the least, or the greatest, of what the second argument has
+//! The module orders the rows by the least, or the greatest, of what the second argument, or
+//! `@timestamp`, has
 //! ([`own_key`](super::super::keyed_proof::own_key)), a row without one at the end that is not
 //! taken; the meaning chooses among the rows that have one, and among all where none has
 //! ([`is_first`]).
@@ -13,49 +14,72 @@ use opentide_esql::reading::{Call, Says, Stats};
 use opentide_semantics::env::{Env, Table};
 use opentide_semantics::function::extreme;
 use opentide_semantics::module as means;
-use opentide_semantics::value::{Key, Order, Record, Value, key, keys, listed, one};
+use opentide_semantics::value::{
+    Key, Order, Record, Value, column, key, keys, listed, one, value_at,
+};
 use vstd::prelude::*;
 
 use super::super::columns_proof::flat as is_flat;
 use super::super::evaluated_proof::plain;
 use super::super::fits::{covered, fits_64, steady};
 use super::super::keyed_proof::{lemma_own_key, own_key};
-use super::super::meaning::{Columns, single};
+use super::super::meaning::{Columns, single, stored};
 use super::super::stages::{
     Told, as_sorted, asked, choosable, compared_values, is_first, keyed_row, none_past, on,
     ordered_pairs,
 };
-use super::super::stats_values::flat;
+use super::super::stats_values::{flat, whole_value};
 use super::{call_in, counts_rows, differs, gathers, rows_cols, stats_row_ok};
 use crate::told::groups::each::{is_end, is_past, is_ranked, is_told, pair_in, pairs_of};
 use crate::told::there;
 
 verus! {
 
-/// Whether an aggregate is the `FIRST` or the `LAST` of a column by a column.
+/// Whether an aggregate takes the value of one row: one that is [`named`] or [`stamped`].
 pub(in crate::esql) open spec fn ends(c: Call) -> bool {
+    named(c) || stamped(c)
+}
+
+/// Whether an aggregate is the `FIRST` or the `LAST` of a column by a column.
+pub(in crate::esql) open spec fn named(c: Call) -> bool {
     &&& c.name@ == "first"@ || c.name@ == "last"@
     &&& c.args@.len() == 2
     &&& c.args@[0].says matches Says::Name(Some(_))
     &&& c.args@[1].says matches Says::Name(Some(_))
 }
 
-/// Whether it is the `LAST`.
+/// Whether an aggregate is the `EARLIEST` or the `LATEST` of a column, by `@timestamp`.
+pub(in crate::esql) open spec fn stamped(c: Call) -> bool {
+    &&& c.name@ == "earliest"@ || c.name@ == "latest"@
+    &&& c.args@.len() == 1
+    &&& c.args@[0].says matches Says::Name(Some(_))
+}
+
+/// Whether it takes the last: `LAST` and `LATEST`.
 pub(in crate::esql) open spec fn is_last(c: Call) -> bool {
-    c.name@ == "last"@
+    c.name@ == "last"@ || c.name@ == "latest"@
+}
+
+/// What a row is ordered by: the second argument, or `@timestamp`.
+pub(in crate::esql) open spec fn by_read(t: Told, cols: Columns, c: Call, row: Record) -> Value {
+    if named(c) {
+        on(t, cols, row, c.args@[1])
+    } else {
+        value_at(row, stored(cols, "@timestamp"@))
+    }
 }
 
 /// Whether an aggregate never gives a list: a `FIRST` and a `LAST` of a column that holds
-/// none, and each of the others but `VALUES`.
+/// none, a `TOP` of one value, and each of the others but `VALUES`.
 pub(in crate::esql) open spec fn gives_one(cols: Columns, c: Call) -> bool {
-    !gathers(c) && (ends(c) ==> single(cols, c.args@[0]))
+    &&& !gathers(c)
+    &&& super::tops::tops(c) ==> super::tops::top_count(c) == 1
+    &&& ends(c) ==> single(cols, c.args@[0])
 }
 
 /// What a `FIRST` reads of a row: its value, and what the row is ordered by.
 pub(in crate::esql) open spec fn pair_read(t: Told, cols: Columns, c: Call, row: Record) -> Value {
-    Value::List(
-        seq![on(t, cols, row, c.args@[0]), own_key(on(t, cols, row, c.args@[1]), is_last(c))],
-    )
+    Value::List(seq![on(t, cols, row, c.args@[0]), own_key(by_read(t, cols, c, row), is_last(c))])
 }
 
 /// What the proof asks of a row that a `FIRST` reads: of what it is ordered by, that the
@@ -71,26 +95,40 @@ pub(in crate::esql) open spec fn end_ok(
     row: Record,
 ) -> bool {
     let (x, by) = (c.args@[0], c.args@[1]);
-    let (v, b) = (on(t, cols, row, x), on(t, cols, row, by));
+    let (v, b) = (on(t, cols, row, x), by_read(t, cols, c, row));
     let keyed = keyed_row(t, cols, rows, of.by@, row);
-    &&& covered(asked(t, cols, row), false, by) && steady(asked(t, cols, row), plain(), by)
-    &&& one(v) == v && is_flat(v) && (single(cols, x) ==> !(v is List))
+    &&& named(c) ==> covered(asked(t, cols, row), false, by) && steady(
+        asked(t, cols, row),
+        plain(),
+        by,
+    )
+    // A row holds `@timestamp` itself, not below another name.
+    &&& stamped(c) ==> one(column(Value::Map(row), stored(cols, "@timestamp"@))) == b
+    &&& one(v) == v && is_flat(v) && whole_value(v) && (single(cols, x) ==> !(v is List))
     &&& on(t, rows_cols(t, cols, of), keyed, x) == v
     &&& one(b) == b && flat(b) && fits_64(listed(b).len() as int)
     &&& forall|e: Value| #[trigger] listed(b).contains(e) ==> as_sorted(e) == e
-    &&& on(t, rows_cols(t, cols, of), keyed, by) == b
+    &&& by_read(t, rows_cols(t, cols, of), c, keyed) == b
 }
 
 /// They are none of the other aggregates.
 pub(in crate::esql) proof fn lemma_ends_apart(c: Call)
     ensures
         ends(c) ==> !counts_rows(c) && c.name@ != "count"@ && !super::ranks(c) && !super::adds(c)
-            && !differs(c) && !gathers(c),
+            && !differs(c) && !gathers(c) && !super::tops::tops(c),
+        super::tops::tops(c) ==> !counts_rows(c) && !super::ranks(c) && !super::adds(c) && !differs(
+            c,
+        ) && !gathers(c) && !super::flags(c) && !super::varies(c) && !super::splits(c),
 {
-    letters!["first" "last" "count" "min" "max" "sum" "avg" "count_distinct" "values"];
+    letters!["first" "last" "earliest" "latest" "count" "min" "max" "sum" "avg" "count_distinct"
+        "values" "variance" "top" "std_dev" "present" "absent" "median" "percentile" "weighted_avg"];
+    assert("top"@[0] == 't' && "std_dev"@[0] == 's' && "present"@[0] == 'p' && "absent"@[0] == 'a'
+        && "median"@[0] == 'm' && "percentile"@[0] == 'p' && "weighted_avg"@[0] == 'w');
     assert("first"@[0] == 'f' && "last"@[0] == 'l' && "count"@[0] == 'c' && "min"@[0] == 'm'
         && "max"@[0] == 'm' && "sum"@[0] == 's' && "avg"@[0] == 'a' && "count_distinct"@[0] == 'c'
-        && "values"@[0] == 'v');
+        && "values"@[0] == 'v' && "earliest"@[0] == 'e' && "latest"@[0] == 'l' && "latest"@[2]
+        == 't' && "latest"@.len() == 6 && "values"@[2] == 'l' && "variance"@.len() == 8
+        && "variance"@[0] == 'v' && "earliest"@.len() == 8);
 }
 
 /// The extreme of some values is one of them.
@@ -299,7 +337,7 @@ pub(in crate::esql) proof fn lemma_agg_ends(
             v,
         ),
         forall|r: Record| #[trigger]
-            by(r) == on(t, rows_cols(t, cols, of), r, call_in(of.gives@[i].value).args@[1]),
+            by(r) == by_read(t, rows_cols(t, cols, of), call_in(of.gives@[i].value), r),
     ensures
         ({
             let c = call_in(of.gives@[i].value);
@@ -316,7 +354,7 @@ pub(in crate::esql) proof fn lemma_agg_ends(
                 one(v),
             )
             &&& v is List ==> !single(cols, c.args@[0])
-            &&& is_flat(v)
+            &&& is_flat(v) && whole_value(v)
         }),
 {
     hide(own_key);
@@ -336,11 +374,11 @@ pub(in crate::esql) proof fn lemma_agg_ends(
     assert forall|k: int| 0 <= k < read.len() implies {
         let row = rows[#[trigger] read[k]].row;
         &&& end_ok(t, cols, of, rows, c, row)
-        &&& mine[k] == (on(t, cols, row, c.args@[0]), own_key(on(t, cols, row, c.args@[1]), last))
+        &&& mine[k] == (on(t, cols, row, c.args@[0]), own_key(by_read(t, cols, c, row), last))
         &&& theirs[k] == (
             on(t, cols, row, c.args@[0]),
             extreme(
-                listed(one(on(t, cols, row, c.args@[1]))).map_values(|x: Value| as_sorted(x)),
+                listed(one(by_read(t, cols, c, row))).map_values(|x: Value| as_sorted(x)),
                 last,
             ),
         )
@@ -360,7 +398,7 @@ pub(in crate::esql) proof fn lemma_agg_ends(
     } by {
         let row = rows[read[k]].row;
         assert(end_ok(t, cols, of, rows, c, row));
-        lemma_end_key(on(t, cols, row, c.args@[1]), last);
+        lemma_end_key(by_read(t, cols, c, row), last);
     }
     lemma_end_first(mine, theirs, last, v);
     if read.len() > 0 {

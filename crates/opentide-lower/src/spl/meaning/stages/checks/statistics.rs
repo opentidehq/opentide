@@ -606,15 +606,26 @@ pub proof fn check_place(p: Value, percent: nat, n: nat, place: nat)
 }
 
 /// `median` takes `1.0e1` and `1e1` for whole numbers, and `2.0`, `20e-1` and `1.0e+1` for none
-/// (Splunk): what counts is the digits after the point and the power, which has none with a plus.
+/// (Splunk): what counts is the digits after the point and the power, which has none with a plus. A
+/// blank behind a point counts as a digit.
 pub proof fn check_powers()
     ensures
+        decimals("1. "@) == 1 && decimals("1 "@) == 0 && decimals(" 1.5"@) == 1,
         decimals("1.0e1"@) == 1 && power_read("1.0e1"@) == 1,
         decimals("1e1"@) == 0 && power_read("1e1"@) == 1,
         decimals("2.0"@) == 1 && power_read("2.0"@) == 0,
         decimals("20e-1"@) == 0 && power_read("20e-1"@) == -1,
         decimals("1.0e+1"@) == 1 && power_read("1.0e+1"@) == 0,
 {
+    reveal_strlit("1. ");
+    reveal_strlit("1 ");
+    reveal_strlit(" 1.5");
+    assert("1. "@ =~= seq!['1', '.', ' ']);
+    assert("1 "@ =~= seq!['1', ' ']);
+    assert(" 1.5"@ =~= seq![' ', '1', '.', '5']);
+    assert(decimals(seq!['1', '.', ' ']) == 1) by (compute);
+    assert(decimals(seq!['1', ' ']) == 0) by (compute);
+    assert(decimals(seq![' ', '1', '.', '5']) == 1) by (compute);
     reveal_strlit("1.0e1");
     reveal_strlit("1e1");
     reveal_strlit("2.0");
@@ -718,6 +729,85 @@ pub proof fn check_median(x: Value, y: Value, sorted: Seq<Value>, half: Value, u
         assert(seq![x].drop_last() =~= Seq::<Value>::empty());
     }
     assert(items[1] == y);
+}
+
+/// A number with a blank beside it is not among those that `median` is of, and a fraction of it
+/// counts all the same: of 1, 2 and ` 1.5` it is the middle of 1 and 2 as it is (Splunk: 1.5).
+pub proof fn check_median_blank(items: Seq<Value>, i: int, t: Text, sorted: Seq<Value>, up: Value)
+    requires
+        0 <= i < items.len(),
+        items[i] == Value::Str(t),
+        amount(items[i]) is Some,
+        decimals(t) > (if power_ends(t) {
+            0
+        } else {
+            power_read(tidy(t))
+        }),
+        tidy(t) != t,
+        !same_number(up, percentile_at(sorted, (50, 1), Method::Linear)),
+    ensures
+        !items.filter(unblanked()).contains(items[i]),
+        !middle(items, false, sorted, up),
+{
+    hide(amount);
+    hide(percentile_at);
+    hide(tidy);
+    hide(same_number);
+    let keep = |x: Value| amount(x) is Some;
+    let x = items[i];
+    items.lemma_filter_contains(keep, i);
+    if items.filter(unblanked()).contains(x) {
+        items.lemma_filter_contains_rev(unblanked(), x);
+    }
+    let j = choose|j: int| 0 <= j < items.filter(keep).len() && items.filter(keep)[j] == x;
+    assert(counts_whole(items.filter(keep)[j]) == Some(false));
+}
+
+/// A character stands first at or before each place that has it.
+proof fn lemma_first_at_most(t: Text, of: spec_fn(char) -> bool, k: int)
+    requires
+        0 <= k < t.len(),
+        of(t[k]),
+    ensures
+        first_of(t, of) <= k,
+    decreases t.len(),
+{
+    if !of(t[0]) {
+        assert(t.skip(1)[k - 1] == t[k]);
+        lemma_first_at_most(t.skip(1), of, k - 1);
+    }
+}
+
+/// `median` reads no power with a line feed or a carriage return behind it: `1.5e1` with one has a
+/// place after the point that no power moves, so it is no whole number (Splunk: of 1, 2 and it,
+/// 1.5), and `1e-1` with one has none, so it is one (Splunk: 2).
+pub proof fn check_median_line_end(x: Value, y: Value)
+    requires
+        x == Value::Str("1.5e1\r"@),
+        y == Value::Str("1e-1\n"@),
+        amount(x) is Some,
+        amount(y) is Some,
+    ensures
+        counts_whole(x) == Some(false),
+        counts_whole(y) == Some(true),
+{
+    hide(amount);
+    reveal_strlit("1.5e1\r");
+    reveal_strlit("1e-1\n");
+    let a = seq!['1', '.', '5', 'e', '1', '\r'];
+    let b = seq!['1', 'e', '-', '1', '\n'];
+    assert("1.5e1\r"@ =~= a);
+    assert("1e-1\n"@ =~= b);
+    assert forall|of: spec_fn(char) -> bool| of(a[3]) implies #[trigger] first_of(a, of) <= 3 by {
+        lemma_first_at_most(a, of, 3);
+    }
+    assert forall|of: spec_fn(char) -> bool| of(b[1]) implies #[trigger] first_of(b, of) <= 1 by {
+        lemma_first_at_most(b, of, 1);
+    }
+    assert('\n' <= a[5] <= '\r');
+    assert('\n' <= b[4] <= '\r');
+    assert(decimals(seq!['1', '.', '5', 'e', '1', '\r']) == 1) by (compute);
+    assert(decimals(seq!['1', 'e', '-', '1', '\n']) == 0) by (compute);
 }
 
 /// `stats avg(n) as b, mean(n) as c`: "The same function of the same text written twice …
@@ -871,6 +961,39 @@ pub(in crate::spl) proof fn check_stats_count_of_none(
     assert(at(Seq::<(Text, Value)>::empty(), place_of(after, asks[0].name)) is Missing);
 }
 
+/// Of x, y, x two are x and one is y, and nothing is no x.
+#[verifier::spinoff_prover]
+proof fn lemma_twice_and_once(x: Text, y: Text)
+    requires
+        x != y,
+    ensures
+        ({
+            let v = Value::List(seq![Value::Str(x), Value::Str(y), Value::Str(x)]);
+            &&& values_of(v).filter(|e: Value| text_of(e) == Some(x)).len() == 2
+            &&& values_of(v).filter(|e: Value| text_of(e) == Some(y)).len() == 1
+            &&& values_of(Value::Missing).filter(|e: Value| text_of(e) == Some(x)).len() == 0
+        }),
+{
+    hide(text_of);
+    let (a, b) = (Value::Str(x), Value::Str(y));
+    lemma_text_of_text(x);
+    lemma_text_of_text(y);
+    reveal_with_fuel(Seq::filter, 4);
+    let items = seq![a, b, a];
+    assert(values_of(Value::List(items)) =~= items);
+    assert(items.drop_last() =~= seq![a, b]);
+    assert(seq![a, b].drop_last() =~= seq![a]);
+    assert(seq![a].drop_last() =~= Seq::<Value>::empty());
+    let of_x = |e: Value| text_of(e) == Some(x);
+    let of_y = |e: Value| text_of(e) == Some(y);
+    assert(seq![a].filter(of_x) =~= seq![a]);
+    assert(seq![a, b].filter(of_x) =~= seq![a]);
+    assert(items.filter(of_x) =~= seq![a, a]);
+    assert(seq![a].filter(of_y) =~= Seq::<Value>::empty());
+    assert(seq![a, b].filter(of_y) =~= seq![b]);
+    assert(items.filter(of_y) =~= seq![b]);
+}
+
 /// `stats count by u` with u of x, y, x: the row is twice under x and once under y; with
 /// `dedup_splitvals=t` once under each; without u it is under none (`commands.toml`).
 #[verifier::spinoff_prover]
@@ -887,32 +1010,13 @@ pub proof fn check_repeated_key(x: Text, y: Text)
         }),
 {
     hide(text_of);
-    let (a, b) = (Value::Str(x), Value::Str(y));
-    let v = Value::List(seq![a, b, a]);
-    lemma_text_of_text(x);
-    lemma_text_of_text(y);
-    reveal_with_fuel(times_in, 2);
-    reveal_with_fuel(Seq::filter, 4);
-    let items = seq![a, b, a];
-    assert(values_of(v) =~= items);
-    assert(items.drop_last() =~= seq![a, b]);
-    assert(seq![a, b].drop_last() =~= seq![a]);
-    assert(seq![a].drop_last() =~= Seq::<Value>::empty());
-    let of_x = |v: Value| text_of(v) == Some(x);
-    let of_y = |v: Value| text_of(v) == Some(y);
-    assert(seq![a].filter(of_x) =~= seq![a]);
-    assert(seq![a, b].filter(of_x) =~= seq![a]);
-    assert(items.filter(of_x) =~= seq![a, a]);
-    assert(seq![a].filter(of_y) =~= Seq::<Value>::empty());
-    assert(seq![a, b].filter(of_y) =~= seq![b]);
-    assert(items.filter(of_y) =~= seq![b]);
+    lemma_twice_and_once(x, y);
+    let v = Value::List(seq![Value::Str(x), Value::Str(y), Value::Str(x)]);
     assert(seq![v].last() == v && seq![x].last() == x && seq![y].last() == y);
-    assert(times_in(seq![v].drop_last(), seq![x].drop_last(), false) == 1);
-    assert(times_in(seq![v].drop_last(), seq![y].drop_last(), false) == 1);
-    assert(times_in(seq![v].drop_last(), seq![x].drop_last(), true) == 1);
-    assert(items.filter(of_x).len() == 2 && items.filter(of_y).len() == 1);
-    assert(values_of(Value::Missing).filter(of_x).len() == 0);
-    // `times_in` filters by a closure over the key's last name: it is the one above.
+    assert(seq![v].drop_last().len() == 0 && seq![Value::Missing].last() == Value::Missing);
+    reveal_with_fuel(times_in, 2);
+    // `times_in` filters by a closure over the key's last name.
+    let (of_x, of_y) = (|e: Value| text_of(e) == Some(x), |e: Value| text_of(e) == Some(y));
     assert((|e: Value| text_of(e) == Some(seq![x].last())) =~= of_x);
     assert((|e: Value| text_of(e) == Some(seq![y].last())) =~= of_y);
 }

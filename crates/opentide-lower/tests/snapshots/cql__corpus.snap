@@ -1,7 +1,7 @@
 ---
 source: crates/opentide-lower/tests/languages/../common/mod.rs
 ---
-80 queries: 10 with neither, 37 with a box, 63 with an open value
+80 queries: 10 with neither, 38 with a box, 63 with an open value
     15  open cql:format_missing
     12  open cql:regex_case
     10  open cql:ignore_case
@@ -48,6 +48,8 @@ source: crates/opentide-lower/tests/languages/../common/mod.rs
      1  box formatDuration (unsupported)
      1  box math:floor (unsupported)
      1  box parseHexString (unsupported)
+     1  box parseJson() number (unsupported)
+     1  box parseJson() value (unsupported)
      1  box parseUrl (unsupported)
      1  box regex (unsupported)
      1  box split (unsupported)
@@ -59,7 +61,6 @@ source: crates/opentide-lower/tests/languages/../common/mod.rs
      1  open cql:entropy_unit
      1  open cql:json_at
      1  open cql:json_invalid
-     1  open cql:json_text
      1  open cql:kv_form
      1  open cql:kv_zero
      1  open cql:once_root
