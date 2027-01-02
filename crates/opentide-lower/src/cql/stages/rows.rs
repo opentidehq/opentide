@@ -1050,8 +1050,8 @@ pub open spec fn evaluated(
 }
 
 /// "Evaluates the function argument on all values in the array"; "the output array
-/// is always compacted" (functions-array-eval). Whether elements `to` had past those
-/// written stay is the open `eval_target`.
+/// is always compacted", and the result overwrites the array (functions-array-eval), so
+/// none that `to` had stays.
 pub open spec fn array_eval(
     q: Asked,
     e: Event,
@@ -1071,7 +1071,7 @@ pub open spec fn array_eval(
                 items.map_values(|x: Value| evaluated(e, var, body, to, x)).filter(
                     |v: Value| there(v),
                 ),
-                !crate::told::second(q.env, "cql:eval_target"@),
+                false,
             )
         }
 }
@@ -2013,8 +2013,7 @@ mod sane {
             assert(all.drop_last() =~= seq![Value::Missing]);
             assert(seq![Value::Missing].drop_last() =~= Seq::<Value>::empty());
         }
-        let stays = !crate::told::second(q.env, "cql:eval_target"@);
-        let after = written(e, y(), 0, out, stays);
+        let after = written(e, y(), 0, out, false);
         assert(array_eval(q, e, x(), x(), body, y(), after));
         assert(!array_eval(q, e, x(), x(), body, x(), e)) by {
             if array_eval(q, e, x(), x(), body, x(), e) {
@@ -2028,7 +2027,7 @@ mod sane {
                             got.map_values(|v: Value| evaluated(e, x(), body, x(), v)).filter(
                                 |v: Value| there(v),
                             ),
-                            stays,
+                            false,
                         )
                     };
                 assert(got == items);
@@ -2039,7 +2038,7 @@ mod sane {
                     assert(all.drop_last() =~= seq![Value::Missing]);
                     assert(seq![Value::Missing].drop_last() =~= Seq::<Value>::empty());
                 }
-                lemma_written(e, 0, out, stays, 0);
+                lemma_written(e, 0, out, false, 0);
             }
         }
     }

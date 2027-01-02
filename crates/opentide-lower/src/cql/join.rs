@@ -274,18 +274,10 @@ impl Lowerer<'_> {
     }
 
     fn files_read(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) -> bool {
-        let rows = match call.get("limit") {
-            None => Some(None),
-            Some(n) => n
-                .literal()
-                .and_then(|n| count_up_to(&n, u32::MAX))
-                .map(|n| Some(Limit::stated(n))),
-        };
-        let (Some(files), Some(include), Some(rows), true) = (
+        let (Some(files), Some(include), true) = (
             self.listed(call, "file").filter(|f| !f.is_empty()),
             self.included(call),
-            rows,
-            call.only(&["file", "include", "limit"]) && self.only_source(flow),
+            call.only(&["file", "include"]) && self.only_source(flow),
         ) else {
             return false;
         };
@@ -324,16 +316,13 @@ impl Lowerer<'_> {
         if !include.is_empty() {
             self.node(flow, at, |plan| plan.project(Vec::new(), include));
         }
-        if let Some(rows) = rows {
-            self.node(flow, at, |plan| {
-                plan.keep(rows, Keys::None, Order::default())
-            });
-        }
         flow.cols = Columns {
             made,
             changed: true,
             no_time: true,
             event: Event::Lost,
+            // The rows of a file's reference stand in no order that a column has.
+            lost: true,
             ..Columns::default()
         };
         if open {

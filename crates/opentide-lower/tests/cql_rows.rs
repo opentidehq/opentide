@@ -75,10 +75,15 @@ fn parse_json_writes_a_column_for_each_name() {
 /// `array:eval()` takes an array, what it writes and its variable: another parameter is a box.
 #[test]
 fn array_eval_takes_what_it_names_and_no_more() {
-    let eval = r#"array:eval("a[]", asArray="b[]", function={b := a*2})"#;
-    assert!(!has_box(&format!("{eval} | table([b])"), "array:eval"));
-    let more = r#"array:eval("a[]", asArray="b[]", function={b := a*2}, bogus=1)"#;
-    assert!(has_box(&format!("{more} | table([b])"), "array:eval"));
+    // An array that is one column: one that the event holds as fields also asks the vendor
+    // where it is longer than what is read.
+    let query = |more: &str| {
+        format!(
+            r#"a := splitString(field=x, by=",") | array:eval("a[]", asArray="b[]", function={{b := a*2}}{more}) | table([b])"#
+        )
+    };
+    assert!(!has_box(&query(""), "array:eval"));
+    assert!(has_box(&query(", bogus=1"), "array:eval"));
 }
 
 /// Each `array:eval()` of a pipeline is as deep as the first: a call that has returned is no level.
@@ -87,7 +92,10 @@ fn array_eval_one_after_another_never_nests() {
     let each =
         |n: usize| format!(r#"array:eval("a[]", asArray="b{n}[]", function={{b{n} := a*2}})"#);
     let all: Vec<String> = (0..18).map(each).collect();
-    let query = format!("{} | table([b0])", all.join(" | "));
+    let query = format!(
+        r#"a := splitString(field=x, by=",") | {} | table([b0])"#,
+        all.join(" | ")
+    );
     assert!(!has_box(&query, "array:eval"));
 }
 

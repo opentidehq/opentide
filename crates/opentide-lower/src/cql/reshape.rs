@@ -136,7 +136,7 @@ impl Lowerer<'_> {
             self.node(flow, at, |plan| plan.map(vec![(listed(&out), sorted)]));
             return;
         }
-        self.write_over(flow, &out, sorted, None, at);
+        self.write_over(flow, &out, sorted, at);
     }
 
     /// Writes values to the fields of an array, for an event's array that is fields
@@ -216,15 +216,8 @@ impl Lowerer<'_> {
     }
 
     /// Writes values to an array that may have elements: those past the
-    /// written ones stay, or, where `replaces` names an open value, may be gone.
-    pub(super) fn write_over(
-        &mut self,
-        flow: &mut Flow,
-        out: &str,
-        values: Term,
-        replaces: Option<&str>,
-        at: ByteSpan,
-    ) {
+    /// written ones stay.
+    pub(super) fn write_over(&mut self, flow: &mut Flow, out: &str, values: Term, at: ByteSpan) {
         self.node(flow, at, |plan| {
             plan.map(vec![(WRITTEN.to_owned(), values)])
         });
@@ -248,11 +241,7 @@ impl Lowerer<'_> {
         let most = self.whole(i64::from(i32::MAX), at);
         let rest = self.at(Term::call("slice", vec![old, count, most]), at);
         let merged = Term::call("list_concat", vec![written.again(), rest]);
-        let mut merged = self.at(merged, at);
-        if let Some(name) = replaces {
-            let either = Term::open(&self.profile.unknown(name), merged, written);
-            merged = self.at(either, at);
-        }
+        let merged = self.at(merged, at);
         flow.cols.set_list(out);
         let out = listed(out);
         self.node(flow, at, |plan| plan.map(vec![(out, merged)]));

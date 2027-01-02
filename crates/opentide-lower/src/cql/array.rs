@@ -200,10 +200,6 @@ impl Lowerer<'_> {
         let Some((name, list)) = self.array_value(call, &flow.cols) else {
             return self.box_call(call, flow, at);
         };
-        // Another array than the one it reads may have elements already.
-        if call.name == "array:eval" && self.array(call, "array").as_ref() != Some(&name) {
-            return self.write_over(flow, &name, list, Some("eval_target"), at);
-        }
         flow.cols.set_list(&name);
         self.node(flow, at, |plan| plan.map(vec![(listed(&name), list)]));
     }

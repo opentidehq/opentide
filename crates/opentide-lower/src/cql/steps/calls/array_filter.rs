@@ -17,6 +17,7 @@ use opentide_semantics::meaning::World;
 use opentide_semantics::value::{Record, Text, Value, listed as items_of_value, own, value_at};
 use vstd::prelude::*;
 
+use super::super::super::elements::ELEMENTS;
 use super::super::super::elements::flat;
 use super::super::super::expr::filters;
 use super::super::super::names::{bare, listed};
@@ -27,7 +28,7 @@ use crate::called::filtered;
 use crate::called::lemma_kept_worth;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{Plan, Predicate};
+use crate::form::{Op, Plan, Predicate, Term, Why};
 use crate::placed::{self, term};
 
 #[cfg(verus_keep_ghost)]
@@ -35,7 +36,17 @@ use super::super::super::all_there;
 #[cfg(verus_keep_ghost)]
 use super::super::super::elements::holds_elements;
 #[cfg(verus_keep_ghost)]
+use super::super::super::elements::{gap, lemma_gap};
+#[cfg(verus_keep_ghost)]
 use super::super::super::flow::Stage;
+#[cfg(verus_keep_ghost)]
+use super::super::super::flow::arrays::appended_nodes::{first_from, lemma_first_from};
+#[cfg(verus_keep_ghost)]
+use super::super::super::flow::arrays::appended_stage::{count_says, of_asked};
+#[cfg(verus_keep_ghost)]
+use super::super::super::flow::arrays::split_nodes::lemma_digits_decimal;
+#[cfg(verus_keep_ghost)]
+use super::super::super::flow::arrays::split_written::lemma_others;
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::arrays::split_written::{
     holds_parts, lemma_column_of_the_name, lemma_element_name, lemma_parts_set, lemma_still_sound,
@@ -60,18 +71,28 @@ use super::super::super::flow::ways::{all_own, columns, lemma_by_keys};
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::{
     Shape, alike, asked, behind, changes, each_by, event_of, fit, flat as flat_value, is_row,
-    sound, worth_there,
+    sound, vendors, worth_there,
 };
+#[cfg(verus_keep_ghost)]
+use super::super::super::lemma_list_columns_of;
 #[cfg(verus_keep_ghost)]
 use super::super::super::meaning::{
     Asked, Layout, bound, column_of, field, item, list_column, list_of, passes_condition, read,
 };
+#[cfg(verus_keep_ghost)]
+use super::super::super::meaning::{element, element_field, unsaid_value};
+#[cfg(verus_keep_ghost)]
+use super::super::super::seen::lemma_field_seen;
 #[cfg(verus_keep_ghost)]
 use super::super::super::seen::{Place, lemma_seen, one_string};
 #[cfg(verus_keep_ghost)]
 use super::super::super::stages::arrays::{
     array_filter_means, array_in, array_means, but_for_the_name, capture_free, filter_args,
     filter_does, parts_written, plain_test, read_test, unnumbered,
+};
+#[cfg(verus_keep_ghost)]
+use super::super::super::stages::arrays::{
+    but_for_the_array, filtered_as_a_whole, longer_than_read,
 };
 #[cfg(verus_keep_ghost)]
 use super::super::super::stages::parsed::row_asked;
@@ -84,11 +105,19 @@ use super::super::super::stages::{Event, nth, set, there};
 #[cfg(verus_keep_ghost)]
 use super::super::staged;
 #[cfg(verus_keep_ghost)]
+use super::append_fields::{compares, compares_to, counts_first, int_meets, op_of};
+#[cfg(verus_keep_ghost)]
+use crate::made::says_term;
+#[cfg(verus_keep_ghost)]
 use crate::made::{says, says_plan};
 #[cfg(verus_keep_ghost)]
 use crate::told::plans::{Ground, ground, has_all, has_plans};
 #[cfg(verus_keep_ghost)]
+use crate::told::tells;
+#[cfg(verus_keep_ghost)]
 use crate::told::{lemma_settle_tells, true_when, worth};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::formed::admits;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::function::get;
 #[cfg(verus_keep_ghost)]
@@ -243,6 +272,7 @@ proof fn lemma_one_flat(raw: Value)
 }
 
 /// What the field of an element of such a row holds.
+#[verifier::spinoff_prover]
 pub(super) proof fn lemma_element_read(
     g: Ground,
     query: Text,
@@ -282,6 +312,9 @@ pub(super) proof fn lemma_element_read(
         let at = Value::Int(i as int);
         reveal_with_fuel(opentide_semantics::value::one, 2);
         assert(opentide_semantics::value::one(at) == at);
+        assert(opentide_semantics::number::whole(at) == Some(i as int)) by {
+            assert(i as int / 1 == i && i as int % 1 == 0);
+        }
         if i < items.len() {
             assert(get(raw, at) == items[i as int]);
             lemma_flat_one(items[i as int]);
@@ -289,6 +322,88 @@ pub(super) proof fn lemma_element_read(
             assert(get(raw, at) is Missing);
         }
     }
+}
+
+/// A row with the kept ones of the values read is what the meaning asks behind the one
+/// before, where the array is not one with more elements than are read.
+proof fn lemma_kept_written(
+    g: Ground,
+    query: Text,
+    cols: Layout,
+    row: Record,
+    new: Record,
+    depth: nat,
+    array: Text,
+    var: Text,
+    to: Text,
+    function: Arg,
+    at: ByteSpan,
+    items: Seq<Value>,
+)
+    requires
+        sound(g, query, cols, row),
+        rows::reads(event_of(g, query, cols, row), array, items),
+        items.len() <= i64::MAX,
+        flat_items(items),
+        !longer_than_read(cols, event_of(g, query, cols, row), array, to),
+        list_set(
+            row,
+            new,
+            to,
+            Value::List(
+                items.filter(holds_for(asked(g, query, cols, row), var, function, depth + 1)),
+            ),
+        ),
+    ensures
+        sound(g, query, list_in(cols, to), new),
+        exists|made: Event| #[trigger]
+            filter_does(query, cols, depth, array, var, to, function, at)(
+                g,
+                event_of(g, query, cols, row),
+                made,
+            ) && alike(made, event_of(g, query, list_in(cols, to), new)),
+{
+    let q = asked(g, query, cols, row);
+    let x = event_of(g, query, cols, row);
+    let y = event_of(g, query, list_in(cols, to), new);
+    let hold = holds_for(q, var, function, depth + 1);
+    let kept = items.filter(hold);
+    let v = Value::List(kept);
+    assert(flat_value(v)) by {
+        assert forall|i: int| 0 <= i < kept.len() implies !(#[trigger] kept[i] is Map) && !(
+        kept[i] is List) && !(kept[i] is Missing) by {
+            assert(kept.contains(kept[i]));
+            items.lemma_filter_contains_rev(hold, kept[i]);
+        }
+    }
+    items.lemma_filter_len(hold);
+    assert(holds_parts(v, kept));
+    lemma_parts_set(g, query, cols, row, new, to, v, kept);
+    let does = filter_does(query, cols, depth, array, var, to, function, at);
+    let parted = choose|parted: Event| #[trigger]
+        parts_written(x, parted, to, kept) && alike(parted, y);
+    let stays = choose|stays: bool|
+        forall|name: Text|
+            name != to + seq!['[', ']'] ==> #[trigger] parted(name) == (#[trigger] written(
+                x,
+                to,
+                0,
+                kept,
+                stays,
+            ))(name);
+    let wrote = written(x, to, 0, kept, stays);
+    let e = |e: Event| passes_condition(bound(q, var, e(var)), function, depth + 1);
+    assert(passing_of(x, items, var, e) =~= kept) by {
+        assert((|v: Value| e(set(x, var, v))) =~= hold) by {
+            assert forall|v: Value| #[trigger] e(set(x, var, v)) == hold(v) by {
+                assert(set(x, var, v)(var) == v);
+            }
+        }
+    }
+    assert(rows::array_filter(rows_asked(g), x, array, var, e, to, wrote));
+    assert(but_for_the_name(wrote, parted, to));
+    assert(is_row(g, q, x) && row_asked(g, query, cols, x, q));
+    assert(does(g, x, parted));
 }
 
 /// The event of such a row is what the meaning asks behind the one before.
@@ -303,6 +418,7 @@ proof fn lemma_filter_gives(
     var: Text,
     to: Text,
     function: Arg,
+    at: ByteSpan,
 )
     requires
         sound(g, query, cols, row),
@@ -320,7 +436,7 @@ proof fn lemma_filter_gives(
     ensures
         sound(g, query, list_in(cols, to), new),
         exists|made: Event| #[trigger]
-            filter_does(query, cols, depth, array, var, to, function)(
+            filter_does(query, cols, depth, array, var, to, function, at)(
                 g,
                 event_of(g, query, cols, row),
                 made,
@@ -334,52 +450,278 @@ proof fn lemma_filter_gives(
     let kept = items.filter(hold);
     let v = Value::List(kept);
     lemma_column_reads(g, query, cols, row, array);
-    assert(flat_value(v)) by {
-        assert forall|i: int| 0 <= i < kept.len() implies !(#[trigger] kept[i] is Map) && !(
-        kept[i] is List) && !(kept[i] is Missing) by {
-            assert(kept.contains(kept[i]));
-            items.lemma_filter_contains_rev(hold, kept[i]);
-        }
-    }
-    lemma_still_sound(g, query, cols, row, new, to, v);
-    let does = filter_does(query, cols, depth, array, var, to, function);
     if unnumbered(x, array) {
-        assert(does(g, x, y));
-    } else {
-        lemma_reads_column(g, query, cols, row, array);
-        items.lemma_filter_len(hold);
-        assert(holds_parts(v, kept));
-        lemma_parts_set(g, query, cols, row, new, to, v, kept);
-        let parted = choose|parted: Event| #[trigger]
-            parts_written(x, parted, to, kept) && alike(parted, y);
-        let stays = choose|stays: bool|
-            forall|name: Text|
-                name != to + seq!['[', ']'] ==> #[trigger] parted(name) == (#[trigger] written(
-                    x,
-                    to,
-                    0,
-                    kept,
-                    stays,
-                ))(name);
-        let wrote = written(x, to, 0, kept, stays);
-        let e = |e: Event| passes_condition(bound(q, var, e(var)), function, depth + 1);
-        assert(passing_of(x, items, var, e) =~= kept) by {
-            assert((|v: Value| e(set(x, var, v))) =~= hold) by {
-                assert forall|v: Value| #[trigger] e(set(x, var, v)) == hold(v) by {
-                    assert(set(x, var, v)(var) == v);
-                }
+        assert(flat_value(v)) by {
+            assert forall|i: int| 0 <= i < kept.len() implies !(#[trigger] kept[i] is Map) && !(
+            kept[i] is List) && !(kept[i] is Missing) by {
+                assert(kept.contains(kept[i]));
+                items.lemma_filter_contains_rev(hold, kept[i]);
             }
         }
-        assert(rows::array_filter(rows_asked(g), x, array, var, e, to, wrote));
-        assert(but_for_the_name(wrote, parted, to));
-        assert(is_row(g, q, x) && row_asked(g, query, cols, x, q));
-        assert(does(g, x, parted));
+        lemma_still_sound(g, query, cols, row, new, to, v);
+        assert(filter_does(query, cols, depth, array, var, to, function, at)(g, x, y));
+    } else {
+        lemma_reads_column(g, query, cols, row, array);
+        lemma_kept_written(g, query, cols, row, new, depth, array, var, to, function, at, items);
     }
 }
 
 /// Whether a filter has no regular expression ([`capture_free`]).
 spec fn no_step_writes(steps: Seq<Step>, n: int) -> bool {
     forall|i: int| 0 <= i < n ==> plain_test(#[trigger] steps[i])
+}
+
+/// The values of an array held as fields: those before the first index that has none.
+pub(super) open spec fn held_items(q: Asked, array: Text) -> Seq<Value> {
+    Seq::new(first_from(of_asked(q), array, 0), |i: int| field(q, nth(array, i as nat)))
+}
+
+/// What the list column of the output array holds of an array held as fields: LogScale's
+/// answer where the array has more elements than are read.
+spec fn fields_kept(
+    q: Asked,
+    array: Text,
+    var: Text,
+    function: Arg,
+    depth: nat,
+    at: ByteSpan,
+) -> Value {
+    if first_from(of_asked(q), array, 0) == 17 {
+        unsaid_value(q, "array:filter"@, at)
+    } else {
+        Value::List(held_items(q, array).filter(holds_for(q, var, function, depth)))
+    }
+}
+
+/// A list of the array's elements, which has no gap, is those values where the array has
+/// no more elements than are read.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_held_items(q: Asked, array: Text, v: Value)
+    requires
+        array.len() > 0,
+        !q.cols.lists.contains(list_column(array)),
+        holds_elements(q, array, v),
+        gap(items_of_value(v), 0) == items_of_value(v).len(),
+        first_from(of_asked(q), array, 0) <= 16,
+        forall|name: Text| one_string(#[trigger] field(q, name)),
+    ensures
+        items_of_value(v) == held_items(q, array),
+{
+    hide(field);
+    let l = items_of_value(v);
+    let x = of_asked(q);
+    let n = first_from(x, array, 0);
+    lemma_first_from(x, array, 0);
+    lemma_gap(l, 0);
+    assert forall|i: int| 0 <= i < n implies there(field(q, #[trigger] element_field(array, i)))
+        && element_field(array, i) == nth(array, i as nat) by {
+        lemma_digits_decimal(i as nat);
+        assert(there(x(nth(array, i as nat))));
+    }
+    lemma_digits_decimal(n);
+    assert(element_field(array, n as int) == nth(array, n));
+    assert(nth(array, n).len() > 0);
+    assert(!there(field(q, element_field(array, n as int))));
+    assert forall|i: int| 0 <= i < l.len() implies i < n && #[trigger] l[i] == field(
+        q,
+        nth(array, i as nat),
+    ) by {
+        assert(!(l[i] is Missing));
+        assert(there(l[i]));
+        assert(element(q, array, i) == Some(l[i]));
+        assert(0 <= i < 16);
+        if i >= n {
+            assert(there(field(q, element_field(array, n as int))));
+        }
+        assert(element_field(array, i) == nth(array, i as nat));
+    }
+    if l.len() < n {
+        let k = l.len() as int;
+        assert(element(q, array, k) is None);
+        assert(k < 16);
+        assert forall|j: int| 0 <= j <= k implies there(
+            field(q, #[trigger] element_field(array, j)),
+        ) by {
+            assert(j < n);
+            assert(there(x(nth(array, j as nat))));
+            lemma_digits_decimal(j as nat);
+            assert(element_field(array, j) == nth(array, j as nat));
+        }
+        assert(element(q, array, k) is Some);
+    }
+    if l.len() > n {
+        let i = n as int;
+        assert(l[i] == field(q, nth(array, i as nat)) && i < n);
+    }
+    assert(l.len() == n);
+    assert(l =~= held_items(q, array));
+}
+
+/// An event with more elements than are read is one whose count is past the last.
+pub(super) proof fn lemma_longer(
+    g: Ground,
+    query: Text,
+    cols: Layout,
+    row: Record,
+    array: Text,
+    to: Text,
+)
+    requires
+        array.len() > 0,
+        !cols.lists.contains(list_column(array)),
+        !cols.lists.contains(list_column(to)),
+    ensures
+        longer_than_read(cols, event_of(g, query, cols, row), array, to) <==> first_from(
+            of_asked(asked(g, query, cols, row)),
+            array,
+            0,
+        ) == 17,
+{
+    let q = asked(g, query, cols, row);
+    let x = event_of(g, query, cols, row);
+    let o = of_asked(q);
+    let n = first_from(o, array, 0);
+    lemma_first_from(o, array, 0);
+    assert forall|i: nat| i <= 16 implies x(#[trigger] nth(array, i)) == o(nth(array, i)) by {
+        lemma_digits_decimal(i);
+    }
+    if n == 17 {
+        assert forall|i: nat| i <= ELEMENTS implies there(x(#[trigger] nth(array, i))) by {
+            assert(there(o(nth(array, i))));
+        }
+    } else {
+        assert(!there(x(nth(array, n))));
+    }
+}
+
+/// LogScale's answer, one string, written to the column of the output array.
+pub(super) proof fn lemma_asked_written(
+    g: Ground,
+    query: Text,
+    cols: Layout,
+    row: Record,
+    new: Record,
+    to: Text,
+    v: Value,
+)
+    requires
+        sound(g, query, cols, row),
+        list_set(row, new, to, v),
+        !(v is List),
+        !(v is Map),
+    ensures
+        sound(g, query, list_in(cols, to), new),
+        exists|made: Event| #[trigger]
+            filtered_as_a_whole(event_of(g, query, cols, row), made, to, v) && alike(
+                made,
+                event_of(g, query, list_in(cols, to), new),
+            ),
+{
+    let after = list_in(cols, to);
+    let (x, y) = (event_of(g, query, cols, row), event_of(g, query, after, new));
+    let made = |name: Text|
+        if name.len() == 0 {
+            x(name)
+        } else {
+            y(name)
+        };
+    assert(flat_value(v));
+    lemma_still_sound(g, query, cols, row, new, to, v);
+    lemma_others(g, query, cols, row, new, to, v);
+    assert(but_for_the_array(x, made, to));
+    let c = list_column(to);
+    let p = asked(g, query, after, new);
+    lemma_column_of_the_name(to);
+    assert(after.lists.contains(c));
+    lemma_reads(g, query, after, new, c);
+    assert(value_at(new, c) == v);
+    reveal_with_fuel(opentide_semantics::value::one, 3);
+    assert(read(p, c) == v);
+    assert forall|k: nat| k < ELEMENTS implies made(#[trigger] nth(to, k))
+        == opentide_semantics::value::one(get(v, Value::Int(k as int))) by {
+        lemma_element_name(to, k);
+        lemma_element_read(g, query, after, new, to, k);
+        let items = elements_of(p, to);
+        if !(v is Missing) {
+            assert(items =~= seq![v]);
+        }
+    }
+    assert(filtered_as_a_whole(x, made, to, v));
+    assert(alike(made, y));
+}
+
+/// The event of such a row is what the meaning asks behind the one before.
+proof fn lemma_fields_gives(
+    g: Ground,
+    query: Text,
+    cols: Layout,
+    row: Record,
+    new: Record,
+    depth: nat,
+    array: Text,
+    var: Text,
+    to: Text,
+    function: Arg,
+    at: ByteSpan,
+)
+    requires
+        sound(g, query, cols, row),
+        vendors(g),
+        array.len() > 0,
+        !cols.lists.contains(list_column(array)),
+        !cols.lists.contains(list_column(to)),
+        list_set(
+            row,
+            new,
+            to,
+            fields_kept(asked(g, query, cols, row), array, var, function, depth + 1, at),
+        ),
+    ensures
+        sound(g, query, list_in(cols, to), new),
+        exists|made: Event| #[trigger]
+            filter_does(query, cols, depth, array, var, to, function, at)(
+                g,
+                event_of(g, query, cols, row),
+                made,
+            ) && alike(made, event_of(g, query, list_in(cols, to), new)),
+{
+    let q = asked(g, query, cols, row);
+    let x = event_of(g, query, cols, row);
+    let y = event_of(g, query, list_in(cols, to), new);
+    let o = of_asked(q);
+    let n = first_from(o, array, 0);
+    lemma_first_from(o, array, 0);
+    lemma_longer(g, query, cols, row, array, to);
+    assert(is_row(g, q, x) && row_asked(g, query, cols, x, q));
+    if n == 17 {
+        let v = unsaid_value(q, "array:filter"@, at);
+        reveal_with_fuel(opentide_semantics::value::one, 3);
+        assert(!(v is List) && !(v is Map));
+        lemma_asked_written(g, query, cols, row, new, to, v);
+        let made = choose|made: Event| #[trigger]
+            filtered_as_a_whole(x, made, to, v) && alike(made, y);
+        assert(filter_does(query, cols, depth, array, var, to, function, at)(g, x, made));
+    } else {
+        let items = held_items(q, array);
+        assert forall|i: nat| i <= 16 implies x(#[trigger] nth(array, i)) == field(
+            q,
+            nth(array, i),
+        ) by {
+            lemma_digits_decimal(i);
+        }
+        assert forall|i: int| 0 <= i < items.len() implies there(#[trigger] items[i]) && items[i]
+            == x(nth(array, i as nat)) && !(items[i] is Map) && !(items[i] is List) by {
+            assert(there(o(nth(array, i as nat))));
+            lemma_digits_decimal(i as nat);
+            assert(cols.elements == Map::<Text, Text>::empty());
+            super::super::super::columns::lemma_field_one_string(q, nth(array, i as nat));
+        }
+        assert(!there(x(nth(array, items.len())))) by {
+            assert(!there(o(nth(array, n))));
+        }
+        assert(rows::reads(x, array, items));
+        lemma_kept_written(g, query, cols, row, new, depth, array, var, to, function, at, items);
+    }
 }
 
 } // verus!
@@ -424,7 +766,7 @@ fn without_regex(filter: &Filter, depth: usize) -> bool {
 
 /// Whether a stage of a function is a test that writes no field.
 #[verus_spec(r => ensures r ==> plain_test(*step))]
-fn writes_none(step: &Step) -> bool {
+pub(super) fn writes_none(step: &Step) -> bool {
     match &step.is {
         Written::Filter(filter) => without_regex(filter, 0),
         Written::Call(call) | Written::Not(call) => {
@@ -593,25 +935,271 @@ impl Lowerer<'_> {
         proof_decl! {
             let ghost (query, layout, depth) = (self.query@, flow.cols.layout(), old(self).depth as nat);
             let ghost says: spec_fn(Asked) -> Value = |q: Asked| Value::List(elements_of(q, name@).filter(holds_for(q, var@, *function, depth + 1)));
-            let ghost does = filter_does(query, layout, depth, name@, var@, to@, *function);
+            let ghost does = filter_does(query, layout, depth, name@, var@, to@, *function, call.at);
         }
         proof! {
             assert forall|g: Ground, row: Record, new: Record|
                 #![trigger list_set(row, new, to@, says(asked(g, query, layout, row))), sound(g, query, layout, row)]
-                sound(g, query, layout, row) && list_set(row, new, to@, says(asked(g, query, layout, row)))
+                sound(g, query, layout, row) && vendors(g) && list_set(row, new, to@, says(asked(g, query, layout, row)))
                     implies sound(g, query, list_in(layout, to@), new) && exists|made: Event| #[trigger]
                     does(g, event_of(g, query, layout, row), made) && alike(
                         made,
                         event_of(g, query, list_in(layout, to@), new),
                     ) by {
-                lemma_filter_gives(g, query, layout, row, new, depth, name@, var@, to@, *function);
+                lemma_filter_gives(g, query, layout, row, new, depth, name@, var@, to@, *function, call.at);
             }
         }
         proof_with! { Ghost(says), Ghost(does) }
         self.list_node(flow, &to, kept, at);
         proof! {
             let layout = cols.layout();
-            let s = each_by(filter_does(self.query@, layout, self.depth as nat, name@, var@, to@, *function));
+            let s = each_by(filter_does(self.query@, layout, self.depth as nat, name@, var@, to@, *function, call.at));
+            reveal_strlit("split");
+            reveal_strlit("splitString");
+            reveal_strlit("array:filter");
+            assert("split"@.len() != "array:filter"@.len());
+            assert("splitString"@.len() != "array:filter"@.len());
+            assert(array_filter_means(self.query@, layout, *call, self.depth as nat, s));
+            assert(array_means(self.query@, layout, *call, self.depth as nat, s, flow.cols.layout()));
+        }
+        true
+    }
+}
+
+#[verus_verify]
+impl Lowerer<'_> {
+    /// One of two terms, as a predicate holds or not.
+    #[verus_spec(r =>
+        ensures
+            forall|w: World, s: Scope, c: bool, a: Value, b: Value|
+                #![trigger true_when(w, test, s, c), worth(w, one, s, a), worth(w, other, s, b)]
+                true_when(w, test, s, c) && worth(w, one, s, a) && worth(w, other, s, b)
+                    ==> worth(w, r, s, if c { a } else { b }),
+    )]
+    pub(super) fn filtered_or_asked(
+        &self,
+        test: Predicate,
+        one: Term,
+        other: Term,
+        at: ByteSpan,
+    ) -> Term {
+        proof_decl! { let ghost (t, first, second) = (test, one, other); }
+        let cases = vec![(test, one)];
+        proof_decl! { let ghost cases_g = cases@; }
+        let chosen = Term::choose(cases, Some(other));
+        proof_decl! { let ghost choice = chosen; }
+        let r = term(&self.s, chosen, at);
+        proof! {
+            assert forall|w: World, s: Scope, c: bool, a: Value, b: Value|
+                #![trigger true_when(w, t, s, c), worth(w, first, s, a), worth(w, second, s, b)]
+                true_when(w, t, s, c) && worth(w, first, s, a) && worth(w, second, s, b)
+                    implies worth(w, r, s, if c { a } else { b }) by {
+                let v = if c { a } else { b };
+                assert forall|y: means::Term| #[trigger] says_term(r.formal(), y) implies crate::told::gives(w, y, s, v) by {
+                    assert(says_term(choice.formal(), y));
+                    let ps = y->Choose_0;
+                    let last = y->Choose_1;
+                    assert(cases_g.len() == 1);
+                    assert(crate::made::cases_say(cases_g, ps));
+                    assert(says(t.formal(), ps[0].0));
+                    assert(says_term(first.formal(), ps[0].1));
+                    assert(says_term(second.formal(), *last->0));
+                    assert(tells(w, ps[0].0, s, c));
+                    crate::told::algebra::lemma_choose_gives(w, ps, last, s, if c { 0int } else { 1int }, seq![c], v);
+                }
+            }
+        }
+        r
+    }
+
+    /// What the column of the output array is set to, of an array that is held as fields: the
+    /// elements for which the function holds, or LogScale's answer where the array has more
+    /// elements than are read.
+    #[verus_spec(r =>
+        requires
+            crate::cql::steps::pending_holds(),
+            old(self).depth < DEPTH - 1,
+            name@.len() > 0,
+            !cols.layout().lists.contains(list_column(name@)),
+            var@.len() > 0,
+            forall|other: Text| #[trigger] cols.layout().elements.contains_key(other) && other != var@
+                ==> cols.layout().elements[other] != var@,
+        ensures
+            final(self).as_before(*old(self)),
+            final(self).query == old(self).query,
+            final(self).depth == old(self).depth,
+            final(self).plans() == old(self).plans(),
+            r matches Some(value) ==> forall|w: World, s: Scope|
+                #![trigger old(self).place(*cols).sees(asked(ground(w), old(self).query@, cols.layout(), s.row), w, s)]
+                old(self).place(*cols).sees(asked(ground(w), old(self).query@, cols.layout(), s.row), w, s)
+                    && sound(ground(w), old(self).query@, cols.layout(), s.row) ==> worth(
+                    w,
+                    value,
+                    s,
+                    fields_kept(
+                        asked(ground(w), old(self).query@, cols.layout(), s.row),
+                        name@,
+                        var@,
+                        *function,
+                        old(self).depth as nat + 1,
+                        call_at,
+                    ),
+                ),
+    )]
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+    fn fields_value(
+        &mut self,
+        (name, var, function): (&str, &str, &Arg),
+        cols: &crate::cql::Columns,
+        call_at: ByteSpan,
+        at: ByteSpan,
+    ) -> Option<Term> {
+        proof_decl! { let ghost place = self.place(*cols); }
+        // The arguments of the function stand one deeper than the call.
+        self.depth += 1;
+        let test = self.element_filter(function, var, cols);
+        self.depth -= 1;
+        let test = test?;
+        proof_decl! { let ghost passes = test; }
+        let settled = Predicate::settle(test);
+        proof_decl! { let ghost made = settled; }
+        let settled = placed::put(&self.s, settled, at);
+        let list = self.all_elements(name, cols, at);
+        proof_decl! { let ghost source = list; }
+        let kept = filtered(list, var, settled);
+        proof_decl! { let ghost called = kept; }
+        let kept = term(&self.s, kept, at);
+        let first = self.first_missing(name, cols, at);
+        let past = self.whole(i64::from(ELEMENTS + 1), at);
+        proof_decl! { let ghost (counted, bound_to) = (first, past); }
+        let more = self.compared_whole(&first, Op::Eq(None), past, at);
+        proof_decl! { let ghost test_more = more; }
+        let asked_for = self.boxed_term(call_at, "array:filter", Why::Unsupported, cols);
+        proof_decl! { let ghost answered = asked_for; }
+        let value = self.filtered_or_asked(more, asked_for, kept, at);
+        proof! {
+            let depth = old(self).depth as nat;
+            let (query, layout) = (self.query@, cols.layout());
+            reveal(counts_first);
+            reveal(compares_to);
+            assert forall|w: World, s: Scope| #[trigger] place.sees(asked(ground(w), query, layout, s.row), w, s)
+                && sound(ground(w), query, layout, s.row)
+                implies worth(w, value, s, fields_kept(asked(ground(w), query, layout, s.row), name@, var@, *function, depth + 1, call_at)) by {
+                let g = ground(w);
+                let q = asked(g, query, layout, s.row);
+                let o = of_asked(q);
+                let n = first_from(o, name@, 0);
+                lemma_first_from(o, name@, 0);
+                assert(worth(w, counted, s, count_says(q, name@)));
+                assert(worth(w, bound_to, s, Value::Int(17)));
+                assert(compares(w, test_more, s, op_of(Op::Eq(None)), n as int, Value::Int(17)));
+                let h = choose|h: bool| #[trigger]
+                    true_when(w, test_more, s, h) && (Value::Int(17) is Int ==> h == int_meets(
+                        op_of(Op::Eq(None)),
+                        n as int,
+                        Value::Int(17)->Int_0,
+                    ));
+                assert(true_when(w, test_more, s, n == 17));
+                assert(worth(w, answered, s, unsaid_value(q, "array:filter"@, call_at)));
+                let v = choose|v: Value| #[trigger] worth(w, source, s, v) && holds_elements(q, name@, v)
+                    && (q.cols.lists.contains(list_column(name@)) || gap(items_of_value(v), 0) == items_of_value(v).len());
+                let hold = holds_for(q, var@, *function, depth + 1);
+                let items = items_of_value(v);
+                assert forall|i: int| 0 <= i < items.len() implies true_when(
+                    w,
+                    settled,
+                    s.element(0, var@, #[trigger] items[i]),
+                    hold(items[i]),
+                ) by {
+                    let u = items[i];
+                    let here = s.element(0, var@, u);
+                    assert(one_string(u));
+                    assert(crate::told::alike(s, s));
+                    assert(true_when(w, passes, here, passes_condition(bound(q, var@, u), *function, depth + 1)));
+                    assert forall|p: means::Predicate| #[trigger] says(settled.formal(), p) implies crate::told::tells(w, p, here, hold(u)) by {
+                        assert(says(made.formal(), p));
+                        let of = *p->Settle_0;
+                        assert(says(passes.formal(), of));
+                        lemma_settle_tells(w, of, here, hold(u));
+                    }
+                }
+                lemma_kept_worth(w, called, source, var@, settled, s, v, hold);
+                assert(worth(w, called, s, Value::List(items.filter(hold))));
+                assert(worth(w, kept, s, Value::List(items.filter(hold))));
+                if n <= 16 {
+                    assert forall|other: Text| one_string(#[trigger] field(q, other)) by {
+                        lemma_field_seen(place, q, w, s, other);
+                    }
+                    lemma_held_items(q, name@, v);
+                }
+            }
+        }
+        Some(value)
+    }
+
+    /// `array:filter()` of an array that is held as fields, into an output that is none of
+    /// a list column, where it is proved; else the flow is as it was. Where the array has
+    /// more elements than are read, the output is LogScale's.
+    #[verus_spec(r =>
+        requires
+            crate::cql::steps::pending_holds(),
+            old(flow).told(old(self).query@, old(self).plans()),
+            staged(*old(flow)),
+            call.name@ == "array:filter"@,
+        ensures
+            final(self).query == old(self).query,
+            final(self).depth == old(self).depth,
+            has_all(final(self).plans(), old(self).plans()),
+            !r ==> *final(flow) == *old(flow) && final(self).plans() == old(self).plans(),
+            r ==> final(flow).told(final(self).query@, final(self).plans()) && staged(*final(flow)),
+            r ==> exists|s: Stage|
+                array_means(old(self).query@, old(flow).cols.layout(), *call, old(self).depth as nat, s, final(flow).cols.layout())
+                    && final(flow).may() == #[trigger] behind(old(flow).may(), s),
+    )]
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+    pub(super) fn filter_fields(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) -> bool {
+        let Some((name, var, to, function)) = filter_asked(call) else {
+            return false;
+        };
+        if self.depth >= DEPTH - 1
+            || name.as_str().unicode_len() == 0
+            || flow.cols.lists.contains(&name)
+            || flow.cols.lists.contains(&to)
+            || flow.cols.taken(&var)
+        {
+            return false;
+        }
+        proof! {
+            lemma_list_columns_of(flow.cols.lists.of(), name@);
+            lemma_list_columns_of(flow.cols.lists.of(), to@);
+        }
+        proof_decl! { let ghost (place, cols) = (self.place(flow.cols), flow.cols); }
+        let value = self.fields_value((&name, &var, function), &flow.cols, call.at, at);
+        let Some(value) = value else {
+            return false;
+        };
+        proof_decl! {
+            let ghost (query, layout, depth) = (self.query@, flow.cols.layout(), old(self).depth as nat);
+            let ghost says: spec_fn(Asked) -> Value = |q: Asked| fields_kept(q, name@, var@, *function, depth + 1, call.at);
+            let ghost does = filter_does(query, layout, depth, name@, var@, to@, *function, call.at);
+        }
+        proof! {
+            assert forall|g: Ground, row: Record, new: Record|
+                #![trigger list_set(row, new, to@, says(asked(g, query, layout, row))), sound(g, query, layout, row)]
+                sound(g, query, layout, row) && vendors(g) && list_set(row, new, to@, says(asked(g, query, layout, row)))
+                    implies sound(g, query, list_in(layout, to@), new) && exists|made: Event| #[trigger]
+                    does(g, event_of(g, query, layout, row), made) && alike(
+                        made,
+                        event_of(g, query, list_in(layout, to@), new),
+                    ) by {
+                lemma_fields_gives(g, query, layout, row, new, depth, name@, var@, to@, *function, call.at);
+            }
+        }
+        proof_with! { Ghost(says), Ghost(does) }
+        self.list_node(flow, &to, value, at);
+        proof! {
+            let layout = cols.layout();
+            let s = each_by(filter_does(self.query@, layout, self.depth as nat, name@, var@, to@, *function, call.at));
             reveal_strlit("split");
             reveal_strlit("splitString");
             reveal_strlit("array:filter");
@@ -644,6 +1232,10 @@ impl Lowerer<'_> {
             final(flow).may() == behind(old(flow).may(), each_by(does)),
     )]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(clippy::too_many_lines, reason = "most of its lines are its proof")
+    )]
     pub(super) fn list_node(
         &self,
         flow: &mut Flow,
@@ -720,6 +1312,11 @@ impl Lowerer<'_> {
                     ) by {
                     let g = ground(w);
                     let q = asked(g, query, cols, row);
+                    super::super::super::lemma_plans_vendors(*self);
+                    assert((names.given)(g));
+                    assert(vendors(g));
+                    assert(admits(w.module, w.env) && ground(w) == g);
+                    assert(a_run(g));
                     assert((s.also)(g, row));
                     assert(sound(g, query, cols, row));
                     lemma_one_column(row, new, of, to@, says(q));
@@ -756,6 +1353,11 @@ impl Lowerer<'_> {
 
 verus! {
 
+/// Whether some run of some module has this ground.
+pub(super) open spec fn a_run(g: Ground) -> bool {
+    exists|w: World| admits(w.module, w.env) && #[trigger] ground(w) == g
+}
+
 /// Whether a row that has what `says` does in the list column of `to` is one of the flow
 /// behind, and what `does` asks behind the one before.
 pub(super) open spec fn gives_as(
@@ -767,8 +1369,12 @@ pub(super) open spec fn gives_as(
 ) -> bool {
     forall|g: Ground, row: Record, new: Record|
         #![trigger list_set(row, new, to, says(asked(g, query, cols, row))), sound(g, query, cols, row)]
-        sound(g, query, cols, row) && list_set(row, new, to, says(asked(g, query, cols, row)))
-            ==> sound(g, query, list_in(cols, to), new) && exists|made: Event| #[trigger]
+        sound(g, query, cols, row) && vendors(g) && a_run(g) && list_set(
+            row,
+            new,
+            to,
+            says(asked(g, query, cols, row)),
+        ) ==> sound(g, query, list_in(cols, to), new) && exists|made: Event| #[trigger]
             does(g, event_of(g, query, cols, row), made) && alike(
                 made,
                 event_of(g, query, list_in(cols, to), new),
