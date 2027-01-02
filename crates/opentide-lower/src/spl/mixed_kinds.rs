@@ -79,7 +79,7 @@ use opentide_semantics::env::{Env, Scope};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Fate, Stop, each};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::function::{call, function, some_list, some_missing};
+use opentide_semantics::function::{call, some_list, some_missing};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
@@ -984,10 +984,10 @@ proof fn lemma_plus(e: Env, a: Value, b: Value, inner: spec_fn(int, Value) -> Fa
 {
     hide(arithmetic);
     reveal(call);
-    reveal(function);
     let values = seq![a, b];
     let own = values.map_values(|v: Value| one(v));
     assert(own =~= values);
+    crate::told::lemma_add(e, values, inner);
     assert(!some_missing(own));
     assert(!some_list(own, 0));
 }

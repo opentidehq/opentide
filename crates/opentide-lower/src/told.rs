@@ -1657,7 +1657,8 @@ pub(crate) proof fn lemma_call_moved(
     }
 }
 
-proof fn lemma_add(e: Env, of: Seq<Value>, inner: spec_fn(int, Value) -> Fate<Value>)
+/// What `add` of two values gives.
+pub(crate) proof fn lemma_add(e: Env, of: Seq<Value>, inner: spec_fn(int, Value) -> Fate<Value>)
     ensures
         function(e, means::Function::Add, of, inner) == Ok::<Value, Stop>(
             arithmetic(Operation::Add, of[0], of[1]),
