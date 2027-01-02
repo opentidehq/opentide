@@ -2219,7 +2219,7 @@ pub(in crate::kql) proof fn lemma_spread(k: Kql, from: Table, to: Table, x: Expa
     requires
         s.is matches Does::Expand(of) && of == x,
         forall|t: Tabled| t.columns == known(from.columns@) ==> #[trigger] placed(t, x, true) == x,
-        are_lists(known(from.columns@), x),
+        are_plain_lists(known(from.columns@), x),
         from.copies.keeps_none() && from.order@.len() == 0 ==> is_spread(
             from,
             to,

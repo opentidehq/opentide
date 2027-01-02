@@ -32,8 +32,8 @@ use super::meaning::tables::shapes::shape_step;
 use super::meaning::{Asked, Tabled, found, value};
 use super::scalar::Row;
 use super::spread::{
-    are_lists, are_pairs, asked_as, covers_expand, is_spread, lemma_columns, lemma_spread, makes,
-    name_of, none_cast, spread_columns,
+    are_lists, are_pairs, are_plain_lists, asked_as, covers_expand, is_spread, lemma_columns,
+    lemma_spread, makes, name_of, none_cast, spread_columns,
 };
 use super::staged::{
     after_stage, at_work, carries, covers_stage, hides_told, numbers_on, sees, walks_stage,
@@ -432,7 +432,7 @@ pub(in crate::kql) proof fn lemma_spread_placed(
 )
     requires
         s.is matches Does::Expand(of) && of == x,
-        are_lists(super::frame::known(from.columns@), x),
+        are_plain_lists(super::frame::known(from.columns@), x),
         x.index is Some == name is Some,
         name matches Some(n) ==> n@ == index_name(
             spread_columns(super::frame::known(from.columns@), x, x.lists@.len()),
@@ -459,7 +459,7 @@ pub(in crate::kql) proof fn lemma_spread_placed(
     }
     super::spread::lemma_lists_once(known, known, x);
     lemma_placed(known, columns, x, name);
-    assert(are_lists(known, z));
+    assert(are_plain_lists(known, z));
     lemma_spread(k, from, to, z, Stage { is: Does::Expand(z), ..s });
     lemma_numbers_from(columns, x, name);
     lemma_walks_placed(k, from, k, to, s, x, z);
