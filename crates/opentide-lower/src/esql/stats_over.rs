@@ -35,14 +35,19 @@ use super::stats_over_proof::helpers::{
     lemma_gives_left, lemma_named_left, named_fields, names_helpers,
 };
 #[cfg(verus_keep_ghost)]
-use super::stats_over_proof::spine::{Leaf, counts, has_spine, lemma_leaf_more, spined, steady};
+use super::stats_over_proof::spine::{
+    Leaf, counts, has_spine, lemma_leaf_more, lemma_times_chain, lemma_times_parts, spined, steady,
+    times, times_all, times_rest,
+};
 #[cfg(verus_keep_ghost)]
 use super::stats_over_proof::{alike_cols, singles_bounded};
 #[cfg(verus_keep_ghost)]
 use super::stats_over_proof::{
-    covers_over, field_split, is_helper, known_may, leaf_at, leaf_from, lemma_known_may,
-    lemma_over_covers, lemma_over_gives, lemma_over_ready, lemma_split_all, lemma_split_more,
-    named, over_mids, over_ready, over_step, split_so, split_upto, widened,
+    apart_values, covers_over, each_once, field_split, held_by, is_from, is_helper, known_may,
+    leaf_at, leaf_from, lemma_held_apart, lemma_held_both, lemma_held_push, lemma_known_may,
+    lemma_over_covers, lemma_over_gives, lemma_over_ready, lemma_parts_alone, lemma_split_all,
+    lemma_split_more, named, over_mids, over_ready, over_step, split_so, split_upto, times_fields,
+    widened,
 };
 #[cfg(verus_keep_ghost)]
 use super::stats_proof::{agg_proved, field_ready, stats_cols, stats_ready, stats_step};
@@ -266,18 +271,29 @@ spec fn apart_helpers(of: Found<'_>) -> bool {
         #[trigger] of.taken@[j])@
 }
 
+/// How many of the aggregates found in the field that is read and the fields before are this.
+spec fn held_now(of: Found<'_>, a: Expr) -> nat {
+    held_by(of.helpers@, a) + if of.own == Some(a) {
+        1nat
+    } else {
+        0nat
+    }
+}
+
 /// Whether more is found, in an expression whose parts `part` are.
 spec fn finds_more(old: Found<'_>, new: Found<'_>, part: spec_fn(Expr) -> bool) -> bool {
     &&& new.field == old.field && new.name == old.name
     &&& old.own is Some ==> new.own == old.own
     &&& new.own is None ==> new == old
-    &&& new.own matches Some(a) ==> is_aggregate_call(a)
+    &&& new.own matches Some(a) ==> is_aggregate_call(a) && (old.own is None ==> part(a))
     &&& old.helpers@.len() <= new.helpers@.len()
     &&& forall|j: int| 0 <= j < old.helpers@.len() ==> #[trigger] new.helpers@[j] == old.helpers@[j]
     &&& before(new) == before(old)
     &&& forall|j: int| 0 <= j < old.taken@.len() ==> #[trigger] new.taken@[j] == old.taken@[j]
     &&& forall|j: int|
         old.helpers@.len() <= j < new.helpers@.len() ==> part((#[trigger] new.helpers@[j]).value)
+            && new.helpers@[j].only == old.field.only && new.helpers@[j].is_filter
+            == old.field.is_filter
 }
 
 /// Whether an expression stands in another.
@@ -343,7 +359,8 @@ proof fn lemma_finds_twice(
     }
     assert forall|j: int| old.helpers@.len() <= j < new.helpers@.len() implies part(
         (#[trigger] new.helpers@[j]).value,
-    ) by {
+    ) && new.helpers@[j].only == old.field.only && new.helpers@[j].is_filter
+        == old.field.is_filter by {
         if j < mid.helpers@.len() {
             assert(new.helpers@[j] == mid.helpers@[j]);
             assert(a(mid.helpers@[j].value));
@@ -368,7 +385,8 @@ proof fn lemma_finds_whole(
 {
     assert forall|j: int| old.helpers@.len() <= j < new.helpers@.len() implies part(
         (#[trigger] new.helpers@[j]).value,
-    ) by {
+    ) && new.helpers@[j].only == old.field.only && new.helpers@[j].is_filter
+        == old.field.is_filter by {
         assert(a(new.helpers@[j].value));
     }
 }
@@ -426,14 +444,18 @@ impl Found<'_> {
             final(self).own is Some,
             finds_more(*old(self), *final(self), part_in(*of)),
             leaf_of(*final(self))(r@, *of),
+            forall|a: Expr| #[trigger] held_now(*final(self), a) == held_now(*old(self), a)
+                + if a == *of { 1nat } else { 0nat },
     )]
     fn column(&mut self, of: &Expr) -> String {
+        proof! { assert(part_of(*of, *of)); }
         if self.own.is_none() {
             self.own = Some(same_expr(of));
             return written(self.name);
         }
         let name = fresh(&self.taken, self.name);
         self.taken.push(written(&name));
+        proof_decl! { let ghost had = self.helpers@; }
         self.helpers.push(Field {
             at: of.at,
             name: Title::Name(written(&name)),
@@ -442,7 +464,10 @@ impl Found<'_> {
             is_filter: self.field.is_filter,
         });
         proof! {
-            assert(part_of(*of, *of));
+            assert forall|a: Expr| #[trigger] held_by(self.helpers@, a) == held_by(had, a)
+                + if *of == a { 1nat } else { 0nat } by {
+                lemma_held_push(had, self.helpers@.last(), a);
+            }
             let j = self.helpers@.len() - 1;
             assert(helps(self.helpers@, *self.field, j, name@, *of));
         }
@@ -460,7 +485,8 @@ impl Found<'_> {
             apart_helpers(*final(self)),
             finds_more(*old(self), *final(self), part_in(*of)),
             match r {
-                Some(to) => says_part(*of, to, *final(self)),
+                Some(to) => says_part(*of, to, *final(self)) && forall|a: Expr| #[trigger]
+                    held_now(*final(self), a) == held_now(*old(self), a) + times(*of, a),
                 None => !steady(*of) && !has_spine(*of),
             },
     )]
@@ -473,15 +499,23 @@ impl Found<'_> {
             let ghost whole = part_in(*of);
         }
         let says = if is_aggregate(of) {
-            Says::Name(Some(self.column(of)))
+            let name = self.column(of);
+            proof! { assert(forall|a: Expr| #[trigger] held_now(*self, a) == held_now(start, a) + times(*of, a)); }
+            Says::Name(Some(name))
         } else if !is_counting(of) {
             return None;
         } else {
             match &of.says {
                 Says::Call(call) if matches!(call.kind, Kind::Scalar) => {
                     let args = self.replaced_all(&call.args);
-                    proof! { lemma_finds_whole(start, *self, part_in_some(call.args@), whole); }
+                    proof! {
+                        lemma_finds_whole(start, *self, part_in_some(call.args@), whole);
+                        assert forall|a: Expr| #[trigger] times_all(call.args@, call.args@.len(), a) == times(*of, a) by {
+                            lemma_times_parts(*of, call.args@, call.args@.len(), a);
+                        }
+                    }
                     let args = args?;
+                    proof! { assert(forall|a: Expr| #[trigger] held_now(*self, a) == held_now(start, a) + times(*of, a)); }
                     Says::Call(Call {
                         name: call.name.clone(),
                         kind: call.kind,
@@ -491,13 +525,27 @@ impl Found<'_> {
                 }
                 Says::All(parts) => {
                     let made = self.replaced_all(parts);
-                    proof! { lemma_finds_whole(start, *self, part_in_some(parts@), whole); }
-                    Says::All(made?)
+                    proof! {
+                        lemma_finds_whole(start, *self, part_in_some(parts@), whole);
+                        assert forall|a: Expr| #[trigger] times_all(parts@, parts@.len(), a) == times(*of, a) by {
+                            lemma_times_parts(*of, parts@, parts@.len(), a);
+                        }
+                    }
+                    let made = made?;
+                    proof! { assert(forall|a: Expr| #[trigger] held_now(*self, a) == held_now(start, a) + times(*of, a)); }
+                    Says::All(made)
                 }
                 Says::Any(parts) => {
                     let made = self.replaced_all(parts);
-                    proof! { lemma_finds_whole(start, *self, part_in_some(parts@), whole); }
-                    Says::Any(made?)
+                    proof! {
+                        lemma_finds_whole(start, *self, part_in_some(parts@), whole);
+                        assert forall|a: Expr| #[trigger] times_all(parts@, parts@.len(), a) == times(*of, a) by {
+                            lemma_times_parts(*of, parts@, parts@.len(), a);
+                        }
+                    }
+                    let made = made?;
+                    proof! { assert(forall|a: Expr| #[trigger] held_now(*self, a) == held_now(start, a) + times(*of, a)); }
+                    Says::Any(made)
                 }
                 Says::Chain(first, rest) => {
                     let start_of = self.replaced(first);
@@ -513,7 +561,16 @@ impl Found<'_> {
                             lemma_steady_any(**first, start_of, leaf_of(mid), leaf_of(*self));
                         }
                     }
-                    Says::Chain(Box::new(start_of), more?)
+                    let more = more?;
+                    proof! {
+                        assert forall|a: Expr| #[trigger] held_now(*self, a) == held_now(start, a) + times(*of, a) by {
+                            lemma_times_chain(*of, rest@, rest@.len(), a);
+                            assert(held_now(mid, a) == held_now(start, a) + times(**first, a));
+                            assert(held_now(*self, a) == held_now(mid, a) + times_rest(rest@, rest@.len(), a));
+                            assert(times(*of, a) == times(**first, a) + times_rest(rest@, rest@.len(), a));
+                        }
+                    }
+                    Says::Chain(Box::new(start_of), more)
                 }
                 Says::Compare(op, left, right) => {
                     let a = self.replaced(left);
@@ -529,27 +586,43 @@ impl Found<'_> {
                             lemma_steady_any(**left, a, leaf_of(mid), leaf_of(*self));
                         }
                     }
-                    Says::Compare(*op, Box::new(a), Box::new(b?))
+                    let b = b?;
+                    proof! {
+                        assert forall|a: Expr| #[trigger] held_now(*self, a) == held_now(start, a) + times(*of, a) by {
+                            assert(held_now(mid, a) == held_now(start, a) + times(**left, a));
+                            assert(held_now(*self, a) == held_now(mid, a) + times(**right, a));
+                            assert(times(*of, a) == times(**left, a) + times(**right, a));
+                        }
+                    }
+                    Says::Compare(*op, Box::new(a), Box::new(b))
                 }
                 Says::Minus(x) => {
                     let y = self.replaced(x);
                     proof! { lemma_finds_whole(start, *self, part_in(**x), whole); }
-                    Says::Minus(Box::new(y?))
+                    let y = y?;
+                    proof! { assert(forall|a: Expr| #[trigger] held_now(*self, a) == held_now(start, a) + times(*of, a)); }
+                    Says::Minus(Box::new(y))
                 }
                 Says::Cast(x, name) => {
                     let y = self.replaced(x);
                     proof! { lemma_finds_whole(start, *self, part_in(**x), whole); }
-                    Says::Cast(Box::new(y?), name.clone())
+                    let y = y?;
+                    proof! { assert(forall|a: Expr| #[trigger] held_now(*self, a) == held_now(start, a) + times(*of, a)); }
+                    Says::Cast(Box::new(y), name.clone())
                 }
                 Says::Not(x) => {
                     let y = self.replaced(x);
                     proof! { lemma_finds_whole(start, *self, part_in(**x), whole); }
-                    Says::Not(Box::new(y?))
+                    let y = y?;
+                    proof! { assert(forall|a: Expr| #[trigger] held_now(*self, a) == held_now(start, a) + times(*of, a)); }
+                    Says::Not(Box::new(y))
                 }
                 Says::IsNull(x, is_not) => {
                     let y = self.replaced(x);
                     proof! { lemma_finds_whole(start, *self, part_in(**x), whole); }
-                    Says::IsNull(Box::new(y?), *is_not)
+                    let y = y?;
+                    proof! { assert(forall|a: Expr| #[trigger] held_now(*self, a) == held_now(start, a) + times(*of, a)); }
+                    Says::IsNull(Box::new(y), *is_not)
                 }
                 _ => return None,
             }
@@ -573,8 +646,10 @@ impl Found<'_> {
             apart_helpers(*final(self)),
             finds_more(*old(self), *final(self), part_in_some(of@)),
             match r {
-                Some(to) => to@.len() == of@.len() && forall|i: int| 0 <= i < of@.len()
-                    ==> says_part(#[trigger] of@[i], to@[i], *final(self)),
+                Some(to) => to@.len() == of@.len() && (forall|i: int| 0 <= i < of@.len()
+                    ==> says_part(#[trigger] of@[i], to@[i], *final(self)))
+                    && forall|a: Expr| #[trigger] held_now(*final(self), a)
+                        == held_now(*old(self), a) + times_all(of@, of@.len(), a),
                 None => exists|i: int| 0 <= i < of@.len() && !steady(#[trigger] of@[i])
                     && !has_spine(of@[i]),
             },
@@ -592,6 +667,7 @@ impl Found<'_> {
                 self.own matches Some(a) ==> is_aggregate_call(a),
                 finds_more(start, *self, part_in_some(of@)),
                 forall|k: int| 0 <= k < i ==> says_part(#[trigger] of@[k], all@[k], *self),
+                forall|a: Expr| #[trigger] held_now(*self, a) == held_now(start, a) + times_all(of@, i as nat, a),
             decreases of@.len() - i,
         ))]
         while i < of.len() {
@@ -629,8 +705,10 @@ impl Found<'_> {
             apart_helpers(*final(self)),
             finds_more(*old(self), *final(self), part_in_rest(of@)),
             match r {
-                Some(to) => to@.len() == of@.len() && forall|i: int| 0 <= i < of@.len()
-                    ==> to@[i].0 == (#[trigger] of@[i]).0 && says_part(of@[i].1, to@[i].1, *final(self)),
+                Some(to) => to@.len() == of@.len() && (forall|i: int| 0 <= i < of@.len()
+                    ==> to@[i].0 == (#[trigger] of@[i]).0 && says_part(of@[i].1, to@[i].1, *final(self)))
+                    && forall|a: Expr| #[trigger] held_now(*final(self), a)
+                        == held_now(*old(self), a) + times_rest(of@, of@.len(), a),
                 None => exists|i: int| 0 <= i < of@.len() && !steady((#[trigger] of@[i]).1)
                     && !has_spine(of@[i].1),
             },
@@ -649,6 +727,7 @@ impl Found<'_> {
                 finds_more(start, *self, part_in_rest(of@)),
                 forall|k: int| 0 <= k < i ==> all@[k].0 == (#[trigger] of@[k]).0
                     && says_part(of@[k].1, all@[k].1, *self),
+                forall|a: Expr| #[trigger] held_now(*self, a) == held_now(start, a) + times_rest(of@, i as nat, a),
             decreases of@.len() - i,
         ))]
         while i < of.len() {
@@ -722,6 +801,7 @@ impl Lower<'_> {
         ensures
             r matches Some(all) ==> widened(self.text@, *of, all.0) && exists|places: Seq<int>| #[trigger]
                 split_so(self.text@, all.0, all.1, all.2@, places),
+            r matches Some(all) ==> each_once(*of) ==> apart_values(all.1.gives@),
             r is Some ==> exists|i: int| 0 <= i < of.gives@.len()
                 && !is_aggregate_call((#[trigger] of.gives@[i]).value),
             r is None ==> (forall|i: int| 0 <= i < of.gives@.len()
@@ -810,9 +890,11 @@ impl Lower<'_> {
                 forall|j: int| 0 <= j < helpers@.len() ==> {
                     &&& (#[trigger] helpers@[j]).name matches Title::Name(m) && m@ == taken@[base.len() + j]@
                     &&& is_aggregate_call(helpers@[j].value)
-                    &&& exists|p: int| 0 <= p < n && part_of(helpers@[j].value, (#[trigger] of.gives@[p]).value)
+                    &&& exists|p: int| 0 <= p < n && is_from(helpers@[j], #[trigger] of.gives@[p])
                 },
                 split_upto(self.text@, of.gives@, gives@, helpers@, after@, places, i as int),
+                forall|a: Expr| #[trigger] held_by(gives@, a) + held_by(helpers@, a)
+                    == times_fields(of.gives@, i as nat, a),
             decreases n - i,
         ))]
         while i < n {
@@ -826,6 +908,14 @@ impl Lower<'_> {
             }
             if is_aggregate(&field.value) {
                 gives.push(same_field(field));
+                proof! {
+                    assert(part_of(field.value, field.value));
+                    assert forall|a: Expr| #[trigger] held_by(gives@, a) + held_by(helpers@, a)
+                        == times_fields(of.gives@, i as nat + 1, a) by {
+                        lemma_held_push(held, gives@.last(), a);
+                        assert(held_by(held, a) + held_by(had, a) == times_fields(of.gives@, i as nat, a));
+                    }
+                }
             } else {
                 let name = written(&taken[i]);
                 let mut found = Found {
@@ -846,6 +936,7 @@ impl Lower<'_> {
                     proof! { assert(steady(of.gives@[i as int].value)); }
                     return None;
                 };
+                proof_decl! { let ghost ended = found; }
                 helpers = found.helpers;
                 taken = found.taken;
                 gives.push(Field {
@@ -863,6 +954,13 @@ impl Lower<'_> {
                     is_filter: false,
                 });
                 proof! {
+                    assert forall|a: Expr| #[trigger] held_by(gives@, a) + held_by(helpers@, a)
+                        == times_fields(of.gives@, i as nat + 1, a) by {
+                        lemma_held_push(held, gives@.last(), a);
+                        assert(held_by(held, a) + held_by(had, a) == times_fields(of.gives@, i as nat, a));
+                        assert(held_now(start, a) == held_by(had, a));
+                        assert(held_now(ended, a) == held_now(start, a) + times(field.value, a));
+                    }
                     places = places.push(i as int);
                     let alone = gives@[i as int];
                     let few = seq![alone] + helpers@;
@@ -886,13 +984,13 @@ impl Lower<'_> {
                     assert forall|j: int| 0 <= j < helpers@.len() implies {
                         &&& (#[trigger] helpers@[j]).name matches Title::Name(m) && m@ == taken@[base.len() + j]@
                         &&& is_aggregate_call(helpers@[j].value)
-                        &&& exists|p: int| 0 <= p < n && part_of(helpers@[j].value, (#[trigger] of.gives@[p]).value)
+                        &&& exists|p: int| 0 <= p < n && is_from(helpers@[j], #[trigger] of.gives@[p])
                     } by {
                         if j < had.len() {
                             assert(helpers@[j] == had[j]);
                         } else {
                             assert(part_in(field.value)(helpers@[j].value));
-                            assert(part_of(helpers@[j].value, of.gives@[i as int].value));
+                            assert(is_from(helpers@[j], of.gives@[i as int]));
                         }
                     }
                 }
@@ -973,6 +1071,15 @@ impl Lower<'_> {
             }
             assert(widened(self.text@, *of, all.0));
             assert(split_so(self.text@, all.0, all.1, all.2@, places));
+            assert(each_once(*of) ==> apart_values(alone.gives@)) by {
+                if each_once(*of) {
+                    assert forall|a: Expr| #[trigger] held_by(alone.gives@, a) <= 1 by {
+                        lemma_held_both(firsts, added, a);
+                        assert(held_by(firsts, a) + held_by(added, a) == times_fields(of.gives@, n as nat, a));
+                    }
+                    lemma_held_apart(alone.gives@);
+                }
+            }
         }
         let r = Some(all);
         proof! {
@@ -982,6 +1089,9 @@ impl Lower<'_> {
             assert(split_so(self.text@, one.0, one.1, one.2@, places));
             assert(exists|places: Seq<int>| #[trigger]
                 split_so(self.text@, one.0, one.1, one.2@, places));
+            assert(r matches Some(all) ==> widened(self.text@, *of, all.0)
+                && exists|places: Seq<int>| #[trigger]
+                    split_so(self.text@, all.0, all.1, all.2@, places));
         }
         r
     }
@@ -1262,7 +1372,7 @@ impl Lower<'_> {
                 assert forall|t: Told| t.text == start.text@ && #[trigger] over_ready(t, cols, *stats)
                     implies false by {
                     assert(widened(t.text, *stats, wide) && split_so(t.text, wide, alone, after@, places));
-                    assert(stats_ready(t, cols, alone));
+                    lemma_parts_alone(t, cols, *stats, wide, alone, after@, places);
                     assert forall|i: int| 0 <= i < alone.gives@.len()
                         implies agg_proved((#[trigger] alone.gives@[i]).value) by {
                         assert(field_ready(t, cols, alone, alone.gives@[i]));

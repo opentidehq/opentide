@@ -23,8 +23,9 @@ use super::super::inline_proof::{
 use super::super::meaning::Columns;
 use super::super::sorted_proof::{in_turn, sort_column, unsorted};
 use super::super::stages::{
-    Flow, Told, asked, behind_inline, group_values, in_any_order, inline_command, key_term,
-    keyed_row, of_events, of_its_groups, on, put_all, single_keys, stats_groups, title, titles,
+    Flow, Told, asked, behind_inline, given_columns, group_values, in_any_order, inline_command,
+    key_columns, key_term, keyed_row, of_events, of_its_groups, on, put_all, single_keys,
+    stats_groups, title, titles,
 };
 use super::super::stats_over_proof::{lemma_put_all_at, lemma_rendered_at, reads_alike};
 use super::super::stats_proof::ends::gives_one;
@@ -657,38 +658,42 @@ proof fn lemma_commanded(
 {
     hide(stats_groups);
     hide(group_values);
-    hide(in_any_order);
-    hide(of_its_groups);
     hide(behind_inline);
-    hide(keyed_row);
-    assert forall|i: int| #![trigger after.rows[i]] 0 <= i < after.rows.len() implies exists|
-        v: Seq<Value>,
-    |
-        {
-            &&& #[trigger] v.len() == of.gives@.len()
-            &&& forall|k: int|
-                0 <= k < of.gives@.len() ==> if of.by@.len() == 0 {
-                    #[trigger] v[k] == gave[0][k]
-                } else {
-                    in_any_order(of_its_groups(groups, gave, i, k), v[k])
+    hide(in_any_order);
+    hide(given_columns);
+    hide(key_columns);
+    assert(inline_command(t, of.by@, of.gives@, before, after)) by {
+        assert(stats_groups(t, before.cols, before.rows, of.by@, of.gives@, groups));
+        assert(gave.len() == groups.len());
+        assert forall|i: int| 0 <= i < after.rows.len() implies {
+            &&& behind_inline(before.rows, groups, i, (#[trigger] after.rows[i]).behind)
+            &&& exists|values: Seq<Value>|
+                {
+                    &&& #[trigger] values.len() == of.gives@.len()
+                    &&& forall|k: int|
+                        0 <= k < of.gives@.len() ==> if of.by@.len() == 0 {
+                            #[trigger] values[k] == gave[0][k]
+                        } else {
+                            in_any_order(of_its_groups(groups, gave, i, k), values[k])
+                        }
+                    &&& after.rows[i].row == put_all(
+                        keyed_row(t, before.cols, before.rows, of.by@, before.rows[i].row),
+                        titles(t, of.gives@),
+                        values,
+                    )
                 }
-            &&& after.rows[i].row == put_all(
-                keyed_row(t, before.cols, before.rows, of.by@, before.rows[i].row),
-                titles(t, of.gives@),
-                v,
-            )
         } by {
-        let v = values[i];
-        let _ = after.rows[i];
-        assert(behind_inline(before.rows, groups, i, after.rows[i].behind));
-        assert forall|k: int| 0 <= k < of.gives@.len() implies if of.by@.len() == 0 {
-            #[trigger] v[k] == gave[0][k]
-        } else {
-            in_any_order(of_its_groups(groups, gave, i, k), v[k])
-        } by {
-            assert(values[i][k] == v[k]);
+            let _ = after.rows[i];
+            let v = values[i];
+            assert(v.len() == of.gives@.len());
+            assert forall|k: int| 0 <= k < of.gives@.len() implies if of.by@.len() == 0 {
+                #[trigger] v[k] == gave[0][k]
+            } else {
+                in_any_order(of_its_groups(groups, gave, i, k), v[k])
+            } by {
+                assert(values[i][k] == v[k]);
+            }
         }
-        assert(v.len() == of.gives@.len());
     }
 }
 

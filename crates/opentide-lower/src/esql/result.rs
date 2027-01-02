@@ -38,8 +38,8 @@ use super::columns_proof::{
     Moves, apart, cols_stand, flat_row, known_to, lemma_doubled_one, lemma_flat_reads,
     lemma_gives_moved, lemma_map_read, lemma_map_remakes, lemma_moved_at, lemma_one_one,
     lemma_same_keys, lemma_sort_own, lemma_stored_kinds, lemma_tidy_remade, lemma_unmarked_names,
-    lemma_unsorted_at, map_read, moved_row, named_turns, no_names, no_other, own_column, row_maker,
-    row_moves, seen, sets_say, standing, stands_for, texts_in, tidy, tidy_row, unmarked,
+    lemma_unsorted_at, map_read, marked, moved_row, named_turns, no_names, no_other, own_column,
+    row_maker, row_moves, seen, sets_say, standing, stands_for, texts_in, tidy, tidy_row, unmarked,
 };
 use super::expr::Lower;
 #[cfg(verus_keep_ghost)]
@@ -126,6 +126,8 @@ pub open(super) spec fn says_query(
     &&& names_own(cols_of(d.now.env), d.rows, d.named)
     &&& sets_all(source, d.named, of.settings@, d.node)
     &&& module_says(m, d.now.s.named().push(("main"@, d.node)))
+    &&& m.once == d.now.s.alone().to_set()
+    &&& m.tokenizers == d.now.s.cuts()
 }
 
 /// The columns under the query's own names.
@@ -273,10 +275,7 @@ proof fn lemma_owned_row(h: How, by: Turns, cols: Columns, set: Moves, row: Reco
         }
         assert(unmarked(made)) by {
             lemma_unmarked_names();
-            assert forall|c: Text| "$lookup."@.is_prefix_of(c) implies #[trigger] value_at(
-                made,
-                c,
-            ) is Missing by {
+            assert forall|c: Text| marked(c) implies #[trigger] value_at(made, c) is Missing by {
                 lemma_moved_at(set, None, no_names(), row, c);
                 assert forall|k: int| 0 <= k < set.len() implies (#[trigger] set[k]).0 != c by {
                     assert(is_owned(cols, set[k]));

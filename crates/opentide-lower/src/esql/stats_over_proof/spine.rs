@@ -2,7 +2,7 @@
 //! a column, and that it is then worth what the `STATS` says ([`lemma_spine`]).
 //!
 //! Only ghost code: a normal build has none of it.
-use opentide_esql::reading::{Call, Compare, Expr, Field, Says};
+use opentide_esql::reading::{Call, Compare, Expr, Field, Says, Sign};
 use opentide_semantics::value::{Record, Text, Value, one};
 use vstd::prelude::*;
 
@@ -73,17 +73,22 @@ pub(crate) open spec fn has_spine(e: Expr) -> bool
     }
 }
 
+/// Whether an expression with columns in it stands where the other does.
+pub(crate) open spec fn placed(e: Expr, to: Expr) -> bool {
+    to.at == e.at && to.outer == e.outer && to.has_parameter == e.has_parameter && to.has_name
+}
+
 /// Whether `to` is an expression with a column in the place of each aggregate, one that holds
 /// it.
 pub(crate) open spec fn spined(e: Expr, to: Expr, leaf: Leaf) -> bool
     decreases e,
 {
     if is_aggregate_call(e) {
-        to.says matches Says::Name(Some(n)) && leaf(n@, e)
+        placed(e, to) && (to.says matches Says::Name(Some(n)) && leaf(n@, e))
     } else if steady(e) {
         to == e
     } else {
-        counts(e) && match (e.says, to.says) {
+        placed(e, to) && counts(e) && match (e.says, to.says) {
             (Says::Call(c), Says::Call(d)) => {
                 &&& c.kind is Scalar && d.name@ == c.name@ && d.kind == c.kind
                 &&& c.args@.len() == d.args@.len()
@@ -170,6 +175,125 @@ pub(crate) proof fn lemma_leaf_more(e: Expr, to: Expr, leaf: Leaf, more: Leaf)
             },
             _ => {},
         }
+    }
+}
+
+// How often an aggregate stands in an expression ------------------------------------
+/// How many of the aggregates that an expression computes with are this one, which holds the
+/// place where it stands.
+pub(crate) open spec fn times(e: Expr, a: Expr) -> nat
+    decreases e, 1nat, 0nat,
+{
+    if is_aggregate_call(e) {
+        if a == e {
+            1
+        } else {
+            0
+        }
+    } else if steady(e) {
+        0
+    } else {
+        match e.says {
+            Says::Call(c) => times_upto(e, c.args@.len(), a),
+            Says::All(parts) => times_upto(e, parts@.len(), a),
+            Says::Any(parts) => times_upto(e, parts@.len(), a),
+            Says::Chain(first, rest) => times(*first, a) + times_upto(e, rest@.len(), a),
+            Says::Compare(_, left, right) => times(*left, a) + times(*right, a),
+            Says::Minus(x) => times(*x, a),
+            Says::Cast(x, _) => times(*x, a),
+            Says::Not(x) => times(*x, a),
+            Says::IsNull(x, _) => times(*x, a),
+            _ => 0,
+        }
+    }
+}
+
+/// The same of its first `n` parts.
+pub(crate) open spec fn times_upto(e: Expr, n: nat, a: Expr) -> nat
+    decreases e, 0nat, n,
+{
+    if n == 0 {
+        0
+    } else {
+        let before = times_upto(e, (n - 1) as nat, a);
+        match e.says {
+            Says::Call(c) => if n <= c.args@.len() {
+                before + times(c.args@[n - 1], a)
+            } else {
+                before
+            },
+            Says::All(parts) => if n <= parts@.len() {
+                before + times(parts@[n - 1], a)
+            } else {
+                before
+            },
+            Says::Any(parts) => if n <= parts@.len() {
+                before + times(parts@[n - 1], a)
+            } else {
+                before
+            },
+            Says::Chain(_, rest) => if n <= rest@.len() {
+                before + times(rest@[n - 1].1, a)
+            } else {
+                before
+            },
+            _ => before,
+        }
+    }
+}
+
+/// The same of the first `n` of some expressions.
+pub(crate) open spec fn times_all(of: Seq<Expr>, n: nat, a: Expr) -> nat
+    decreases n,
+{
+    if n == 0 {
+        0
+    } else {
+        times_all(of, (n - 1) as nat, a) + times(of[n - 1], a)
+    }
+}
+
+/// The same of the parts of a chain after the first.
+pub(crate) open spec fn times_rest(of: Seq<(Sign, Expr)>, n: nat, a: Expr) -> nat
+    decreases n,
+{
+    if n == 0 {
+        0
+    } else {
+        times_rest(of, (n - 1) as nat, a) + times(of[n - 1].1, a)
+    }
+}
+
+/// The parts of an expression, counted from the list that they are.
+pub(crate) proof fn lemma_times_parts(e: Expr, of: Seq<Expr>, n: nat, a: Expr)
+    requires
+        n <= of.len(),
+        match e.says {
+            Says::Call(c) => c.args@ == of,
+            Says::All(parts) => parts@ == of,
+            Says::Any(parts) => parts@ == of,
+            _ => false,
+        },
+    ensures
+        times_upto(e, n, a) == times_all(of, n, a),
+    decreases n,
+{
+    if n > 0 {
+        lemma_times_parts(e, of, (n - 1) as nat, a);
+    }
+}
+
+/// The same of a chain.
+pub(crate) proof fn lemma_times_chain(e: Expr, of: Seq<(Sign, Expr)>, n: nat, a: Expr)
+    requires
+        n <= of.len(),
+        e.says matches Says::Chain(_, rest) && rest@ == of,
+    ensures
+        times_upto(e, n, a) == times_rest(of, n, a),
+    decreases n,
+{
+    if n > 0 {
+        lemma_times_chain(e, of, (n - 1) as nat, a);
     }
 }
 

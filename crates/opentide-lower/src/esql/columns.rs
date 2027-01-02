@@ -40,7 +40,7 @@ use super::others::{places_of_clauses, places_of_patterns};
 use super::plan_is_at;
 #[cfg(verus_keep_ghost)]
 use super::renamed_proof::{
-    all_there, goes_or_stays, is_renamed, lemma_gives_rename, rename_step, renamed_from,
+    all_there, goes_or_stays, is_renamed, lemma_gives_rename, now_names, rename_step, renamed_from,
     renames_say,
 };
 #[cfg(verus_keep_ghost)]
@@ -2005,17 +2005,6 @@ pub(super) open spec fn kept_pinned(
             || cols.clock && name == "@timestamp"@) && matched_by(of, name))
 }
 
-/// The names that the clauses of a `RENAME` set, and that no later one takes away.
-pub(super) open spec fn now_names(of: Seq<(Text, Text)>) -> Set<Text>
-    decreases of.len(),
-{
-    if of.len() == 0 {
-        Set::empty()
-    } else {
-        now_names(of.drop_last()).remove(of.last().0).insert(of.last().1)
-    }
-}
-
 /// The columns after a `RENAME`.
 pub(super) open spec fn renamed_pinned(
     of: Seq<(Text, Text)>,
@@ -3210,6 +3199,7 @@ proof fn lemma_moved_say(
 )
     requires
         moving(of, cols, now, drop, held),
+        names_now(now).to_set() =~= now_names(of),
         sets_say(set, moves),
         moves == Seq::new(now.len(), |k: int| (doubled(now[k].0@), now[k].1.stored@)),
         known_set(now, held.known, after.known),
@@ -3252,6 +3242,7 @@ proof fn lemma_moved_say(
             }
         }
         assert(texts_in(last).contains(s) <==> texts_in(drop).contains(s) && !sets_name(set, s));
+        assert(names_now(now).to_set().contains(name) == names_now(now).contains(name));
         if names_now(now).contains(name) {
             let k = names_now(now).index_of(name);
             assert(comes_from(of, cols, now[k]));

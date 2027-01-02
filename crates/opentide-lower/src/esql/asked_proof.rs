@@ -566,6 +566,12 @@ proof fn lemma_filled_apart(cols: Columns, names: Seq<Text>)
         apart(filled_columns(cols, names)),
 {
     let after = filled_columns(cols, names);
+    assert forall|name: Text| #[trigger] known_to(with_unknown(cols, names), name) implies known_to(
+        after,
+        name,
+    ) by {
+        lemma_filled_columns(cols, names, name);
+    }
     assert forall|name: Text| #[trigger] known_to(after, name) implies super::fits::named_type(
         with_unknown(cols, names),
         name,

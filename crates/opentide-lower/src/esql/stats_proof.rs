@@ -3342,6 +3342,16 @@ pub(super) proof fn lemma_stats_table(
         let vs = lemma_group_is(t, cols, of, rows, w, p, at, group, out[g]);
         assert(group_values(t, cols, rows, of.by@, of.gives@, group, vs));
     }
+    assert forall|g: int| 0 <= g < groups.len() implies {
+        &&& (#[trigger] out[g]).behind == behind(those(rows, groups[g].rows))
+        &&& groups[g].values.len() == of.by@.len()
+        &&& group_values(t, cols, rows, of.by@, of.gives@, groups[g], gives_of[g])
+        &&& bared(out[g].row) == row_said(t, of, keys_written(groups[g].values), gives_of[g])
+        &&& tidy_row(stats_cols(t, cols, of), out[g].row)
+        &&& in_order(out[g].row)
+    } by {
+        let _ = out[g];
+    }
     lemma_table_said(t, cols, of, rows, groups, out, gives_of, series);
     assert(singles(t, stats_cols(t, cols, of), out)) by {
         assert forall|k: int| 0 <= k < out.len() implies singles_hold(

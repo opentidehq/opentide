@@ -1,7 +1,6 @@
 //! What an `INLINE STATS` of which no key is a list gives: the statement that
-//! [`Lower::inline_window`](super::expr::Lower::inline_window) owes, and what it asks. Not proved
-//! yet: `one_window`, which it calls, is trusted with it, and nothing proved calls either. The
-//! lemmas here are its parts.
+//! [`Lower::inline_window`](super::expr::Lower::inline_window) owes, and what it asks. The
+//! lemmas here are its parts; those of one row and of a table are in `windowed_proof`.
 //!
 //! Only ghost code: a normal build has none of it.
 //!
@@ -20,7 +19,7 @@ use vstd::prelude::*;
 
 use super::columns_proof::{
     apart, flat, flat_row, known_to, lemma_doubled_one, lemma_over_flat, lemma_sort_own,
-    lemma_stored_kinds, lemma_unmarked_names, tidy, tidy_row, unmarked,
+    lemma_stored_kinds, lemma_unmarked_names, marked, tidy, tidy_row, unmarked,
 };
 use super::evaluated_proof::plain;
 use super::expr::Lower;
@@ -165,12 +164,26 @@ pub(super) open spec fn no_aggregates(row: Record) -> bool {
     forall|s: Text| "$agg."@.is_prefix_of(s) ==> #[trigger] value_at(row, s) is Missing
 }
 
+/// A tidy row has none.
+pub(super) proof fn lemma_no_aggregates(cols: Columns, row: Record)
+    requires
+        tidy_row(cols, row),
+    ensures
+        no_aggregates(row),
+{
+    assert forall|s: Text| "$agg."@.is_prefix_of(s) implies #[trigger] value_at(
+        row,
+        s,
+    ) is Missing by {
+        assert(marked(s));
+    }
+}
+
 /// What is asked of the rows of a table before the `window`: each is what every row is, with
 /// aggregates beside it a key is worth the same, and without the keys of a `SORT`, in any
 /// order, they are what a `STATS` asks for.
 pub(super) open spec fn window_rows_ok(t: Told, cols: Columns, of: Stats, rows: Table) -> bool {
     &&& plain_rows(rows)
-    &&& forall|i: int| 0 <= i < rows.len() ==> no_aggregates((#[trigger] rows[i]).row)
     &&& forall|i: int| 0 <= i < rows.len() ==> keys_beside(t, cols, of, (#[trigger] rows[i]).row)
     &&& forall|p: Seq<int>|
         is_order(p, rows.len()) ==> rows_ok(t, cols, of, #[trigger] in_turn(rows, p))
@@ -905,10 +918,7 @@ pub(super) proof fn lemma_window_tidy(
     }
     assert(unmarked(mapped)) by {
         lemma_unmarked_names();
-        assert forall|c: Text| "$lookup."@.is_prefix_of(c) implies #[trigger] value_at(
-            mapped,
-            c,
-        ) is Missing by {
+        assert forall|c: Text| marked(c) implies #[trigger] value_at(mapped, c) is Missing by {
             assert(value_at(r, c) is Missing);
         }
     }

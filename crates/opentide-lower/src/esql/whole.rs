@@ -64,9 +64,9 @@ use super::chained_proof::{lemma_some_order, stood};
 #[cfg(verus_keep_ghost)]
 use super::columns::carries;
 #[cfg(verus_keep_ghost)]
-use super::columns::stages_clauses;
+use super::columns::says_all;
 #[cfg(verus_keep_ghost)]
-use super::columns::{now_names, says_all};
+use super::columns::stages_clauses;
 #[cfg(verus_keep_ghost)]
 use super::columns_proof::named_turns;
 #[cfg(verus_keep_ghost)]
@@ -108,6 +108,8 @@ use super::looked::{is_one_name, names_of};
 use super::meaning::kept;
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Columns, column_name};
+#[cfg(verus_keep_ghost)]
+use super::renamed_proof::now_names;
 #[cfg(verus_keep_ghost)]
 use super::renamed_proof::rename_step;
 #[cfg(verus_keep_ghost)]
@@ -1300,7 +1302,9 @@ pub(super) open spec fn told_order(t: Told, of: Pipeline) -> bool {
 /// They are, for what was lowered step by step (`been`): `all_ready`, what each command asks of
 /// the plan before it; `is_for`, that `t` is told of this text and that the events are as the
 /// source reads them; and `is_read`, that the run is one of this module. A query with a `SET` is
-/// asked of the engine as a whole, and nothing is said of it here.
+/// asked of the engine as a whole, and nothing is said of it here. What is found is how the
+/// query was lowered ([`answers`]), which pins it: another `been`, for which nothing is ready,
+/// would be no answer.
 pub(super) proof fn lemma_query_meant(
     m: means::Module,
     source: Text,
@@ -1315,6 +1319,15 @@ pub(super) proof fn lemma_query_meant(
         is_ordered(of.main),
     ensures
         m.plans.contains_key("main"@),
+        answers(
+            d.first,
+            of.main,
+            last_cut(context, of.is_limited, super::stages::series_stats(of.main.steps@)) as int,
+            found.0,
+            found.1,
+            d.now,
+            d.rows,
+        ),
         forall|t: Told, w: World, at: Scope|
             #![trigger is_read(How { t, named: d.now.s.named() }, w), table(w, m.plans["main"@], at)]
             all_ready(t, 1, of.main.steps@, found.0, of.main.steps@.len()) && is_for(
@@ -1398,6 +1411,17 @@ pub(super) proof fn lemma_forked_query_meant(
         one_fork(of.main.steps@, k as int),
     ensures
         m.plans.contains_key("main"@),
+        answers_forked(
+            d.first,
+            of.main,
+            last_cut(context, of.is_limited, super::stages::series_stats(of.main.steps@)) as int,
+            k,
+            found.0,
+            found.1,
+            found.2,
+            d.now,
+            d.rows,
+        ),
         forall|t: Told, w: World, at: Scope|
             #![trigger is_read(How { t, named: d.now.s.named() }, w), table(w, m.plans["main"@], at)]
             all_ready(t, k + 1, of.main.steps@, found.1, of.main.steps@.len()) && is_for(

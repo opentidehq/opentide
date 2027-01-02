@@ -23,9 +23,9 @@ use super::super::expr::Lower;
 use super::super::fits::{cols_of, column_in, said_single, singles_hold};
 use super::super::inline_proof::{
     agg_names, beside_row, covers_window, fields_told, inline_step, key_beside, keys_beside,
-    lemma_window_apart, lemma_window_group, lemma_window_reads, lemma_window_table,
-    lemma_window_terms, lemma_window_turned, said_well, stats_minds_no_sort, window_ready,
-    window_rows_ok,
+    lemma_no_aggregates, lemma_window_apart, lemma_window_group, lemma_window_reads,
+    lemma_window_table, lemma_window_terms, lemma_window_turned, said_well, stats_minds_no_sort,
+    window_ready, window_rows_ok,
 };
 use super::super::meaning::{Columns, read, stored};
 use super::super::sorted_proof::{Turns, in_turn, sort_column, turn_values, turned};
@@ -524,6 +524,7 @@ proof fn lemma_given(
     hide(singles_hold);
     let (t, cols) = (h.t, cols_of(before.env));
     let row = rows[i].row;
+    lemma_no_aggregates(cols, row);
     assert(singles_hold(asked(t, cols, rows[i].row)));
     assert(stats_row_ok(t, cols, of, rows, rows[i].row));
     assert forall|b: int| #![trigger of.by@[b]] 0 <= b < of.by@.len() implies picks.contains(b)

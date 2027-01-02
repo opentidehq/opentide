@@ -90,7 +90,7 @@ use super::chained_proof::{
     tidy_flow,
 };
 #[cfg(verus_keep_ghost)]
-use super::columns::{carries, kept_pinned, now_names, renamed_pinned, says_all, stages_clauses};
+use super::columns::{carries, kept_pinned, renamed_pinned, says_all, stages_clauses};
 #[cfg(verus_keep_ghost)]
 use super::columns_proof::{named_turns, project_step, standing, texts_in, tidy};
 #[cfg(verus_keep_ghost)]
@@ -159,8 +159,8 @@ use super::stats_named;
 use super::stats_named::inline::{inline_lowered, knows_lists};
 #[cfg(verus_keep_ghost)]
 use super::stats_over_proof::{
-    alike_cols, covers_over, covers_split, over_ready, over_step, singles_bounded, split_so,
-    widened,
+    alike_cols, apart_values, covers_over, covers_split, over_ready, over_step, singles_bounded,
+    split_so, widened,
 };
 #[cfg(verus_keep_ghost)]
 use super::stats_proof::{stats_cols, stats_ready, stats_step};
@@ -1577,13 +1577,8 @@ proof fn lemma_over_fewer(
 {
     assert forall|wide: Stats, inner: Stats, after: Seq<Field>, places: Seq<int>|
         #![trigger widened(h.t.text, of, wide), split_so(h.t.text, wide, inner, after, places)]
-        widened(h.t.text, of, wide) && split_so(
-            h.t.text,
-            wide,
-            inner,
-            after,
-            places,
-        ) implies covers_split(j, h, cols, inner, after, less) by {
+        widened(h.t.text, of, wide) && split_so(h.t.text, wide, inner, after, places)
+            && apart_values(inner.gives@) implies covers_split(j, h, cols, inner, after, less) by {
         assert(covers_split(j, h, cols, inner, after, may));
         let step = stats_step(h.t, inner);
         assert forall|mid: Flow| #[trigger] then(less, step)(mid) implies then(may, step)(mid) by {

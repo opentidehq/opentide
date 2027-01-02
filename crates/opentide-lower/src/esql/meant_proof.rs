@@ -69,12 +69,13 @@ verus! {
 /// each column that `got` knows reads the same and is of the same type; one that it does not
 /// know is not there.
 ///
-/// It gives up where a column is stored, which columns there are beside those that `got` knows,
-/// and, of a column that holds no list, that this is known.
+/// It gives up where a column is stored and, of a column that holds no list, that this is known.
+/// Each column of `meant` is one that `got` knows, so a command may not forget one.
 pub(super) open spec fn looks_like(meant: Flow, got: Flow) -> bool {
     &&& forall|name: Text| #[trigger]
         known_to(got.cols, name) ==> named_type(meant.cols, name) == named_type(got.cols, name) && (
         said_single(got.cols, name) ==> said_single(meant.cols, name))
+    &&& forall|name: Text| #[trigger] known_to(meant.cols, name) ==> known_to(got.cols, name)
     &&& meant.series == got.series
     &&& meant.rows.len() == got.rows.len()
     &&& forall|i: int|
@@ -108,7 +109,7 @@ pub(super) open spec fn inlined_like(meant: Flow, got: Flow) -> bool {
 /// Whether `got` may come of command `i` where `stages` says `meant`: the one place that says
 /// what the theorem of a whole query gives up of each command.
 ///
-/// - `WHERE`, `SORT`, `LIMIT` and `SAMPLE`: nothing.
+/// - `WHERE`, `SORT`, `LIMIT`, `DEDUP` and `SAMPLE`: nothing.
 /// - `FROM`, `KEEP`, `DROP`, `RENAME`, `MV_EXPAND`, `DISSECT` and `ENRICH`: [`looks_like`].
 /// - `STATS`: the order of its groups ([`grouped_like`]).
 /// - `INLINE STATS`: where in the row a column stands ([`inlined_like`]).

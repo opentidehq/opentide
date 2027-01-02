@@ -21,8 +21,8 @@ use super::chained_proof::{lemma_order_all, lemma_some_order};
 use super::columns::carries;
 use super::columns_proof::{
     apart, flat, flat_row, is_remade, lemma_flat_reads, lemma_mark_begins, lemma_over_flat,
-    lemma_sort_own, lemma_stored_kinds, no_other, remade_tuple, remakes, texts_in, tidy, tidy_row,
-    unmarked,
+    lemma_sort_own, lemma_stored_kinds, marked, no_other, remade_tuple, remakes, texts_in, tidy,
+    tidy_row, unmarked,
 };
 use super::evaluated_proof::{lemma_gives_more, lemma_map_names, lemma_stays, plain};
 use super::expr::Lower;
@@ -719,10 +719,7 @@ proof fn lemma_row_keyed(
         assert(set[k].0 == names[k]);
     }
     assert(unmarked(out)) by {
-        assert forall|c: Text| "$lookup."@.is_prefix_of(c) implies #[trigger] value_at(
-            out,
-            c,
-        ) is Missing by {
+        assert forall|c: Text| marked(c) implies #[trigger] value_at(out, c) is Missing by {
             lemma_mark_begins(c);
             reveal_strlit("$sort.");
             assert(!sort_column(c)) by {

@@ -19,8 +19,8 @@ use vstd::prelude::*;
 
 use super::chained_proof::{lemma_tidy_given, tidy_flow};
 use super::columns_proof::{
-    flat_row, known_to, lemma_doubled_one, lemma_flat_reads, lemma_unmarked_names, tidy, tidy_row,
-    unmarked,
+    flat_row, known_to, lemma_doubled_one, lemma_flat_reads, lemma_unmarked_names, marked, tidy,
+    tidy_row, unmarked,
 };
 use super::evaluated_proof::{
     chained, cols_at, eval_static, field_cols, field_row, field_static, named_by, rows_at,
@@ -32,17 +32,17 @@ use super::meaning::{
 };
 use super::staged::{How, gives, gives_so, is_read, then};
 use super::stages::{
-    Flow, Told, asked, call_is, empties, field_is, given_columns, group_values, has_aggregate,
-    is_aggregate_call, key_written, keyed_row, may_empty, maybe_over_constant, over_constant,
-    over_single, over_type, over_value, put, put_all, stats_command, stats_groups, title, titles,
-    within as part_of,
+    Flow, Told, all_titled, asked, call_is, empties, field_is, given_columns, group_values,
+    has_aggregate, is_aggregate_call, key_written, keyed_row, may_empty, maybe_over_constant,
+    over_constant, over_single, over_type, over_value, put, put_all, stats_command, stats_groups,
+    title, titles, within as part_of,
 };
 use super::stats_proof::tidied::{lemma_named_apart, lemma_stats_apart, named_apart};
 use super::stats_proof::{
-    agg_proved, alike_rows, bared, call_in, is_key, names_differ, names_once, rendered, stats_cols,
-    stats_ready, stats_step,
+    agg_proved, alike_rows, bared, call_in, field_ready, is_key, key_ready, names_differ,
+    names_once, rendered, stats_cols, stats_ready, stats_step,
 };
-use super::stats_whole::{covers_stats, quiet_keys};
+use super::stats_whole::{covers_stats, own_column, quiet_keys, scan_finds};
 use super::value::{Ty, doubled};
 use crate::made::says_plan;
 
@@ -51,6 +51,7 @@ pub(super) mod spine;
 
 use spine::{
     Leaf, has_spine, is_worth, lemma_leaf_more, lemma_spine, lemma_spine_parts, spine_ok, spined,
+    times,
 };
 
 verus! {
@@ -97,6 +98,7 @@ pub(super) open spec fn field_split(
     helpers: Seq<Field>,
 ) -> bool {
     &&& named(text, f) is Some && named(text, then) == named(text, f)
+    &&& then.only is None && !then.is_filter
     &&& spined(f.value, then.value, leaf_at(text, seq![alone] + helpers, Seq::empty(), 0))
 }
 
@@ -128,6 +130,7 @@ pub(super) open spec fn split_upto(
             &&& named(text, #[trigger] alone[i]) == named(text, of[i])
             &&& alone[i].only == of[i].only && alone[i].is_filter == of[i].is_filter
             &&& alone[i].value == of[i].value || places.contains(i)
+            &&& is_aggregate_call(alone[i].value) && part_of(alone[i].value, of[i].value)
         }
 }
 
@@ -154,14 +157,23 @@ pub(super) open spec fn split_so(
             of.gives@[places[k]].value,
             after[k].value,
             leaf_at(text, inner.gives@, places, places[k]),
-        )
+        ) && after[k].only is None && !after[k].is_filter
     &&& forall|i: int|
         0 <= i < of.gives@.len() ==> {
             &&& named(text, #[trigger] inner.gives@[i]) == named(text, of.gives@[i])
             &&& inner.gives@[i].only == of.gives@[i].only && inner.gives@[i].is_filter
                 == of.gives@[i].is_filter
             &&& inner.gives@[i].value == of.gives@[i].value || places.contains(i)
+            &&& is_aggregate_call(inner.gives@[i].value) && part_of(
+                inner.gives@[i].value,
+                of.gives@[i].value,
+            )
         }
+}
+
+/// Whether a field holds an aggregate of another, over the same rows.
+pub(super) open spec fn is_from(one: Field, f: Field) -> bool {
+    part_of(one.value, f.value) && one.only == f.only && one.is_filter == f.is_filter
 }
 
 /// Whether a field is one that the lowering adds to a `STATS`, for an aggregate that stands
@@ -169,7 +181,7 @@ pub(super) open spec fn split_so(
 pub(super) open spec fn is_helper(text: Text, of: Stats, gives: Seq<Field>, j: int) -> bool {
     let n = of.gives@.len() as int;
     &&& gives[j].name is Name && is_aggregate_call(gives[j].value)
-    &&& exists|p: int| 0 <= p < n && part_of(gives[j].value, (#[trigger] of.gives@[p]).value)
+    &&& exists|p: int| 0 <= p < n && is_from(gives[j], #[trigger] of.gives@[p])
     &&& forall|i: int| 0 <= i < n ==> named(text, #[trigger] of.gives@[i]) != named(text, gives[j])
     &&& forall|k: int|
         0 <= k < of.by@.len() ==> named(text, #[trigger] of.by@[k]) != named(text, gives[j])
@@ -210,6 +222,7 @@ pub(super) proof fn lemma_split_more(
         named(text, alone[n]) == named(text, of[n]),
         alone[n].only == of[n].only,
         alone[n].is_filter == of[n].is_filter,
+        is_aggregate_call(alone[n].value) && part_of(alone[n].value, of[n].value),
         after == computed && places == at && alone[n].value == of[n].value || after.len()
             == computed.len() + 1 && after.drop_last() == computed && places == at.push(n)
             && field_split(text, of[n], alone[n], after.last(), helpers),
@@ -246,6 +259,7 @@ pub(super) proof fn lemma_split_more(
         &&& named(text, #[trigger] alone[i]) == named(text, of[i])
         &&& alone[i].only == of[i].only && alone[i].is_filter == of[i].is_filter
         &&& alone[i].value == of[i].value || places.contains(i)
+        &&& is_aggregate_call(alone[i].value) && part_of(alone[i].value, of[i].value)
     } by {
         if i < n {
             assert(held[i] == alone[i]);
@@ -276,6 +290,7 @@ pub(super) proof fn lemma_split_all(
         wide.by@ == of.by@ && inner.by@ == of.by@,
         wide.gives@ == of.gives@ + helpers,
         inner.gives@ == alone + helpers,
+        forall|j: int| 0 <= j < helpers.len() ==> is_aggregate_call((#[trigger] helpers[j]).value),
     ensures
         split_so(text, wide, inner, after, places),
 {
@@ -288,7 +303,7 @@ pub(super) proof fn lemma_split_all(
         wide.gives@[places[k]].value,
         after[k].value,
         leaf_at(text, inner.gives@, places, places[k]),
-    ) by {
+    ) && after[k].only is None && !after[k].is_filter by {
         let p = places[k];
         assert(field_split(text, of.gives@[p], alone[p], after[k], helpers));
         let few = seq![alone[p]] + helpers;
@@ -312,9 +327,17 @@ pub(super) proof fn lemma_split_all(
         &&& inner.gives@[i].only == wide.gives@[i].only && inner.gives@[i].is_filter
             == wide.gives@[i].is_filter
         &&& inner.gives@[i].value == wide.gives@[i].value || places.contains(i)
+        &&& is_aggregate_call(inner.gives@[i].value) && part_of(
+            inner.gives@[i].value,
+            wide.gives@[i].value,
+        )
     } by {
         if i < n {
             assert(inner.gives@[i] == alone[i]);
+            assert(wide.gives@[i] == of.gives@[i]);
+        } else {
+            assert(inner.gives@[i] == helpers[i - n] && wide.gives@[i] == helpers[i - n]);
+            assert(part_of(helpers[i - n].value, helpers[i - n].value));
         }
     }
 }
@@ -325,8 +348,119 @@ pub(super) open spec fn told_of(text: Text) -> Told {
 }
 
 // What is proved -------------------------------------------------------------------
+/// How many of the aggregates in the first `n` fields are this one, which holds the place where
+/// it stands.
+pub(super) open spec fn times_fields(of: Seq<Field>, n: nat, a: Expr) -> nat
+    decreases n,
+{
+    if n == 0 {
+        0
+    } else {
+        times_fields(of, (n - 1) as nat, a) + times(of[n - 1].value, a)
+    }
+}
+
+/// Whether no aggregate stands twice in a `STATS`, its place in the text included.
+pub(super) open spec fn each_once(of: Stats) -> bool {
+    forall|a: Expr| #[trigger] times_fields(of.gives@, of.gives@.len(), a) <= 1
+}
+
+/// How many of some fields are this aggregate alone.
+pub(super) open spec fn held_by(of: Seq<Field>, a: Expr) -> nat
+    decreases of.len(),
+{
+    if of.len() == 0 {
+        0
+    } else {
+        held_by(of.drop_last(), a) + if of.last().value == a {
+            1nat
+        } else {
+            0nat
+        }
+    }
+}
+
+/// One field more.
+pub(super) proof fn lemma_held_push(of: Seq<Field>, f: Field, a: Expr)
+    ensures
+        held_by(of.push(f), a) == held_by(of, a) + if f.value == a {
+            1nat
+        } else {
+            0nat
+        },
+{
+    assert(of.push(f).drop_last() =~= of);
+}
+
+/// Two lists of fields.
+pub(super) proof fn lemma_held_both(of: Seq<Field>, more: Seq<Field>, a: Expr)
+    ensures
+        held_by(of + more, a) == held_by(of, a) + held_by(more, a),
+    decreases more.len(),
+{
+    if more.len() == 0 {
+        assert(of + more =~= of);
+    } else {
+        lemma_held_both(of, more.drop_last(), a);
+        assert((of + more).drop_last() =~= of + more.drop_last());
+        assert((of + more).last() == more.last());
+    }
+}
+
+/// A field counts.
+proof fn lemma_held_at(of: Seq<Field>, i: int)
+    requires
+        0 <= i < of.len(),
+    ensures
+        held_by(of, of[i].value) >= 1,
+    decreases of.len(),
+{
+    if i < of.len() - 1 {
+        lemma_held_at(of.drop_last(), i);
+        assert(of.drop_last()[i] == of[i]);
+    }
+}
+
+/// Where none is held twice, no two are one.
+pub(super) proof fn lemma_held_apart(of: Seq<Field>)
+    requires
+        forall|a: Expr| #[trigger] held_by(of, a) <= 1,
+    ensures
+        apart_values(of),
+{
+    assert forall|i: int, j: int| 0 <= i < j < of.len() implies (#[trigger] of[i]).value != (
+    #[trigger] of[j]).value by {
+        if of[i].value == of[j].value {
+            let a = of[i].value;
+            let first = of.take(j + 1);
+            assert(first.drop_last()[i] == of[i]);
+            lemma_held_at(first.drop_last(), i);
+            assert(first.last() == of[j]);
+            assert(held_by(first, a) >= 2);
+            assert(of =~= first + of.skip(j + 1));
+            lemma_held_both(first, of.skip(j + 1), a);
+            assert(held_by(of, a) <= 1);
+        }
+    }
+}
+
+/// What the proof asks of each aggregate of the fields, whatever the column is named that it is
+/// given: what it asks of a field that is that aggregate alone.
+pub(super) open spec fn parts_ready(t: Told, cols: Columns, of: Stats) -> bool {
+    forall|i: int, one: Field|
+        0 <= i < of.gives@.len() && is_aggregate_call(one.value) && #[trigger] is_from(
+            one,
+            #[trigger] of.gives@[i],
+        ) ==> field_ready(t, cols, of, one) && forall|k: int|
+            0 <= k < of.by@.len() ==> own_column(t, cols, #[trigger] of.by@[k]) || !scan_finds(
+                one,
+                title(t, of.by@[k])->Some_0,
+            )
+}
+
 /// The `STATS` that are proved to be an aggregate for each field and then an `EVAL`: each field
-/// has a spine, and the aggregates alone are a `STATS` that is proved.
+/// has a spine, and each aggregate is one that is proved. Nothing here speaks of how the fields
+/// are split.
 pub(super) open spec fn over_ready(t: Told, cols: Columns, of: Stats) -> bool {
     &&& exists|i: int|
         0 <= i < of.gives@.len() && !is_aggregate_call((#[trigger] of.gives@[i]).value)
@@ -336,13 +470,215 @@ pub(super) open spec fn over_ready(t: Told, cols: Columns, of: Stats) -> bool {
             &&& has_spine(of.gives@[i].value)
             &&& spine_ok(t, super::stats_proof::rows_cols(t, cols, of), of.by@, of.gives@[i].value)
         }
-    &&& forall|wide: Stats, inner: Stats, after: Seq<Field>, places: Seq<int>|
-        #![trigger widened(t.text, of, wide), split_so(t.text, wide, inner, after, places)]
-        widened(t.text, of, wide) && split_so(t.text, wide, inner, after, places) ==> stats_ready(
-            t,
-            cols,
-            inner,
-        ) && quiet_keys(t, cols, inner) && apart_values(inner.gives@)
+    &&& all_titled(t, of.by@)
+    &&& names_once(t, of.by@) && names_once(t, of.gives@) && names_differ(t, of.by@, of.gives@)
+    &&& forall|k: int| 0 <= k < of.by@.len() ==> key_ready(t, cols, #[trigger] of.by@[k])
+    &&& parts_ready(t, cols, of)
+    &&& each_once(of)
+}
+
+/// What is asked can hold: it does of `STATS r = -COUNT(*)`, of any table.
+proof fn lemma_over_speaks(t: Told, cols: Columns, of: Stats, x: Expr)
+    requires
+        of.by@.len() == 0,
+        of.gives@.len() == 1,
+        title(t, of.gives@[0]) is Some,
+        of.gives@[0].only is None,
+        of.gives@[0].value.says matches Says::Minus(y) && *y == x,
+        is_aggregate_call(x),
+        x.says matches Says::Call(c) && super::stats_proof::counts_rows(c),
+    ensures
+        over_ready(t, cols, of),
+{
+    let e = of.gives@[0].value;
+    reveal_with_fuel(has_spine, 3);
+    reveal_with_fuel(spine_ok, 3);
+    reveal_with_fuel(times, 3);
+    reveal_with_fuel(times_fields, 3);
+    assert(has_spine(e));
+    assert(spine_ok(t, super::stats_proof::rows_cols(t, cols, of), of.by@, e));
+    assert(each_once(of));
+    reveal_with_fuel(part_of, 3);
+    assert forall|i: int, one: Field|
+        0 <= i < of.gives@.len() && is_aggregate_call(one.value) && #[trigger] is_from(
+            one,
+            #[trigger] of.gives@[i],
+        ) implies field_ready(t, cols, of, one) by {
+        assert(part_of(one.value, e));
+        assert(one.value == x);
+    }
+    assert(parts_ready(t, cols, of));
+    assert(!is_aggregate_call(of.gives@[0].value));
+}
+
+/// Whichever way the fields are split, the aggregates alone are a `STATS` that is proved.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_parts_alone(
+    t: Told,
+    cols: Columns,
+    of: Stats,
+    wide: Stats,
+    inner: Stats,
+    after: Seq<Field>,
+    places: Seq<int>,
+)
+    requires
+        over_ready(t, cols, of),
+        widened(t.text, of, wide),
+        split_so(t.text, wide, inner, after, places),
+    ensures
+        stats_ready(t, cols, inner),
+        quiet_keys(t, cols, inner),
+{
+    hide(spined);
+    hide(spine_ok);
+    hide(has_spine);
+    hide(each_once);
+    hide(field_ready);
+    hide(key_ready);
+    hide(part_of);
+    reveal(split_so);
+    let n = of.gives@.len() as int;
+    assert(forall|f: Field| #[trigger] title(t, f) == named(t.text, f));
+    // Each holds an aggregate of a field of the query.
+    assert forall|j: int| 0 <= j < inner.gives@.len() implies field_ready(
+        t,
+        cols,
+        inner,
+        #[trigger] inner.gives@[j],
+    ) && title(t, inner.gives@[j]) == title(t, wide.gives@[j]) && title(t, inner.gives@[j]) is Some
+        && forall|k: int|
+        0 <= k < of.by@.len() ==> own_column(t, cols, #[trigger] of.by@[k]) || !scan_finds(
+            inner.gives@[j],
+            title(t, of.by@[k])->Some_0,
+        ) by {
+        let one = inner.gives@[j];
+        assert(named(t.text, one) == named(t.text, wide.gives@[j]));
+        let i = if j < n {
+            assert(wide.gives@[j] == of.gives@[j]);
+            j
+        } else {
+            assert(is_helper(t.text, of, wide.gives@, j));
+            let p = choose|p: int| 0 <= p < n && is_from(wide.gives@[j], #[trigger] of.gives@[p]);
+            lemma_part_part(one.value, wide.gives@[j].value, of.gives@[p].value);
+            p
+        };
+        assert(is_from(one, of.gives@[i]));
+        lemma_ready_same(t, cols, of, inner, one);
+    }
+    assert(all_titled(t, inner.gives@) && all_titled(t, inner.by@));
+    assert forall|a: int, b: int| 0 <= a < b < inner.gives@.len() implies title(
+        t,
+        #[trigger] inner.gives@[a],
+    ) != title(t, #[trigger] inner.gives@[b]) by {
+        assert(title(t, inner.gives@[a]) == title(t, wide.gives@[a]));
+        assert(title(t, inner.gives@[b]) == title(t, wide.gives@[b]));
+        if b >= n {
+            assert(is_helper(t.text, of, wide.gives@, b));
+            if a < n {
+                assert(wide.gives@[a] == of.gives@[a]);
+            }
+        } else {
+            assert(wide.gives@[a] == of.gives@[a] && wide.gives@[b] == of.gives@[b]);
+        }
+    }
+    assert forall|k: int, j: int|
+        0 <= k < inner.by@.len() && 0 <= j < inner.gives@.len() implies title(
+        t,
+        #[trigger] inner.by@[k],
+    ) != title(t, #[trigger] inner.gives@[j]) by {
+        assert(title(t, inner.gives@[j]) == title(t, wide.gives@[j]));
+        if j >= n {
+            assert(is_helper(t.text, of, wide.gives@, j));
+        } else {
+            assert(wide.gives@[j] == of.gives@[j]);
+        }
+    }
+}
+
+/// A part of a part is one of the whole.
+proof fn lemma_part_part(a: Expr, b: Expr, e: Expr)
+    requires
+        part_of(a, b),
+        part_of(b, e),
+    ensures
+        part_of(a, e),
+    decreases e,
+{
+    if b != e {
+        match e.says {
+            Says::Call(c) => {
+                let i = choose|i: int| 0 <= i < c.args@.len() && part_of(b, #[trigger] c.args@[i]);
+                lemma_part_part(a, b, c.args@[i]);
+            },
+            Says::All(parts) => {
+                let i = choose|i: int| 0 <= i < parts@.len() && part_of(b, #[trigger] parts@[i]);
+                lemma_part_part(a, b, parts@[i]);
+            },
+            Says::Any(parts) => {
+                let i = choose|i: int| 0 <= i < parts@.len() && part_of(b, #[trigger] parts@[i]);
+                lemma_part_part(a, b, parts@[i]);
+            },
+            Says::Chain(first, rest) => {
+                if part_of(b, *first) {
+                    lemma_part_part(a, b, *first);
+                } else {
+                    let i = choose|i: int|
+                        0 <= i < rest@.len() && part_of(b, (#[trigger] rest@[i]).1);
+                    lemma_part_part(a, b, rest@[i].1);
+                }
+            },
+            Says::Compare(_, left, right) => {
+                if part_of(b, *left) {
+                    lemma_part_part(a, b, *left);
+                } else {
+                    lemma_part_part(a, b, *right);
+                }
+            },
+            Says::Minus(x) => lemma_part_part(a, b, *x),
+            Says::Cast(x, _) => lemma_part_part(a, b, *x),
+            Says::Not(x) => lemma_part_part(a, b, *x),
+            Says::IsNull(x, _) => lemma_part_part(a, b, *x),
+            Says::In(x, _, values) => {
+                if part_of(b, *x) {
+                    lemma_part_part(a, b, *x);
+                } else {
+                    let i = choose|i: int|
+                        0 <= i < values@.len() && part_of(b, #[trigger] values@[i]);
+                    lemma_part_part(a, b, values@[i]);
+                }
+            },
+            Says::List(items) => {
+                let i = choose|i: int|
+                    0 <= i < items@.len() && part_of(b, (#[trigger] items@[i]).1);
+                lemma_part_part(a, b, items@[i].1);
+            },
+            Says::InTuples(operands, _) => {
+                let i = choose|i: int|
+                    0 <= i < operands@.len() && part_of(b, #[trigger] operands@[i]);
+                lemma_part_part(a, b, operands@[i]);
+            },
+            Says::Like(like) => lemma_part_part(a, b, *like.of),
+            Says::Match(field, asked) => {
+                if part_of(b, *field) {
+                    lemma_part_part(a, b, *field);
+                } else {
+                    lemma_part_part(a, b, *asked);
+                }
+            },
+            _ => {},
+        }
+    }
+}
+
+/// What is asked of a field asks of its `STATS` the keys alone.
+proof fn lemma_ready_same(t: Told, cols: Columns, of: Stats, inner: Stats, one: Field)
+    requires
+        inner.by@ == of.by@,
+        field_ready(t, cols, of, one),
+    ensures
+        field_ready(t, cols, inner, one),
+{
 }
 
 /// Whether no two aggregates are one expression, which holds the place where it stands.
@@ -395,7 +731,7 @@ pub(super) open spec fn covers_over(
     forall|wide: Stats, inner: Stats, after: Seq<Field>, places: Seq<int>|
         #![trigger widened(h.t.text, of, wide), split_so(h.t.text, wide, inner, after, places)]
         widened(h.t.text, of, wide) && split_so(h.t.text, wide, inner, after, places)
-            ==> covers_split(j, h, cols, inner, after, may)
+            && apart_values(inner.gives@) ==> covers_split(j, h, cols, inner, after, may)
 }
 
 /// The same of one way to split them.
@@ -2895,7 +3231,7 @@ proof fn lemma_over_tidy(
         lemma_rows_after(t, mid.cols, after, flags, mid.rows, after.len(), i);
         assert(unmarked(end.rows[i].row)) by {
             lemma_unmarked_names();
-            assert forall|c: Text| "$lookup."@.is_prefix_of(c) implies #[trigger] value_at(
+            assert forall|c: Text| marked(c) implies #[trigger] value_at(
                 end.rows[i].row,
                 c,
             ) is Missing by {
@@ -3045,6 +3381,7 @@ pub(super) proof fn lemma_over_ready(
         widened(h.t.text, of, wide),
         split_so(h.t.text, wide, inner, after, places),
         over_ready(h.t, cols, of),
+        apart_values(inner.gives@),
         covers_over(j, h, cols, of, may),
     ensures
         wide_ready(h.t, cols, wide, inner),
@@ -3055,9 +3392,11 @@ pub(super) proof fn lemma_over_ready(
     hide(spined);
     hide(spine_ok);
     hide(stats_ready);
+    hide(parts_ready);
+    hide(each_once);
     let t = h.t;
     let kc = super::stats_proof::rows_cols(t, cols, of);
-    assert(stats_ready(t, cols, inner) && apart_values(inner.gives@));
+    lemma_parts_alone(t, cols, of, wide, inner, after, places);
     assert(super::stats_proof::rows_cols(t, cols, wide) == kc);
     assert forall|i: int| 0 <= i < wide.gives@.len() implies spine_ok(
         t,
