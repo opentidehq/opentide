@@ -1449,8 +1449,7 @@ pub(in crate::spl) open spec fn fillnull_command(
             // Without names, the columns that some row has a value in (Splunk 10.6.1, cases
             // "fillnull: a column that no row has a value in", "twice, a column that has …").
             let filled = listed.filter(
-                |name: Text|
-                    names@.len() > 0 || some_has(before.rows, place_of(before.cols, name)),
+                |name: Text| names@.len() > 0 || some_has(before.rows, place_of(before.cols, name)),
             );
             if (names@.len() > 0 || before.cols.closed) && all_fillable(before.cols, listed) {
                 &&& after.cols == texts_written(before.cols, listed, false)
@@ -2235,6 +2234,12 @@ pub open spec fn expanded(some: bool, place: Text, most: nat, row: Record) -> Se
     }
 }
 
+/// The rows `mvexpand` makes of all, one row's after another's.
+pub open spec fn all_expanded(rows: Seq<Record>, place: Text, most: nat) -> Seq<Record> {
+    let some = some_has(rows, place);
+    rows.map_values(|row: Record| expanded(some, place, most, row)).flatten()
+}
+
 /// What is known of a column after `mvexpand`: one value, and an empty text is no number.
 pub open spec fn expanded_column(was: Column) -> Column {
     Column {
@@ -2274,12 +2279,7 @@ pub(in crate::spl) open spec fn mvexpand_command(
             } else {
                 before.cols
             }
-            let some = some_has(before.rows, place);
-            &&& same_rows(
-                after.cols,
-                after.rows,
-                before.rows.map_values(|row: Record| expanded(some, place, most, row)).flatten(),
-            )
+            &&& same_rows(after.cols, after.rows, all_expanded(before.rows, place, most))
         },
         _ => boxed(before, after),
     }
