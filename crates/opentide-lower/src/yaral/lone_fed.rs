@@ -43,7 +43,10 @@ use super::meaning::stages::events::{Bound, Ctx as Pages, Picks, rows_of, source
 use super::meaning::stages::groups::{Span, keeps, nanos, spans_of, window_of};
 use super::meaning::stages::reads::from_of;
 use super::meaning::stages::reads::{match_by, variables};
-use super::members::options_of;
+use super::members::{member_of, options_of};
+use super::meaning::stages::events::{Member, asked_of};
+
+use super::row_keys::is_of;
 use super::ordinary::lemma_col_named;
 use super::ordinary::{
     Made as Lines, assigned_once, cols_of, fed_of, finds_inputs, is_choice, lemma_picked_choice,
@@ -1403,6 +1406,162 @@ pub(super) proof fn lemma_lone_fed(
     lemma_windows_given(ctx, asked, v, vars);
     assert(super::ruled::inputs_stored(lines, join.l, ctx, any_row(), join.chain, vars, feds));
     f
+}
+
+/// Each row above the window of the one input reads what `match` lists, and fits what is asked of
+/// its event.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_lone_fits(
+    f: Given,
+    of: Whole,
+    made: Made,
+    steps: Steps,
+    parts: Seq<Part>,
+    lines: Lines,
+    join: Joining,
+    ctx: Pages,
+    asked: Matched,
+    w: World,
+    at: Scope,
+    v: Text,
+)
+    requires
+        are_tied(of, made, ctx.query, steps, parts, lines, join),
+        made.window is Some,
+        lone_asked(ctx, asked, w, v, f.lie, join.l, made.window->0),
+        join.links.len() == 1,
+        super::ruled::is_fed_lone(f, ctx, w, asked, made.window->0, lines, join),
+        rows_fit(
+            Lines { l: read_below(made, join), ..lines },
+            ctx,
+            0,
+            feds_made(lines, ctx, join, f.given)[0].reads,
+        ),
+        events_plain(lines, ctx, 0, feds_made(lines, ctx, join, f.given)[0].reads),
+    ensures
+        super::ruled::one_fits(f, ctx, w, at, made, lines, join),
+        forall|row: Record, span: Option<Span>, mem: Member|
+            #![trigger is_of(ctx, super::ruled::own_of(f, ctx, lines, join), row, span, mem)]
+            is_of(ctx, super::ruled::own_of(f, ctx, lines, join), row, span, mem) ==> span is Some
+                && all_given(ctx, mem.picks) && mem == member_of(ctx, mem.picks),
+{
+    let feds = feds_made(lines, ctx, join, f.given);
+    let (vars, own) = (vars_of(join.links), super::ruled::own_of(f, ctx, lines, join));
+    let (wide, first) = (read_below(made, join), Lowering { rows: false, ..made.first });
+    super::ruled::lemma_tied_joins(of, made, ctx.query, steps, parts, lines, join);
+    lemma_one_input(ctx.query, lines, join, v);
+    lemma_lowerings(of, made, steps, parts, lines, join, ctx, w, v);
+    super::ruled::lemma_all_placed(ctx, lines, join, f.given);
+    super::tied::lemma_feds_made(ctx, lines, join, f.given);
+    assert(vars.to_set() =~= variables(ctx.query).to_set()) by {
+        lemma_vars_one(ctx.query, vars, v);
+    }
+    assert forall|here: Scope, span: Option<Span>, mem: Member| #[trigger]
+        is_of(ctx, own, here.row, span, mem) implies super::fits::fits(
+        wide,
+        Ctx::Above,
+        asked_of(ctx, mem),
+        w,
+        here,
+    ) && span is Some && all_given(ctx, mem.picks) && mem == member_of(ctx, mem.picks) by {
+        super::lone_above::lemma_lone_above(
+            lines,
+            ctx,
+            asked,
+            join.l,
+            join.chain,
+            vars,
+            feds,
+            f.lie,
+            w,
+            wide,
+            here,
+            span,
+            mem,
+        );
+    }
+    assert forall|row: Record, span: Option<Span>, mem: Member| #[trigger]
+        is_of(ctx, own, row, span, mem) implies span is Some && all_given(ctx, mem.picks) && mem
+        == member_of(ctx, mem.picks) by {
+        let here = Scope { row, ..at };
+        assert(is_of(ctx, own, here.row, span, mem));
+    }
+    assert forall|here: Scope, span: Option<Span>, mem: Member|
+        within(here, at) && #[trigger] is_of(
+            ctx,
+            own,
+            here.row,
+            span,
+            mem,
+        ) implies super::row_keys::reads_match(first, ctx, w, here, span, mem) by {
+        super::fits::lemma_fits_fewer(first, wide, Ctx::Above, asked_of(ctx, mem), w, here);
+        lemma_lists_ready(of, made, steps, parts, lines, join, ctx, mem);
+    }
+}
+
+/// The variables of a rule of one event are that one.
+proof fn lemma_vars_one(query: Query, vars: Seq<Text>, v: Text)
+    requires
+        rule_of_one(query, v),
+        vars =~= seq![v],
+        variables(query).len() > 0,
+    ensures
+        vars.to_set() =~= variables(query).to_set(),
+{
+    assert(vars[0] == v);
+    assert forall|u: Text| vars.to_set().contains(u) == variables(query).to_set().contains(u) by {
+        if vars.contains(u) {
+            assert(variables(query).contains(variables(query)[0]));
+        }
+    }
+}
+
+/// What `match` lists is read above the window.
+#[verifier::spinoff_prover]
+proof fn lemma_lists_ready(
+    of: Whole,
+    made: Made,
+    steps: Steps,
+    parts: Seq<Part>,
+    lines: Lines,
+    join: Joining,
+    ctx: Pages,
+    mem: Member,
+)
+    requires
+        are_tied(of, made, ctx.query, steps, parts, lines, join),
+        super::match_held::lists_names(ctx.query),
+        super::started::starts_plainly(ctx.query),
+    ensures
+        forall|k: int|
+            0 <= k < match_by(ctx.query).len() ==> super::expr::ready(
+                Lowering { rows: false, ..made.first },
+                Ctx::Above,
+                asked_of(ctx, mem),
+                #[trigger] match_by(ctx.query)[k],
+                0,
+            ),
+{
+    let first = Lowering { rows: false, ..made.first };
+    let (by, q) = (match_by(ctx.query), asked_of(ctx, mem));
+    lemma_tied_grown(of, made, ctx.query, steps, parts, lines, join);
+    assert(lines.l.placeholders == lines.mid.placeholders);
+    assert forall|k: int| 0 <= k < by.len() implies super::expr::ready(
+        first,
+        Ctx::Above,
+        q,
+        #[trigger] by[k],
+        0,
+    ) by {
+        let name = match by[k].is {
+            opentide_yaral::reading::Kind::Variable(x) => x,
+            _ => arbitrary(),
+        };
+        assert(super::started::is_named_by(by[k], name@));
+        super::started::lemma_variable_there(lines.l, lines, ctx.query, k, name@);
+        assert(first.placeholders.at(name@) is Some);
+        assert(super::boxes::readable_one(first, Ctx::Above, q, by[k]));
+    }
 }
 
 } // verus!
