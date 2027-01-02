@@ -1001,6 +1001,49 @@ pub(super) proof fn lemma_answers_meant(
     rows
 }
 
+/// What [`answers_forked`] says of one way to read the query.
+proof fn lemma_forked_told(
+    first: Lower<'_>,
+    of: Pipeline,
+    cut: int,
+    k: nat,
+    parts: Parts<'_>,
+    been: Seq<Been<'_>>,
+    turns: Turns,
+    now: Lower<'_>,
+    r: Json,
+    t: Told,
+)
+    requires
+        answers_forked(first, of, cut, k, parts, been, turns, now, r),
+        all_ready(t, k + 1, of.steps@, been, of.steps@.len()),
+        is_for(t, parts.after, fork_start(first, None, of, k, parts)),
+    ensures
+        ({
+            let start = fork_start(first, None, of, k, parts);
+            &&& is_steady(now, turns)
+            &&& tidy(r, How { t, named: now.s.named() }, cols_of(now.env))
+            &&& gives(
+                r,
+                How { t, named: now.s.named() },
+                cols_of(now.env),
+                false,
+                turned(
+                    turns,
+                    then(
+                        led_by(begins(t, start, been), k + 1, t, of.steps@, been, of.steps@.len()),
+                        first_step(cut),
+                    ),
+                ),
+            )
+        }),
+{
+    lemma_fork_kept(first, of, k, parts, t);
+    let start = fork_start(first, None, of, k, parts);
+    assert(start.from == k + 1);
+    assert(all_ready(t, start.from, of.steps@, been, of.steps@.len()));
+}
+
 /// What a plan that [`answers_forked`] a query gives.
 proof fn lemma_forked_ends(
     first: Lower<'_>,
@@ -1050,33 +1093,8 @@ proof fn lemma_forked_ends(
             turned(turns, forked_ends(first, of, context, k, parts, been, t)),
         ),
 {
-    hide(led_by);
-    hide(all_ready);
-    hide(begins);
-    hide(source_start);
-    hide(super::meant_proof::query_so);
-    hide(is_ordered);
-    hide(is_begun);
-    hide(is_forked);
-    hide(has_been);
-    hide(has_grown);
-    hide(leads_by);
-    hide(pinned);
-    hide(carries);
-    hide(fork_start);
-    let n = of.main.steps@.len();
-    let start = fork_start(first, None, of.main, k, parts);
-    lemma_fork_kept(first, of.main, k, parts, t);
-    let most = last_cut(context, of.is_limited, super::stages::series_stats(of.main.steps@));
-    let may = led_by(begins(t, start, been), k + 1, t, of.main.steps@, been, n);
-    let cols = cols_of(now.env);
-    assert(named_turns(turns)) by {
-        reveal(carries);
-    }
-    assert(forked_ends(first, of, context, k, parts, been, t) == then(
-        may,
-        first_step(most as int),
-    ));
+    let cut = last_cut(context, of.is_limited, super::stages::series_stats(of.main.steps@));
+    lemma_forked_told(first, of.main, cut as int, k, parts, been, turns, now, r, t);
 }
 
 /// `query` says so of each table that may come of a plan that [`answers_forked`] it.
