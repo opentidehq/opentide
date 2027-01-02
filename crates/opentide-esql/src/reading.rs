@@ -2173,6 +2173,7 @@ impl Reader<'_> {
                 sides.push((part, is_not));
             }
         }
+        self.without_wider(&mut sides);
         let mut tests: Vec<Test<'_>> = Vec::new();
         let mut parts = Vec::new();
         for (side, is_not) in sides {
@@ -2217,6 +2218,40 @@ impl Reader<'_> {
                 Says::Any(parts)
             },
         }
+    }
+
+    /// Takes away each side that another is a part of: `(l OR t) AND t` is `t`, also where `l` is
+    /// a list, for which the `OR` would be null. Measured on 9.5.6.
+    // unproved(library): it walks `rowan` nodes
+    fn without_wider(&self, sides: &mut Vec<(SyntaxNode, bool)>) {
+        let is_one = |(side, _): &&(SyntaxNode, bool)| !is_logic(side);
+        let plain: Vec<_> = sides
+            .iter()
+            .filter(is_one)
+            .take(MOST_SIDES)
+            .cloned()
+            .collect();
+        let plain: Vec<Test<'_>> = plain
+            .iter()
+            .map(|(of, is_not)| self.test(of, *is_not))
+            .collect();
+        sides.retain(|(side, is_not)| {
+            let is_wider = is_logic(side)
+                && chain(side, side.kind())
+                    .iter()
+                    .take(MOST_SIDES)
+                    .any(|part| {
+                        let (of, denies) = plainly(part);
+                        let test = self.test(&of, denies != *is_not);
+                        let mut plain = plain.iter();
+                        !is_logic(&of)
+                            && plain.any(|one| one.is_of(&test) && one.is_not == test.is_not)
+                    });
+            if is_wider {
+                self.dropped.borrow_mut().push(at(side));
+            }
+            !is_wider
+        });
     }
 
     /// The one side that an `AND` or an `OR` comes to, if it does: `n == 2 AND true`, and

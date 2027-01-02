@@ -779,6 +779,22 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_test_for_null_and_its_denied_opposite_settle_each_other() {
+        let denied = || Sides::Denied(5);
+        for (of, expected) in [
+            // Beside a third side no test of the column is left.
+            (all(one(5), all(one(7), denied())), "7"),
+            (all(denied(), all(one(7), one(5))), "7"),
+            // Each twice in one spelling stays.
+            (all(denied(), denied()), "~5"),
+            (any(one(7), denied()), "(7 | ~5)"),
+        ] {
+            let mut told = Of;
+            assert_eq!(said(&of.simplified(&mut told, true)), expected);
+        }
+    }
+
     /// The sides of a chain with another one in it, as the translation writes them.
     #[test]
     fn a_side_that_is_an_and_stays_one_side_of_an_or() {
