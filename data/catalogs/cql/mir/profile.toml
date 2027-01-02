@@ -166,10 +166,6 @@ name = "json_invalid"
 reason = "The page says that parseJson() gives no event or one for each, and not whether a text that is not JSON is what gives none."
 
 [[open]]
-name = "json_text"
-reason = "No page says how parseJson() writes true and false, or a number of 2^63 or more, whose digits a number with a fraction does not keep. A smaller number with a fraction is the JSON text of the same number: the page shows 7.0 and 4.2."
-
-[[open]]
 name = "parse_int_range"
 reason = "No page says what parseInt() gives for digits of another base with a minus, for more of them than 63 bits hold, or for an odd number of them in pairs."
 

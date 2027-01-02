@@ -20304,7 +20304,7 @@
    "function::parseJson"
   ],
   "says": "hand",
-  "source": "A whole number is its digits. One of 2^63 or more is asked for, as the profile's json_text has it; the row is for LogScale answering with the digits.",
+  "source": "A whole number is its digits. One of 2^63 or more is asked for, by the text of the field and the member; the row is for LogScale answering with the digits.",
   "events": [
    {
     "fields": {
@@ -20325,7 +20325,7 @@
    "function::parseJson"
   ],
   "says": "hand",
-  "source": "A whole number is its digits. One of 2^63 or more is asked for, as the profile's json_text has it; the row is for LogScale answering with the digits.",
+  "source": "A whole number is its digits. One of 2^63 or more is asked for, by the text of the field and the member; the row is for LogScale answering with the digits.",
   "events": [
    {
     "fields": {
@@ -20339,9 +20339,14 @@
    }
   ],
   "environment": {
-   "open": {
-    "cql:json_text": {
-     "value": "9223372036854775808"
+   "boxes": {
+    "parseJson() number": {
+     "cases": [
+      {
+       "args": ["{\"id\":9223372036854775808}", "", "id"],
+       "gives": "9223372036854775808"
+      }
+     ]
     }
    }
   }
@@ -20353,7 +20358,7 @@
    "function::parseJson"
   ],
   "says": "hand",
-  "source": "A whole number is its digits. One of 2^63 or more is asked for, as the profile's json_text has it; the row is for LogScale answering with the digits.",
+  "source": "A whole number is its digits. One of 2^63 or more is asked for, by the text of the field and the member; the row is for LogScale answering with the digits.",
   "events": [
    {
     "fields": {
@@ -20367,9 +20372,14 @@
    }
   ],
   "environment": {
-   "open": {
-    "cql:json_text": {
-     "value": "12345678901234567890"
+   "boxes": {
+    "parseJson() number": {
+     "cases": [
+      {
+       "args": ["{\"id\":12345678901234567890}", "", "id"],
+       "gives": "12345678901234567890"
+      }
+     ]
     }
    }
   }
@@ -20381,7 +20391,7 @@
    "function::parseJson"
   ],
   "says": "hand",
-  "source": "A whole number is its digits. One of 2^63 or more is asked for, as the profile's json_text has it; the row is for LogScale answering with the digits.",
+  "source": "A whole number is its digits. One of 2^63 or more is asked for, by the text of the field and the member; the row is for LogScale answering with the digits.",
   "events": [
    {
     "fields": {
@@ -20395,9 +20405,14 @@
    }
   ],
   "environment": {
-   "open": {
-    "cql:json_text": {
-     "value": "-12345678901234567890"
+   "boxes": {
+    "parseJson() number": {
+     "cases": [
+      {
+       "args": ["{\"id\":-12345678901234567890}", "", "id"],
+       "gives": "-12345678901234567890"
+      }
+     ]
     }
    }
   }
@@ -29998,5 +30013,167 @@
     "c": "old"
    }
   ]
+ },
+ {
+  "name": "parseJson tells two long ids apart",
+  "query": "parseJson() | groupBy(id)",
+  "covers": [
+   "function::parseJson",
+   "function::groupBy"
+  ],
+  "says": "hand",
+  "source": "Each long number of a run is asked for on its own, so that two of them are two groups.",
+  "events": [
+   {
+    "fields": {
+     "@rawstring": "{\"id\":12345678901234567890}"
+    }
+   },
+   {
+    "fields": {
+     "@rawstring": "{\"id\":12345678901234567891}"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "id": "12345678901234567890",
+    "_count": 1
+   },
+   {
+    "id": "12345678901234567891",
+    "_count": 1
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "parseJson() number": {
+     "cases": [
+      {
+       "args": [
+        "{\"id\":12345678901234567890}",
+        "",
+        "id"
+       ],
+       "gives": "12345678901234567890"
+      },
+      {
+       "args": [
+        "{\"id\":12345678901234567891}",
+        "",
+        "id"
+       ],
+       "gives": "12345678901234567891"
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "parseJson tells true from false",
+  "query": "parseJson() | groupBy(ok)",
+  "covers": [
+   "function::parseJson",
+   "function::groupBy"
+  ],
+  "says": "hand",
+  "source": "true and false are asked for value by value, so that they are two groups.",
+  "events": [
+   {
+    "fields": {
+     "@rawstring": "{\"ok\":true}"
+    }
+   },
+   {
+    "fields": {
+     "@rawstring": "{\"ok\":false}"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "ok": "false",
+    "_count": 1
+   },
+   {
+    "ok": "true",
+    "_count": 1
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "parseJson() value": {
+     "cases": [
+      {
+       "args": [
+        true
+       ],
+       "gives": "true"
+      },
+      {
+       "args": [
+        false
+       ],
+       "gives": "false"
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "parseJson writes true and a long id of one object each as its own",
+  "query": "parseJson() | select([ok, id])",
+  "covers": [
+   "function::parseJson"
+  ],
+  "says": "hand",
+  "source": "true is asked for the value and a long number for the field and the member.",
+  "events": [
+   {
+    "fields": {
+     "@rawstring": "{\"ok\":true,\"id\":12345678901234567890}"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "ok": "true",
+    "id": "12345678901234567890"
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "parseJson() value": {
+     "cases": [
+      {
+       "args": [
+        true
+       ],
+       "gives": "true"
+      },
+      {
+       "args": [
+        false
+       ],
+       "gives": "false"
+      }
+     ]
+    },
+    "parseJson() number": {
+     "cases": [
+      {
+       "args": [
+        "{\"ok\":true,\"id\":12345678901234567890}",
+        "",
+        "id"
+       ],
+       "gives": "12345678901234567890"
+      }
+     ]
+    }
+   }
+  }
  }
 ]
