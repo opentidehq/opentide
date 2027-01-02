@@ -135,16 +135,33 @@ pub open spec fn first_group(q: Asked, v: Value, pattern: Text, flags: Text, n: 
     }
 }
 
+/// What a group has where no page says from which field it is taken: LogScale's answer
+/// for the `@rawstring` of the row, the expression and the group.
+pub open spec fn said_group(q: Asked, pattern: Text, flags: Text, n: nat) -> Value {
+    one(
+        answer(
+            q.env,
+            "a free-text group"@,
+            seq![
+                field(q, "@rawstring"@),
+                Value::Str(read_pattern(pattern)->0),
+                Value::Bool(all_flags(pattern, flags).contains('i')),
+                Value::Int(n as int),
+            ],
+        ),
+    )
+}
+
 /// What a group takes in a search that names no field: "extract the data into a new
 /// field from the original `@rawstring`" (syntax-regex-diffs). Where the expression is
 /// found in another field alone, or `@rawstring` is no longer the original, no page says
-/// what it takes (profile, `free_text_capture`).
+/// what it takes ([`said_group`]).
 pub open spec fn free_group(q: Asked, pattern: Text, flags: Text, n: nat) -> Value {
     let raw = field(q, "@rawstring"@);
     if from_raw(q) && found(q, raw, pattern, flags) {
         first_group(q, raw, pattern, flags, n)
     } else {
-        (q.env.opened)(open_name("free_text_capture"@)).value
+        said_group(q, pattern, flags, n)
     }
 }
 

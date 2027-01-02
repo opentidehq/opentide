@@ -16049,9 +16049,10 @@
    }
   ],
   "environment": {
-   "open": {
-    "cql:parameter_value": {
-     "value": "v"
+   "boxes": {
+    "a parameter's value": {
+     "cases": [],
+     "else": "v"
     }
    }
   }
@@ -17073,11 +17074,11 @@
   "rows": [
    {
     "n": "0",
-    "a": "open"
+    "a": "first"
    },
    {
     "n": "1",
-    "a": "open"
+    "a": "second"
    },
    {
     "n": "2",
@@ -17085,9 +17086,19 @@
    }
   ],
   "environment": {
-   "open": {
-    "cql:kv_form": {
-     "value": "open"
+   "boxes": {
+    "kvParse() value": {
+     "cases": [
+      {
+       "args": ["a=1.", "a"],
+       "gives": "first"
+      },
+      {
+       "args": ["a=1; b=2", "a"],
+       "gives": "second"
+      }
+     ],
+     "else": null
     }
    }
   }
@@ -19468,9 +19479,10 @@
    }
   ],
   "environment": {
-   "open": {
-    "cql:parameter_value": {
-     "value": "v"
+   "boxes": {
+    "a parameter's value": {
+     "cases": [],
+     "else": "v"
     }
    }
   }
@@ -19496,9 +19508,10 @@
    }
   ],
   "environment": {
-   "open": {
-    "cql:parameter_value": {
-     "value": null
+   "boxes": {
+    "a parameter's value": {
+     "cases": [],
+     "else": null
     }
    }
   }
@@ -28281,9 +28294,10 @@
    }
   ],
   "environment": {
-   "open": {
-    "cql:parameter_value": {
-     "value": 0
+   "boxes": {
+    "a parameter's value": {
+     "cases": [],
+     "else": 0
     }
    }
   },
@@ -31685,6 +31699,385 @@
     "n": "5"
    }
   ]
+ },
+ {
+  "name": "parseJson that replaces fields starting with an at sign gives each its own member",
+  "query": "parseJson() | select([\"@a\", \"@b\"])",
+  "covers": [
+   "function::parseJson"
+  ],
+  "says": "hand",
+  "source": "The open value picks which of the two is read, for both fields.",
+  "events": [
+   {
+    "fields": {
+     "@rawstring": "{\"@a\":\"1\",\"@b\":\"2\"}",
+     "@a": "old a",
+     "@b": "old b"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "@a": "1",
+    "@b": "2"
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:json_at": 0
+   }
+  }
+ },
+ {
+  "name": "parseCsv asks for each line that has a quote no page explains",
+  "query": "parseCsv(columns=[a, b]) | select([a, b])",
+  "covers": [
+   "function::parseCsv"
+  ],
+  "says": "hand",
+  "source": "Two lines of one run are each asked for.",
+  "events": [
+   {
+    "fields": {
+     "@rawstring": "\"x,1"
+    }
+   },
+   {
+    "fields": {
+     "@rawstring": "\"y,2"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "a": "x",
+    "b": "1"
+   },
+   {
+    "a": "y",
+    "b": "2"
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "parseCsv() value": {
+     "cases": [
+      {
+       "args": [
+        "\"x,1",
+        0,
+        ",",
+        false
+       ],
+       "gives": "x"
+      },
+      {
+       "args": [
+        "\"x,1",
+        1,
+        ",",
+        false
+       ],
+       "gives": "1"
+      },
+      {
+       "args": [
+        "\"y,2",
+        0,
+        ",",
+        false
+       ],
+       "gives": "y"
+      },
+      {
+       "args": [
+        "\"y,2",
+        1,
+        ",",
+        false
+       ],
+       "gives": "2"
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "shannonEntropy asks for each text beyond ASCII",
+  "query": "e := shannonEntropy(t) | select([t, e])",
+  "covers": [
+   "function::shannonEntropy"
+  ],
+  "says": "hand",
+  "source": "Two texts of one run are each asked for.",
+  "events": [
+   {
+    "fields": {
+     "t": "é"
+    }
+   },
+   {
+    "fields": {
+     "t": "éab"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "t": "é",
+    "e": 0.5
+   },
+   {
+    "t": "éab",
+    "e": 1.5
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "shannonEntropy()": {
+     "cases": [
+      {
+       "args": [
+        "é"
+       ],
+       "gives": 0.5
+      },
+      {
+       "args": [
+        "éab"
+       ],
+       "gives": 1.5
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "parseInt asks for each text with a minus or past 63 bits",
+  "query": "n := parseInt(h, radix=16) | select([h, n])",
+  "covers": [
+   "function::parseInt"
+  ],
+  "says": "hand",
+  "source": "Each text of a run that no page says the number of is asked for.",
+  "events": [
+   {
+    "fields": {
+     "h": "-5"
+    }
+   },
+   {
+    "fields": {
+     "h": "-7"
+    }
+   },
+   {
+    "fields": {
+     "h": "ffffffffffffffffff"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "h": "-5",
+    "n": 11
+   },
+   {
+    "h": "-7",
+    "n": 22
+   },
+   {
+    "h": "ffffffffffffffffff",
+    "n": 33
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "parseInt()": {
+     "cases": [
+      {
+       "args": [
+        "-5",
+        16,
+        false
+       ],
+       "gives": 11
+      },
+      {
+       "args": [
+        "-7",
+        16,
+        false
+       ],
+       "gives": 22
+      },
+      {
+       "args": [
+        "ffffffffffffffffff",
+        16,
+        false
+       ],
+       "gives": 33
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "parseInt of base 10 asks for each text with a minus",
+  "query": "n := parseInt(h, radix=10) | select([h, n])",
+  "covers": [
+   "function::parseInt"
+  ],
+  "says": "hand",
+  "source": "Each text of a run that no page says the number of is asked for.",
+  "events": [
+   {
+    "fields": {
+     "h": "-5"
+    }
+   },
+   {
+    "fields": {
+     "h": "-7"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "h": "-5",
+    "n": 11
+   },
+   {
+    "h": "-7",
+    "n": 22
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "parseInt()": {
+     "cases": [
+      {
+       "args": [
+        "-5",
+        10,
+        false
+       ],
+       "gives": 11
+      },
+      {
+       "args": [
+        "-7",
+        10,
+        false
+       ],
+       "gives": 22
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "a free search asks for each line what a group takes from another field",
+  "query": "/(?<n>\\w+)@x/ | select([n])",
+  "covers": [
+   "function::regex"
+  ],
+  "says": "hand",
+  "source": "The expression is found in a field and not in @rawstring: two lines of a run are each asked for.",
+  "events": [
+   {
+    "fields": {
+     "@rawstring": "first",
+     "m": "ann@x"
+    }
+   },
+   {
+    "fields": {
+     "@rawstring": "second",
+     "m": "bob@x"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": "ann"
+   },
+   {
+    "n": "bob"
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "a free-text group": {
+     "cases": [
+      {
+       "args": [
+        "first",
+        "(\\w+)@x",
+        false,
+        1
+       ],
+       "gives": "ann"
+      },
+      {
+       "args": [
+        "second",
+        "(\\w+)@x",
+        false,
+        1
+       ],
+       "gives": "bob"
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "two parameters of one query have each its own value",
+  "query": "beta:param(parameter=a, as=x) | beta:param(parameter=b, as=y) | table([x, y])",
+  "covers": [
+   "function::beta:param"
+  ],
+  "says": "hand",
+  "source": "The value of a parameter is asked for by its name.",
+  "events": [
+   {
+    "fields": {}
+   }
+  ],
+  "rows": [
+   {
+    "x": "1",
+    "y": "2"
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "a parameter's value": {
+     "cases": [
+      {
+       "args": [
+        "a"
+       ],
+       "gives": "1"
+      },
+      {
+       "args": [
+        "b"
+       ],
+       "gives": "2"
+      }
+     ]
+    }
+   }
+  }
  },
  {
   "name": "the row of the rest of two fields has its label in the first",

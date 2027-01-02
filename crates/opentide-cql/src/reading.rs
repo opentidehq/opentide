@@ -236,6 +236,8 @@ pub struct Regex {
 #[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct Parameter {
+    /// The name, without its quotes.
+    pub name: String,
     /// Its default, without its quotes.
     pub default: Option<String>,
 }
@@ -1516,7 +1518,9 @@ impl Reader<'_> {
     // unproved(library): it reads a rowan tree
     fn parameter(&self, of: &ast::QueryParameter) -> Parameter {
         let value = of.default().and_then(|d| d.value());
+        let name = of.name().map(|n| self.unquoted(n.syntax()));
         Parameter {
+            name: name.unwrap_or_default(),
             default: value.map(|v| self.unquoted(v.syntax())),
         }
     }
@@ -1926,7 +1930,10 @@ mod tests {
             pattern: "a".to_owned(),
             flags: "i".to_owned(),
         });
-        let parameter = Operand::Parameter(Parameter { default: None });
+        let parameter = Operand::Parameter(Parameter {
+            name: "p".to_owned(),
+            default: None,
+        });
         for (text, value) in [("x = /a/i", &regex), ("x = ?p", &parameter)] {
             let Asks::Field(of) = filter(text) else {
                 panic!("{text}");

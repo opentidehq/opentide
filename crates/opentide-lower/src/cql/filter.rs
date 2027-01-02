@@ -4,6 +4,8 @@
 //! its connectives, holds exactly where `meaning`'s `holds` says so, wherever the
 //! row is seen, and the columns beside it are what its named groups take (`captures`).
 
+#[cfg(verus_keep_ghost)]
+use super::seen::parameter_said;
 use opentide_core::ByteSpan;
 use opentide_cql::reading::{self, Asks, Compared, Operand, Sign};
 use opentide_mir::spelled::{characters, writes_number};
@@ -464,9 +466,7 @@ impl Lowerer<'_> {
         cols: &Columns,
         at: ByteSpan,
     ) -> Term {
-        let made = Term::any(&self.unknown("parameter_value"));
-        proof_decl! { let ghost asked = made; }
-        let open = term(&self.s, made, at);
+        let open = self.asked_parameter(&parameter.name, at);
         proof_decl! { let ghost opened = open; }
         let open = self.no_bool(open, at);
         proof_decl! { let ghost left = open; }
@@ -483,12 +483,14 @@ impl Lowerer<'_> {
                             && counted(u) == counted(needed_number(q, *parameter))
                                 && double(u) == double(needed_number(q, *parameter)) by {
                         lemma_seen(self.place(*cols), q, w, s);
-                        lemma_open_number(w, asked, opened, s, open_name("parameter_value"@));
+                        let said = parameter_said(w.env, parameter.name@);
+                        assert(said is Str || said is Missing);
+                        assert(worth(w, opened, s, said));
                         lemma_written(default@);
                         super::expr::lemma_double_of(default@);
                         reveal_strlit("*");
-                        let x = no_bool((w.env.opened)(open_name("parameter_value"@)).value);
-                        super::expr::lemma_no_bool((w.env.opened)(open_name("parameter_value"@)).value);
+                        let x = no_bool(parameter_said(w.env, parameter.name@));
+                        super::expr::lemma_no_bool(parameter_said(w.env, parameter.name@));
                         assert(worth(w, left, s, x));
                         if other(q, "parameter_default"@) {
                             assert(!is_number("*"@));
@@ -510,11 +512,13 @@ impl Lowerer<'_> {
                             && counted(u) == counted(needed_number(q, *parameter))
                                 && double(u) == double(needed_number(q, *parameter)) by {
                         lemma_seen(self.place(*cols), q, w, s);
-                        lemma_open_number(w, asked, opened, s, open_name("parameter_value"@));
-                        super::expr::lemma_no_bool((w.env.opened)(open_name("parameter_value"@)).value);
+                        let said = parameter_said(w.env, parameter.name@);
+                        assert(said is Str || said is Missing);
+                        assert(worth(w, opened, s, said));
+                        super::expr::lemma_no_bool(said);
                         reveal_strlit("*");
                         assert(!is_number("*"@));
-                        assert(worth(w, open, s, no_bool((w.env.opened)(open_name("parameter_value"@)).value)));
+                        assert(worth(w, open, s, no_bool(parameter_said(w.env, parameter.name@))));
                     }
                 }
                 open

@@ -143,32 +143,23 @@ impl Lowerer<'_> {
             .iter()
             .map(|path| self.json_text(path, alone, no_empty, &long, at))
             .collect();
-        // A field of the event that starts with `@` may or may not give
-        // way to a key of the object of its name.
-        let value = if name.starts_with('@') {
-            let mut has: Vec<Predicate> = paths
-                .iter()
-                .map(|path| self.at(Predicate::present(self.value_at(path, at)), at))
-                .collect();
-            if !matches!(null, Null::Discard) {
-                has.extend(paths.iter().filter_map(|path| self.key_there(path, at)));
-            }
-            let has = self.at(Predicate::some_of(has), at);
-            let either = self.at(Term::any(&self.profile.unknown("json_at")), at);
-            Term::choose(vec![(has, either)], Some(old))
-        } else {
-            // A name of several parts has several paths, and a value of one wins over
-            // a null of another.
-            if paths.len() > 1 {
-                values.extend(
-                    paths
-                        .iter()
-                        .filter_map(|path| self.json_null(path, null, at)),
-                );
-            }
-            values.push(old);
-            Term::call("coalesce", values)
-        };
+        // A name of several parts has several paths, and a value of one wins over
+        // a null of another.
+        if paths.len() > 1 {
+            values.extend(
+                paths
+                    .iter()
+                    .filter_map(|path| self.json_null(path, null, at)),
+            );
+        }
+        values.push(old.again());
+        let mut value = Term::call("coalesce", values);
+        // A field of the event that starts with `@` may or may not give way to a
+        // key of the object of its name: one of the two is read, in the whole run.
+        if name.starts_with('@') {
+            let value_there = self.at(value, at);
+            value = Term::open(&self.profile.unknown("json_at"), value_there, old);
+        }
         self.at(value, at)
     }
 

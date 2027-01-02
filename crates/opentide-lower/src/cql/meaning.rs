@@ -18,6 +18,8 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
+use crate::cql::seen::parameter_said;
+#[cfg(verus_keep_ghost)]
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
 use opentide_cql::reading::{
@@ -603,7 +605,7 @@ pub open spec fn needed_number(q: Asked, p: Parameter) -> Value {
     if writes_number(parameter_text(q, p)) {
         Value::Str(parameter_text(q, p))
     } else {
-        (q.env.opened)(open_name("parameter_value"@)).value
+        parameter_said(q.env, p.name@)
     }
 }
 

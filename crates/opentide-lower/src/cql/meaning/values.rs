@@ -9,6 +9,8 @@
 //! computes from the values is `x_of`, or stands in `x_given` where it is one
 //! expression.
 #[cfg(verus_keep_ghost)]
+use crate::cql::seen::parameter_said;
+#[cfg(verus_keep_ghost)]
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
 use opentide_cql::reading::{Arg, Call, Expr, Given, Kind};
@@ -914,11 +916,11 @@ pub open spec fn get_field_given(q: Asked, args: Seq<(Text, Arg)>) -> Option<Val
 }
 
 /// `beta:param()`: a parameter's value, which "is given when the query runs"
-/// (profile, `parameter_value`). Which parameter is one that the query writes: one that
+/// ([`parameter_said`]). Which parameter is one that the query writes: one that
 /// a saved search's `?p` names is the vendor's.
 pub open spec fn param_given(q: Asked, args: Seq<(Text, Arg)>) -> Option<Value> {
     match written_of(args, "parameter"@) {
-        Some(_) => Some((q.env.opened)(open_name("parameter_value"@)).value),
+        Some(name) => Some(parameter_said(q.env, name)),
         None => None,
     }
 }
@@ -1191,7 +1193,7 @@ proof fn fact_a_parameter_is_the_runs(q: Asked, args: Seq<(Text, Arg)>)
     requires
         written_of(args, "parameter"@) is Some,
     ensures
-        param_given(q, args) == Some((q.env.opened)(open_name("parameter_value"@)).value),
+        param_given(q, args) == Some(parameter_said(q.env, written_of(args, "parameter"@)->0)),
 {
 }
 

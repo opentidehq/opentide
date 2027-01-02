@@ -4,6 +4,8 @@
 //! into keys.
 use opentide_core::ByteSpan;
 use opentide_cql::reading::Call;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::formed::admits;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -2611,7 +2613,8 @@ impl Lowerer<'_> {
         ensures
             forall|w: World, s: Scope, values: Seq<Value>|
                 #![trigger worth(w, r, s, one(answer(w.env, name@, values)))]
-                has_plans(w, self.plans()) && values.len() == args@.len() && args@.len() > 0 && (forall|i: int|
+                (has_plans(w, self.plans()) || admits(w.module, w.env) && crate::cql::seen::vendors(w.env))
+                    && values.len() == args@.len() && args@.len() > 0 && (forall|i: int|
                     #![trigger args@[i]]
                     0 <= i < args@.len() ==> (args@[i] matches Argument::Named(_, t) && worth(
                         w,
@@ -2623,7 +2626,7 @@ impl Lowerer<'_> {
                 ),
     )]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
-    fn asked_box(&self, name: &str, args: Vec<Argument>, at: ByteSpan) -> Term {
+    pub(in crate::cql) fn asked_box(&self, name: &str, args: Vec<Argument>, at: ByteSpan) -> Term {
         proof_decl! { let ghost given = args@; }
         let mut of = Boxed::new(name, Why::Unsupported, args);
         of.reads = Some(Depends::Args);
@@ -2636,7 +2639,8 @@ impl Lowerer<'_> {
             super::super::super::lemma_plans_vendors(*self);
             assert forall|w: World, s: Scope, values: Seq<Value>|
                 #![trigger worth(w, r, s, one(answer(w.env, name@, values)))]
-                has_plans(w, self.plans()) && values.len() == given.len() && given.len() > 0 && (forall|i: int|
+                (has_plans(w, self.plans()) || admits(w.module, w.env) && crate::cql::seen::vendors(w.env))
+                    && values.len() == given.len() && given.len() > 0 && (forall|i: int|
                     #![trigger given[i]]
                     0 <= i < given.len() ==> (given[i] matches Argument::Named(_, t) && worth(
                         w,
@@ -2646,8 +2650,10 @@ impl Lowerer<'_> {
                     ))) implies worth(w, r, s, one(answer(w.env, name@, values))) && one_string(
                 one(answer(w.env, name@, values)),
             ) by {
-                assert((self.plans().given)(ground(w)));
-                assert(flow::vendors(ground(w)));
+                if has_plans(w, self.plans()) {
+                    assert((self.plans().given)(ground(w)));
+                    assert(flow::vendors(ground(w)));
+                }
                 let v = answer(w.env, name@, values);
                 lemma_flat_answer(w.env, name@, values);
                 assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(w, x, s, v) by {

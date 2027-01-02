@@ -3,6 +3,8 @@
 //!
 //! Verus: pending #5245
 
+#[cfg(verus_keep_ghost)]
+use super::seen::parameter_said;
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value};
@@ -806,7 +808,6 @@ impl Lowerer<'_> {
         proof! {
             reveal_strlit("as");
             reveal_strlit("parameter");
-            reveal_strlit("parameter_value");
         }
         let parameters = ["as", "parameter"];
         if call.stray || !each_once(call, &parameters) {
@@ -816,7 +817,7 @@ impl Lowerer<'_> {
         let to = given(call, "as")?;
         let name = field_written(to)?;
         let parameter = given(call, "parameter")?;
-        text_written(parameter)?;
+        let asked_name = text_written(parameter)?;
         let names = vec![name];
         if !own_names_all(&names) || !all_free(&flow.cols, &names) {
             return None;
@@ -825,8 +826,8 @@ impl Lowerer<'_> {
             let ghost (query, cols, plans) = (self.query@, flow.cols.layout(), self.plans());
             let ghost (depth, was) = (self.depth as nat, *flow);
             let ghost named = names@[0]@;
-            let ghost says: spec_fn(int) -> flow::Says = |k: int| param_says(named);
-            let ghost does = param_done(named);
+            let ghost says: spec_fn(int) -> flow::Says = |k: int| param_says(named, asked_name@);
+            let ghost does = param_done(named, asked_name@);
         }
         proof! {
             assert(can_set(cols, named));
@@ -836,30 +837,26 @@ impl Lowerer<'_> {
             parameter.at,
             "the value of a parameter is open, whatever it is called",
         );
-        let why = self.unknown("parameter_value");
-        proof_decl! { let ghost taken = why; }
-        let made = Term::any(&why);
-        proof_decl! { let ghost asked_of = made; }
-        let found = placed::term(&self.s, made, at);
+        let found = self.asked_parameter(asked_name, at);
         proof_decl! { let ghost left = found; }
         proof! {
             lemma_plans_vendors(*self);
-            lemma_param_worth(plans, query, cols, left, asked_of, taken);
+            lemma_param_worth(plans, query, cols, left, asked_name@);
         }
         let (old, _) = self.field(names[0].as_str(), &flow.cols, at);
         proof_decl! { let ghost was_read = old; }
         let both = vec![found, old];
         proof! { assert(both@ =~= seq![left, was_read]); }
         let kept = Term::call("coalesce", both);
-        proof_decl! { let ghost said: flow::Says = |q: Asked| (q.env.opened)(open_name("parameter_value"@)).value; }
+        proof_decl! { let ghost said: flow::Says = |q: Asked| parameter_said(q.env, asked_name@); }
         proof! {
             lemma_either(plans, query, cols, kept, left, was_read, said, named);
             lemma_or_else(plans, query, cols, left, said, named, false, false);
         }
         let value = placed::term(&self.s, kept, at);
         proof! {
-            assert(param_says(named) =~= (|q: Asked| or_else(said(q), field(q, named))));
-            lemma_as_worth(plans, query, cols, value, kept, param_says(named));
+            assert(param_says(named, asked_name@) =~= (|q: Asked| or_else(said(q), field(q, named))));
+            lemma_as_worth(plans, query, cols, value, kept, param_says(named, asked_name@));
         }
         let set = vec![Field {
             name: names[0].clone(),
@@ -870,7 +867,7 @@ impl Lowerer<'_> {
         proof! {
             assert(fields_of(fields) =~= unnumbered(seq![named]));
             assert(names@[0]@ == named);
-            lemma_param_sets(plans, flow.shape(query), named);
+            lemma_param_sets(plans, flow.shape(query), named, asked_name@);
             assert(each_of(says, fields.len()) =~= each_of(says, 1));
             assert forall|k: int| 0 <= k < set@.len() implies {
                 &&& can_set(cols, (#[trigger] set@[k]).name@)
@@ -902,7 +899,7 @@ impl Lowerer<'_> {
                 assert(made.len() == before.len());
                 // With no event, any value of the parameter will do.
                 let v = if before.len() > 0 {
-                    param_given(g)
+                    param_given(g, asked_name@)
                 } else {
                     Value::Missing
                 };
