@@ -763,6 +763,55 @@ pub proof fn check_median_blank(items: Seq<Value>, i: int, t: Text, sorted: Seq<
     assert(counts_whole(items.filter(keep)[j]) == Some(false));
 }
 
+/// A character stands first at or before each place that has it.
+proof fn lemma_first_at_most(t: Text, of: spec_fn(char) -> bool, k: int)
+    requires
+        0 <= k < t.len(),
+        of(t[k]),
+    ensures
+        first_of(t, of) <= k,
+    decreases t.len(),
+{
+    if !of(t[0]) {
+        assert(t.skip(1)[k - 1] == t[k]);
+        lemma_first_at_most(t.skip(1), of, k - 1);
+    }
+}
+
+/// `median` reads no power with a line feed or a carriage return behind it: `1.5e1` with one has a
+/// place after the point that no power moves, so it is no whole number (Splunk: of 1, 2 and it,
+/// 1.5), and `1e-1` with one has no place after the point. Splunk gives 2 of 1, 2 and that one;
+/// [`counts_whole`] takes its value, 0.1, for a fraction all the same, so [`middle`] does not allow
+/// the 2.
+pub proof fn check_median_line_end(x: Value, t: Text)
+    requires
+        x == Value::Str(t),
+        t == "1.5e1\r"@,
+        amount(x) is Some,
+    ensures
+        power_ends(t),
+        counts_whole(x) == Some(false),
+        power_ends("1e-1\n"@) && decimals("1e-1\n"@) == 0,
+{
+    hide(amount);
+    reveal_strlit("1.5e1\r");
+    reveal_strlit("1e-1\n");
+    let a = seq!['1', '.', '5', 'e', '1', '\r'];
+    let b = seq!['1', 'e', '-', '1', '\n'];
+    assert(t =~= a);
+    assert("1e-1\n"@ =~= b);
+    assert forall|of: spec_fn(char) -> bool| of(a[3]) implies #[trigger] first_of(a, of) <= 3 by {
+        lemma_first_at_most(a, of, 3);
+    }
+    assert forall|of: spec_fn(char) -> bool| of(b[1]) implies #[trigger] first_of(b, of) <= 1 by {
+        lemma_first_at_most(b, of, 1);
+    }
+    assert('\n' <= a[5] <= '\r');
+    assert('\n' <= b[4] <= '\r');
+    assert(decimals(seq!['1', '.', '5', 'e', '1', '\r']) == 1) by (compute);
+    assert(decimals(seq!['1', 'e', '-', '1', '\n']) == 0) by (compute);
+}
+
 /// `stats avg(n) as b, mean(n) as c`: "The same function of the same text written twice …
 /// has only the last column": c alone. With `perc50(n)` and `median(n)` both stay.
 pub(in crate::spl) proof fn check_said_again(b: Asked, c: Asked)
