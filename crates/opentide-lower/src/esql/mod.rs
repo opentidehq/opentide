@@ -68,7 +68,11 @@ mod grok_proof;
 mod grok_terms;
 mod grokked;
 #[cfg(verus_keep_ghost)]
+mod homed_proof;
+#[cfg(verus_keep_ghost)]
 mod inline_proof;
+#[cfg(verus_keep_ghost)]
+mod joined_proof;
 #[cfg(verus_keep_ghost)]
 mod keyed_proof;
 #[cfg(verus_keep_ghost)]

@@ -15,7 +15,7 @@ use super::fits::{cols_of, extends, finds_in, no_query};
 use super::meaning::one_column;
 use super::queried_found::{column_values, is_findings, lemma_finds, not_nested};
 use super::queried_proof::{found_under, has_table, is_found, reads_found};
-use super::several_proof::{Run, is_led, ran};
+use super::several_proof::{Run, may_lead, ran};
 use super::staged::{How, is_read, is_table, lemma_named_read, once_of, once_place, with_left};
 use super::stages::{Told, only_column};
 use super::steps::is_begun;
@@ -76,7 +76,7 @@ pub(super) open spec fn rows_at(
 
 /// Whether the plans of a module have the two of a query in parentheses as the lowering makes
 /// them, from a state with this text, these names and this last cut: that of its rows is that
-/// of a lowered query ([`ran`]), which [`is_led`] says more of.
+/// of a lowered query ([`ran`]), which [`may_lead`] says more of.
 pub(super) open spec fn looked_at(
     text: Text,
     names: Seq<String>,
@@ -85,7 +85,7 @@ pub(super) open spec fn looked_at(
     sub: Pipeline,
 ) -> bool {
     &&& has_both(named, sub)
-    &&& is_led(sub) ==> exists|run: Run<'_>, i: int, set: Seq<(String, Term)>|
+    &&& may_lead(sub) ==> exists|run: Run<'_>, i: int, set: Seq<(String, Term)>|
         {
             &&& #[trigger] rows_at(named, run, i, set)
             &&& both_at(named, sub, i, i + 1)
@@ -328,7 +328,7 @@ proof fn lemma_looked_more(
     let (i, j) = choose|i: int, j: int| #[trigger] both_at(named, sub, i, j);
     assert(more[i] == named[i] && more[j] == named[j]);
     assert(both_at(more, sub, i, j));
-    if is_led(sub) {
+    if may_lead(sub) {
         let (run, i, set) = choose|run: Run<'_>, i: int, set: Seq<(String, Term)>|
             {
                 &&& #[trigger] rows_at(named, run, i, set)

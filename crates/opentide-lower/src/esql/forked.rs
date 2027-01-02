@@ -38,8 +38,7 @@ use super::expr::{Column, Env, Lower};
 use super::fits::{cols_of, extends, known_of, lemma_extends_refl, lemma_extends_trans};
 #[cfg(verus_keep_ghost)]
 use super::forked_proof::{
-    Forked, branches_give, fork_columns, fork_step, leaves_fork, lemma_fork_alike_one,
-    lemma_gives_fork, puts_together, sets_tag, tags,
+    Forked, branches_give, fork_columns, fork_step, leaves_fork, lemma_gives_fork, sets_tag, tags,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning;
@@ -61,9 +60,7 @@ use super::steps::{
     lemma_more,
 };
 #[cfg(verus_keep_ghost)]
-use super::united::{cols_each, plans_each};
-#[cfg(verus_keep_ghost)]
-use super::united_proof::{alike, of_one_shape};
+use super::united::unions;
 #[cfg(verus_keep_ghost)]
 use super::value::doubled;
 use super::value::{Ty, stored};
@@ -257,7 +254,7 @@ pub(super) open spec fn fork_rel(t: Told, of: Seq<Pipeline>, runs: Seq<Branch<'_
 }
 
 /// What is asked for the claim: what each branch asks, no branch ending in a `SORT`, and
-/// columns that the union can put together.
+/// a column `_fork` that none of them stores elsewhere.
 pub(super) open spec fn fork_ready(
     b: Before<'_>,
     of: Seq<Pipeline>,
@@ -270,7 +267,6 @@ pub(super) open spec fn fork_ready(
     &&& branch_asks(b, of, runs, t)
     &&& forall|i: int| 0 <= i < runs.len() ==> (#[trigger] runs[i]).pipe.turns().len() == 0
     &&& leaves_fork(cols)
-    &&& of_one_shape(cols)
 }
 
 /// Where the branches before branch `i` are ready, its walk started from the lowering before
@@ -465,7 +461,7 @@ proof fn lemma_forked(
     b: Before<'_>,
     of: Seq<Pipeline>,
     runs: Seq<Branch<'_>>,
-    made: Seq<Plan>,
+    made: Seq<(Plan, Env)>,
     now: Lower<'_>,
     r: Json,
     t: Told,
@@ -477,12 +473,11 @@ proof fn lemma_forked(
         forall|i: int| 0 <= i < runs.len() ==> #[trigger] ran_branch(b, of, runs, i),
         forall|i: int| 0 <= i < runs.len() ==> branch_kept(b, of, runs, i, now, t),
         made.len() == runs.len(),
-        forall|i: int| 0 <= i < made.len() ==> tags((#[trigger] made[i]).formal(), runs[i].made, i),
-        puts_together(r, made),
-        of_one_shape(Seq::new(runs.len(), |i: int| cols_of(runs[i].after.env))) ==> alike(
-            fork_columns(cols_of(runs[0].after.env)),
-            cols_of(now.env),
-        ),
+        forall|i: int|
+            0 <= i < made.len() ==> tags((#[trigger] made[i]).0.formal(), runs[i].made, i) && cols_of(
+                made[i].1,
+            ) == fork_columns(cols_of(runs[i].after.env)),
+        unions(made, cols_of(now.env), false, r),
         fork_ready(b, of, runs, t),
         b.first.s.named().push((b.name, b.input)).is_prefix_of(now.s.named()),
         gives(
@@ -543,7 +538,6 @@ proof fn lemma_forked(
         lemma_more(run.made, mid, h, cols_of(run.after.env), series, after);
     }
     assert(branches_give(forked, h, series, one));
-    lemma_fork_alike_one(forked.cols[0], forked.cols[0]);
     lemma_gives_fork(r, made, forked, h, cols, series, one);
     let got = then(one, standing(fork_step(forked)));
     let want = then(may, standing(fork_rel(t, of, runs)));
@@ -584,6 +578,47 @@ pub(super) open spec fn branch_kept(
     branch_asks(b, of, runs, t) ==> {
         &&& run.before.text@ == b.first.text@
         &&& run.after.s.named().is_prefix_of(now.s.named())
+    }
+}
+
+/// What the lowering keeps behind some branches: the plans that each of them had.
+spec fn all_kept(b: Before<'_>, runs: Seq<Branch<'_>>, now: Lower<'_>) -> bool {
+    &&& kept_so(b, now)
+    &&& forall|i: int|
+        0 <= i < runs.len() ==> (#[trigger] runs[i]).after.s.named().is_prefix_of(now.s.named())
+            && runs[i].before.text@ == b.first.text@
+}
+
+/// The same with one branch more.
+proof fn lemma_all_kept(
+    b: Before<'_>,
+    had: Seq<Branch<'_>>,
+    run: Branch<'_>,
+    before: Lower<'_>,
+    now: Lower<'_>,
+)
+    requires
+        all_kept(b, had, before),
+        now.text@ == before.text@,
+        now.names == before.names,
+        now.aggs is None,
+        before.s.named().is_prefix_of(now.s.named()),
+        run.after.s.named() == now.s.named(),
+        run.before.text@ == b.first.text@,
+    ensures
+        all_kept(b, had.push(run), now),
+{
+    let all = now.s.named();
+    assert(all.subrange(0, all.len() as int) =~= all);
+    lemma_prefix_on(b.first.s.named().push((b.name, b.input)), before.s.named(), all);
+    let runs = had.push(run);
+    assert forall|i: int| 0 <= i < runs.len() implies (
+    #[trigger] runs[i]).after.s.named().is_prefix_of(all) && runs[i].before.text@
+        == b.first.text@ by {
+        if i < had.len() {
+            assert(runs[i] == had[i]);
+            lemma_prefix_on(had[i].after.s.named(), before.s.named(), all);
+        }
     }
 }
 
@@ -882,28 +917,19 @@ impl Lower<'_> {
                             assert(had.take(i) =~= had);
                         }
                     }
-                    assert forall|t: Told| #[trigger] branch_asks(b, of@, runs, t) implies kept_so(b, *self)
-                            && forall|i: int| 0 <= i <= n ==> #[trigger] runs[i].after.s.named().is_prefix_of(
-                            self.s.named()) && runs[i].before.text@ == first.text@ by {
+                    assert forall|t: Told| #[trigger] branch_asks(b, of@, runs, t) implies all_kept(b, runs, *self) by {
                         broadcast use {lemma_extends_refl, lemma_extends_trans};
                         lemma_asks_fewer(b, of@, runs, t, n as int);
-                        assert(kept_so(b, before));
                         assert(is_for(t, before, start));
                         assert(runs[n as int] == run);
                         assert(all_ready(t, 0, steps, runs[n as int].been, steps.len()));
                         assert(mid.text@ == before.text@ && extends(before, mid) && mid.aggs is None);
                         assert(self.s == mid.s);
-                        let base = b.first.s.named().push((b.name, b.input));
-                        lemma_prefix_on(base, before.s.named(), self.s.named());
-                        assert(kept_so(b, *self));
-                        assert forall|i: int| 0 <= i <= n implies #[trigger] runs[i].after.s.named().is_prefix_of(
-                            self.s.named()) && runs[i].before.text@ == first.text@ by {
-                            if i < n {
-                                assert(runs[i] == had[i]);
-                                assert(branch_kept(b, of@, had, i, head, t));
-                                lemma_prefix_on(runs[i].after.s.named(), before.s.named(), self.s.named());
-                            }
+                        assert forall|i: int| 0 <= i < n implies (#[trigger] had[i]).after.s.named().is_prefix_of(
+                            before.s.named()) && had[i].before.text@ == first.text@ by {
+                            assert(branch_kept(b, of@, had, i, head, t));
                         }
+                        lemma_all_kept(b, had, run, before, *self);
                     }
                     assert forall|i: int, t: Told| 0 <= i <= n implies #[trigger] branch_kept(b, of@, runs, i, *self, t) by {
                         if branch_asks(b, of@, runs, t) {
@@ -963,7 +989,6 @@ impl Lower<'_> {
         proof! {
             if is_mine && of@.len() > 0 {
                 let now = *self;
-                let made = plans_each(all);
                 let after = Seq::new(runs.len(), |i: int| cols_of(runs[i].after.env));
                 assert(now.s == mid.s);
                 assert forall|t: Told| #[trigger] fork_ready(b, of@, runs, t) implies kept_behind(b, now) by {
@@ -1000,34 +1025,14 @@ impl Lower<'_> {
                     assert(kept_so(b, exit));
                     assert(kept_so(b, mid));
                     assert(leaves_fork(after));
-                    {
-                        let tagged = cols_each(all);
-                        assert forall|i: int| 0 <= i < all.len() implies #[trigger] tagged[i]
-                            == fork_columns(after[i]) by {
-                            assert(tags(all[i].0.formal(), runs[i].made, i));
-                            assert(meaning::stored(after[i], "_fork"@) == doubled("_fork"@));
-                        }
-                        assert forall|i: int| 0 <= i < all.len() implies alike(
-                            #[trigger] tagged[i],
-                            tagged[0],
-                        ) by {
-                            assert(alike(after[i], after[0]));
-                            assert(tags(all[i].0.formal(), runs[i].made, i));
-                            assert(tags(all[0].0.formal(), runs[0].made, 0));
-                            lemma_fork_alike_one(after[i], after[0]);
-                        }
-                        assert(of_one_shape(tagged));
-                        assert(alike(tagged[0], cols_of(now.env)));
-                        assert(tags(all[0].0.formal(), runs[0].made, 0));
-                    }
                     assert forall|i: int| 0 <= i < runs.len() implies branch_kept(b, of@, runs, i, now, t) by {
                         assert(branch_kept(b, of@, runs, i, exit, t));
                     }
-                    assert forall|i: int| 0 <= i < made.len() implies tags((#[trigger] made[i]).formal(), runs[i].made, i) by {
-                        assert(tags(all[i].0.formal(), runs[i].made, i));
+                    assert forall|i: int| 0 <= i < all.len() implies tags((#[trigger] all[i]).0.formal(), runs[i].made, i)
+                            && cols_of(all[i].1) == fork_columns(cols_of(runs[i].after.env)) by {
+                        assert(meaning::stored(after[i], "_fork"@) == doubled("_fork"@));
                     }
-                    assert(puts_together(r.formal(), made));
-                    lemma_forked(b, of@, runs, made, now, r.formal(), t, may);
+                    lemma_forked(b, of@, runs, all, now, r.formal(), t, may);
                 }
                 assert(runs.len() == of@.len());
                 assert(forall|i: int| 0 <= i < runs.len() ==> #[trigger] ran_branch(b, of@, runs, i));

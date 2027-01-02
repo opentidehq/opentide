@@ -21,13 +21,13 @@ use super::meant_proof::{lemma_run, run_so, walks};
 use super::queried_found::{column_values, value_cell};
 use super::queried_proof::found_under;
 use super::queried_told::{reads_field, rows_at};
-use super::several_proof::{Run, is_led, lemma_part_given, part_of, ran, run_ready};
+use super::several_proof::{Run, lemma_query_given, may_lead, query_part, query_ready, ran};
 use super::sorted_proof::{in_turn, turned};
 use super::staged::{
     How, gives, gives_so, is_read, is_table, lemma_read_less, once_of, once_place, with_left,
 };
 use super::stages::{Flow, Told, of_subquery, only_column, reordered};
-use super::steps::{is_begun, source_start};
+use super::steps::{by_of, is_begun, source_start};
 use crate::form::{Term, Value as _};
 use crate::made::nodes::{is_node, lemma_map_says};
 use crate::made::{each, each_pair, pair, says_plan};
@@ -249,10 +249,10 @@ pub(super) proof fn lemma_column_meant(
         is_read(h, w),
         rows_at(h.named, run, i, set),
         h.named[i].0 == found_under(sub.at, true),
-        is_led(sub),
+        may_lead(sub),
         is_begun(run.first, sub),
         ran(run, sub),
-        run_ready(h.t, run, sub),
+        query_ready(h.t, run, sub),
         !of_subquery(h.t, sub).newest,
         once_of(h.t, found_under(sub.at, true)) == Some(rows),
         only_column(cols_of(run.now.env), name),
@@ -275,8 +275,8 @@ pub(super) proof fn lemma_column_meant(
     assert(run.now.s.named().is_prefix_of(less.named)) by {
         assert(less.named.subrange(0, less.named.len() as int) =~= less.named);
     }
-    lemma_part_given(h.t, run, sub, less);
-    let part = part_of(h.t, run, sub);
+    lemma_query_given(h.t, run, sub, less);
+    let part = query_part(h.t, run, sub);
     let cols = part.cols;
     let stored = cols.known[name].stored;
     let at = once_place(w.run.id, under);
@@ -299,8 +299,9 @@ pub(super) proof fn lemma_column_meant(
     lemma_cut_rows(h.named[i].1, run.r, set, stored, p, near, at, before);
     let found = lemma_some_order(run.pipe.turns(), before);
     let got = Flow { cols, rows: in_turn(before, found), series: part.series };
+    let start = source_start(run.first, None, sub, by_of(run.been));
     let led = super::steps::led_by(
-        super::sources_proof::from_may(own, super::steps::source_of(sub)),
+        super::steps::begins(own, start, run.been),
         1,
         own,
         sub.steps@,
@@ -312,12 +313,7 @@ pub(super) proof fn lemma_column_meant(
     assert((part.may)(f));
     assert(got == Flow { rows: in_turn(f.rows, found), ..f });
     assert(led(got));
-    let start = source_start(run.first, None, sub);
-    assert(super::steps::begins(own, start, run.been) == super::sources_proof::from_may(
-        own,
-        super::steps::source_of(sub),
-    ) && start.from == 1) by {
-        reveal(super::steps::begins);
+    assert(start.from == 1) by {
         reveal(source_start);
     }
     assert(walks(run.first, start, sub, run.been, n, own, cut));

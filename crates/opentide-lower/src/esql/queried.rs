@@ -38,7 +38,7 @@ use super::queried_proof::{
 #[cfg(verus_keep_ghost)]
 use super::queried_told::{both_at, lemma_looks_more, looked_at, looks, reads_field, rows_at};
 #[cfg(verus_keep_ghost)]
-use super::several_proof::{Run, is_led, ran};
+use super::several_proof::{Run, may_lead, ran};
 #[cfg(verus_keep_ghost)]
 use super::stages::only_column;
 #[cfg(verus_keep_ghost)]
@@ -335,7 +335,7 @@ impl Lower<'_> {
             assert(is_findings(node, found_under(sub.at, true)));
             let (named, i) = (self.s.named(), mid.s.named().len() as int);
             assert(both_at(named, *sub, i, i + 1));
-            if is_led(*sub) {
+            if may_lead(*sub) {
                 let run = choose|run: Run<'_>| #[trigger] ran(run, *sub) && is_begun(run.first, *sub)
                     && run.first.text@ == first.text@ && run.first.s == first.s
                     && run.first.names == first.names && run.first.last_cut == first.last_cut
