@@ -1,0 +1,1 @@
+- **ES|QL: an `AND` and an `OR` on one field beside a boolean field are no longer mixed up** ([#6237](https://github.com/opentidehq/opentide/issues/6237)). `WHERE (n > 1 OR n == 1) AND b AND n > 0` found no event, and `WHERE (n >= 3 AND n == 3) OR b OR n < 3` found events with any `n`. Both now find what Elasticsearch finds.

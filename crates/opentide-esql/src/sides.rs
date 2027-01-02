@@ -479,10 +479,11 @@ impl Sides {
         Self::all_of(!and, kept).unwrap_or(Self::Constant(and))
     }
 
-    /// The two sides that are one now, or the one that it is. No list is among them.
-    fn taken_sides(&self) -> Vec<&Self> {
+    /// The sides that are one now by this connective, or the one that it is: an `AND` that is
+    /// one side of an `OR` stays one. No list is among them.
+    fn taken_sides(&self, and: bool) -> Vec<&Self> {
         match self {
-            Self::Taken(..) => self.chain(),
+            Self::Taken(_, _, of, ..) if *of == and => self.chain(),
             _ => vec![self],
         }
     }
@@ -492,9 +493,9 @@ impl Sides {
     pub(crate) fn chain(&self) -> Vec<&Self> {
         let and = match self {
             Self::Two(and, ..) => and,
-            Self::Taken(_, _, _, left, right) => {
-                let mut out = left.taken_sides();
-                out.extend(right.taken_sides());
+            Self::Taken(_, _, and, left, right) => {
+                let mut out = left.taken_sides(*and);
+                out.extend(right.taken_sides(*and));
                 return out;
             }
             _ => return vec![self],
@@ -709,6 +710,37 @@ mod tests {
             ),
         ] {
             assert_eq!(said(&of.simplified(&mut Of, is_where)), expected, "{of:?}");
+        }
+    }
+
+    /// The sides of a chain with another one in it, as the translation writes them.
+    #[test]
+    fn a_side_that_is_an_and_stays_one_side_of_an_or() {
+        let of = |and, left: Sides, right| Sides::Two(and, Box::new(left), Box::new(right));
+        for (of, expected) in [
+            // `(n > 1 AND n == 2) OR c OR n == 3`.
+            (
+                of(false, of(false, chain(true, &[4, 2]), one(7)), one(3)),
+                vec!["7", "[[2 & 4] | 3]", "[2 & 4]", "3"],
+            ),
+            // `(n > 1 OR n == 2) AND c AND n > 1`.
+            (
+                of(true, of(true, chain(false, &[4, 2]), one(7)), one(4)),
+                vec!["7", "[[4 | 2] & 4]", "[4 | 2]", "4"],
+            ),
+            // `(n == 1 OR n == 2) OR c OR n == 3`: one `IN` of three.
+            (
+                of(false, of(false, chain(false, &[1, 2]), one(7)), one(3)),
+                vec!["7", "[[1 | 2] | 3]", "1", "2", "3"],
+            ),
+        ] {
+            let simplified = of.simplified(&mut Of, false);
+            let chain = simplified.chain();
+            let mut sides: Vec<String> = chain.iter().map(|side| said(side)).collect();
+            for side in chain.iter().filter(|side| matches!(side, Sides::Taken(..))) {
+                sides.extend(side.chain().into_iter().map(said));
+            }
+            assert_eq!(sides, expected, "{of:?}");
         }
     }
 }
