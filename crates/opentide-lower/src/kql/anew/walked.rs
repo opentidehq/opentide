@@ -8,10 +8,12 @@
 use opentide_semantics::env::Stop;
 use opentide_semantics::json as formal;
 use opentide_semantics::meaning::World;
+use opentide_semantics::module as means_as;
 use opentide_semantics::value::{Record, Text, Value, below, column};
 use vstd::iset::ISet;
 use vstd::prelude::*;
 
+use crate::pattern::views;
 use crate::esql::value::doubled;
 use super::super::Kql;
 use super::super::applied_plan::lemma_expands_alike;
@@ -84,6 +86,28 @@ proof fn lemma_none_passed(cols: Seq<(String, Type)>)
     }
 }
 
+/// Each column that is passed on is one of the table's.
+proof fn lemma_passed_within(columns: Seq<(Text, Type)>, names: Seq<Name>, c: int)
+    requires
+        0 <= c < passed_of(columns, names).len(),
+    ensures
+        columns.contains(passed_of(columns, names)[c]),
+    decreases columns.len(),
+{
+    reveal(Seq::filter);
+    if columns.len() > 0 {
+        let rest = columns.drop_last();
+        let some = passed_of(rest, names);
+        if c < some.len() {
+            lemma_passed_within(rest, names, c);
+            let i = choose|i: int| 0 <= i < rest.len() && rest[i] == some[c];
+            assert(columns[i] == passed_of(columns, names)[c]);
+        } else {
+            assert(columns[columns.len() - 1] == passed_of(columns, names)[c]);
+        }
+    }
+}
+
 /// The columns that are passed on are the table's, each once.
 proof fn lemma_passed_columns(t: Tabled, cols: Seq<(String, Type)>, names: Seq<Name>)
     requires
@@ -98,14 +122,12 @@ proof fn lemma_passed_columns(t: Tabled, cols: Seq<(String, Type)>, names: Seq<N
                 cols[c].1,
             ),
 {
-    let keep = |c: (Text, Type)| is_asked(names, c.0);
     assert forall|c: int| 0 <= c < cols.len() implies found(t.columns, (#[trigger] cols[c]).0@)
         == Some(cols[c].1) && exists|i: int|
         0 <= i < t.columns.len() && #[trigger] t.columns[i] == (cols[c].0@, cols[c].1) by {
         let some = known(cols);
         assert(some[c] == (cols[c].0@, cols[c].1));
-        t.columns.filter_lemma(keep);
-        assert(t.columns.contains(t.columns.filter(keep)[c]));
+        lemma_passed_within(t.columns, names, c);
         let i = choose|i: int| 0 <= i < t.columns.len() && t.columns[i] == some[c];
         lemma_found_once(t.columns, i);
     }
@@ -202,7 +224,6 @@ proof fn lemma_one_walked(
     hide(covers_expansion);
     hide(after_stages);
     hide(expanded);
-    hide(gives);
     let ex = expansion(s);
     let first = one_of(t, cols, row, params);
     if let Does::Apply(x, of, _) = s.is {
@@ -299,7 +320,7 @@ pub(in crate::kql) open spec fn is_left(
     &&& to.order@.len() == 0
     &&& to.split@.len() == 0
     &&& forall|name: Text| #[trigger]
-        gone.map_values(|n: String| n@).contains(name) <==> titles(x).contains(name) || has_column(
+        views(gone).contains(name) <==> titles(x).contains(name) || has_column(
             known(made.columns@),
             name,
         )
@@ -391,6 +412,85 @@ proof fn lemma_goes_first(
     }
 }
 
+/// The columns that go on are those that KQL has, whatever the pipeline gives.
+#[verifier::spinoff_prover]
+proof fn lemma_columns_left(t: Tabled, x: Expand, from: Table, made: Table, to: Table, sub: Tabled,
+    gone: Seq<String>)
+    requires
+        t.columns == known(from.columns@),
+        sub.columns == known(made.columns@),
+        is_left(from, made, to, x, gone),
+        forall|name: Text| #[trigger] is_listed(t, x, name) == titles(x).contains(name),
+    ensures
+        applied_columns(t, x, sub) == known(to.columns@),
+{
+    let a = |c: (Text, Type)| !is_listed(t, x, c.0) || has_column(sub.columns, c.0);
+    let b = |c: (Text, Type)| !titles(x).contains(c.0) || has_column(known(made.columns@), c.0);
+    assert(a =~= b);
+    assert(made.columns@.len() == known(made.columns@).len());
+}
+
+/// The table of an `mv-apply` whose lists have names.
+proof fn lemma_applied_is(q: Asked, t: Tabled, s: Stage, x: Expand)
+    requires
+        !t.open,
+        s.is matches Does::Apply(y, _, _) && y == x && well_listed(t, x) && names_once(
+            t.columns,
+            x,
+        ),
+    ensures
+        applied(q, t, s).stored == t.stored,
+        applied(q, t, s).given == t.given,
+        applied(q, t, s).beside == t.beside,
+        applied(q, t, s).open == applied_stages(
+            q,
+            sub_table(t, x, Seq::empty()),
+            s,
+            stages_of(s),
+        ).open,
+        applied(q, t, s).columns == applied_columns(
+            t,
+            x,
+            applied_stages(q, sub_table(t, x, Seq::empty()), s, stages_of(s)),
+        ),
+{
+    reveal_with_fuel(applied, 1);
+}
+
+/// What is asked of the one row, as the lemmas below need it.
+#[verifier::spinoff_prover]
+proof fn lemma_one_asked(
+    q: Asked,
+    t: Tabled,
+    s: Stage,
+    cols: Seq<(String, Type)>,
+    row: Record,
+    params: Map<Text, Value>,
+)
+    requires
+        covers_apart(q, t, s),
+        is_passed(q, t, s, cols, row, params),
+    ensures
+        ({
+            let was = ends_as(q, t, s, expansion(s), cols, row, params);
+            &&& covers_one(q, t, s, cols, row, params)
+            &&& !was.open && plain_columns(was.columns) && apart(was.columns)
+            &&& s.is matches Does::Apply(x, _, _) && plain_lists(
+                one_of(t, cols, row, params),
+                x,
+                names_in(cols),
+            )
+        }),
+        t.beside is None,
+        t.stored == Map::<Text, Text>::empty(),
+        !t.open,
+        texts_of(cols).no_duplicates(),
+{
+    hide(ends_as);
+    assert(covers_one(q, t, s, cols, row, params));
+    assert(named_apart(cols));
+}
+
 /// What the table is that goes on.
 #[verifier::spinoff_prover]
 proof fn lemma_left_columns(
@@ -426,7 +526,7 @@ proof fn lemma_left_columns(
                 t,
                 x,
                 sub,
-                gone.map_values(|n: String| n@),
+                views(gone),
             ),
 {
     hide(applied_stages);
@@ -434,20 +534,43 @@ proof fn lemma_left_columns(
     hide(expanded);
     hide(goes_first);
     hide(plain_lists);
+    hide(shapes_alike);
+    hide(ends_as);
+    hide(is_left);
+    hide(applied);
+    hide(applied_columns);
+    hide(covers_apart);
+    hide(covers_one);
+    hide(is_listed);
+    hide(names_once);
+    hide(well_listed);
     let none: Record = Seq::empty();
     let ex = expansion(s);
     let pass = none_passed(cols);
     if let Does::Apply(x, of, asked) = s.is {
         let one = one_of(t, cols, none, pass);
         let n = names_in(cols);
-        let names = gone.map_values(|n: String| n@);
-        assert(covers_one(q, t, s, cols, none, pass));
-        lemma_one_alike(t, cols, none, pass);
+        let names = views(gone);
+        lemma_one_asked(q, t, s, cols, none, pass);
+        assert(shapes_alike(one, t, n)) by {
+            reveal(covers_apart);
+            reveal(covers_one);
+            lemma_passed_columns(t, cols, x.asked->0@);
+            lemma_one_alike(t, cols, none, pass);
+        }
+        assert(covers_anew(q, t, s, ex, cols, none, pass)) by {
+            reveal(covers_one);
+        }
         lemma_one_shape(q, t, s, ex, cols, none, pass, Seq::empty());
         let shape = applied_stages(q, sub_table(t, x, Seq::empty()), s, stages_of(s));
-        let sub0 = ends_as(q, t, s, ex, cols, none, pass);
-        assert(shape.columns == known(made.columns@));
         lemma_shape_closed(q, t, s, cols, none, pass);
+        assert(forall|name: Text| #[trigger]
+            names.contains(name) <==> titles(x).contains(name) || has_column(
+                known(made.columns@),
+                name,
+            )) by {
+            reveal(is_left);
+        }
         assert forall|sub: Tabled| sub.columns == known(made.columns@) implies #[trigger] goes_first(
             t,
             x,
@@ -456,17 +579,12 @@ proof fn lemma_left_columns(
         ) by {
             lemma_goes_first(t, x, one, n, sub, names);
         }
-        lemma_goes_first(t, x, one, n, sub0, names);
-        reveal_with_fuel(applied, 1);
-        assert(applied(q, t, s).columns == applied_columns(t, x, shape));
+        lemma_goes_first(t, x, one, n, shape, names);
         assert forall|sub: Tabled| sub.columns == known(made.columns@) implies #[trigger]
             applied_columns(t, x, sub) == known(to.columns@) by {
-            let a = |c: (Text, Type)| !is_listed(t, x, c.0) || has_column(sub.columns, c.0);
-            let b = |c: (Text, Type)|
-                !titles(x).contains(c.0) || has_column(known(made.columns@), c.0);
-            assert(a =~= b);
+            lemma_columns_left(t, x, from, made, to, sub, gone);
         }
-        assert(applied_columns(t, x, shape) == known(to.columns@));
+        lemma_applied_is(q, t, s, x);
     }
 }
 
@@ -561,7 +679,6 @@ proof fn lemma_runs_inside(
         ),
 {
     hide(at_work);
-    hide(gives);
     hide(after_stages);
     hide(expanded);
     hide(walks_stage);
@@ -639,7 +756,6 @@ proof fn lemma_first_stands(
     ensures
         stands(k, one, q, one_of(t, cols, row, params)),
 {
-    hide(gives);
     hide(ends_as);
     if let Does::Apply(x, _, _) = s.is {
         let asked = x.asked->0@;
@@ -675,6 +791,51 @@ proof fn lemma_first_stands(
     }
 }
 
+/// What such an `mv-apply` is made of, and how its walk went.
+pub(in crate::kql) open spec fn walked_around(
+    ordered: bool,
+    k: Kql,
+    from: Table,
+    one: Table,
+    k1: Kql,
+    mid: Table,
+    k2: Kql,
+    made: Table,
+    to: Table,
+    s: Stage,
+    cols: Seq<(String, Type)>,
+    written: Seq<String>,
+    cells: Vec<Term>,
+    set: Seq<(String, Term)>,
+    params: Seq<(String, Term)>,
+    gone: Seq<String>,
+    after: Seq<String>,
+    second: formal::Json,
+    third: formal::Json,
+) -> bool {
+    &&& !from.open
+    &&& is_first(one, cols)
+    &&& is_one(one.plan.formal(), cols, written, cells)
+    &&& s.is matches Does::Apply(x, _, _) && x.asked matches Some(asked) && known(cols)
+        == passed_of(known(from.columns@), asked@) && is_left(from, made, to, x, gone)
+    &&& walks_stage(k, one, k1, mid, expansion(s))
+    &&& s.is matches Does::Apply(_, of, _) && walks_stages(ordered, k1, mid, k2, made, of@)
+    &&& k2.s.large().len() >= k1.s.large().len()
+    &&& k2.s.named().len() == k.s.named().len()
+    &&& is_around(
+        from.plan.formal(),
+        second,
+        third,
+        to.plan.formal(),
+        made.plan.formal(),
+        cols,
+        set,
+        params,
+        gone,
+        after,
+    )
+}
+
 /// Where a walk is over what such an `mv-apply` is made of, its promise holds.
 #[verifier::spinoff_prover]
 proof fn lemma_one_query(
@@ -706,32 +867,31 @@ proof fn lemma_one_query(
         sees(q, w),
         ordered == order_is_read(q.names),
         covers_applied_anew(q, t, s),
-        !from.open,
-        is_first(one, cols),
-        is_one(one.plan.formal(), cols, written, cells),
-        s.is matches Does::Apply(x, _, _) && x.asked matches Some(asked) && known(cols)
-            == passed_of(known(from.columns@), asked@) && is_left(from, made, to, x, gone),
-        walks_stage(k, one, k1, mid, expansion(s)),
-        s.is matches Does::Apply(_, of, _) && walks_stages(ordered, k1, mid, k2, made, of@),
-        k2.s.large().len() >= k1.s.large().len(),
-        k2.s.named().len() == k.s.named().len(),
-        is_around(
-            from.plan.formal(),
-            second,
-            third,
-            to.plan.formal(),
-            made.plan.formal(),
+        walked_around(
+            ordered,
+            k,
+            from,
+            one,
+            k1,
+            mid,
+            k2,
+            made,
+            to,
+            s,
             cols,
+            written,
+            cells,
             set,
             params,
             gone,
             after,
+            second,
+            third,
         ),
     ensures
         carries(k, from, k2, to, q, t, applied(q, t, s)),
 {
     hide(at_work);
-    hide(gives);
     hide(walks_stage);
     hide(walks_stages);
     hide(ends_as);
@@ -739,10 +899,15 @@ proof fn lemma_one_query(
     hide(is_around);
     hide(is_left);
     hide(runs_inside);
+    hide(is_one);
+    hide(is_first);
+    hide(covers_one);
+    hide(covers_apart);
+    hide(is_passed);
     let none: Record = Seq::empty();
     let pass = none_passed(cols);
     let u = applied(q, t, s);
-    let names = gone.map_values(|n: String| n@);
+    let names = views(gone);
     assert(t.columns == known(from.columns@)) by {
         reveal(at_work);
     }
@@ -750,7 +915,9 @@ proof fn lemma_one_query(
         reveal_with_fuel(covers_applied_anew, 1);
     }
     lemma_none_passed(cols);
-    assert(is_passed(q, t, s, cols, none, pass));
+    assert(is_passed(q, t, s, cols, none, pass)) by {
+        reveal(is_passed);
+    }
     assert(at_work(k, one, q, one_of(t, cols, none, pass))) by {
         reveal(at_work);
         lemma_one_at_work(k, from, one, q, t, cols, none, pass);
@@ -856,6 +1023,32 @@ proof fn lemma_left_at_work(
 {
 }
 
+/// The three nodes, read.
+proof fn lemma_around_read(
+    from: formal::Json,
+    second: formal::Json,
+    third: formal::Json,
+    to: formal::Json,
+    inner: formal::Json,
+    cols: Seq<(String, Type)>,
+    set: Seq<(String, Term)>,
+    params: Seq<(String, Term)>,
+    gone: Seq<String>,
+    after: Seq<String>,
+)
+    requires
+        is_around(from, second, third, to, inner, cols, set, params, gone, after),
+    ensures
+        forall|p: means_as::Plan| #[trigger]
+            says_plan(to, p) ==> exists|a: means_as::Plan, b: means_as::Plan| #[trigger]
+                passes_on(p, a, b, texts_of(cols), views(gone)) && says_plan(from, a) && says_plan(
+                    inner,
+                    b,
+                ),
+{
+    lemma_nodes_read(from, second, third, to, inner, cols, set, params, gone, after);
+}
+
 /// What the three nodes give.
 #[verifier::spinoff_prover]
 proof fn lemma_to_stands(
@@ -893,7 +1086,7 @@ proof fn lemma_to_stands(
             s,
             expansion(s),
             cols,
-            gone.map_values(|n: String| n@),
+            views(gone),
             known(made.columns@),
         ),
         is_around(
@@ -911,18 +1104,20 @@ proof fn lemma_to_stands(
     ensures
         gives(to.plan.formal(), k.s.named(), q, applied(q, t, s)),
 {
-    hide(gives);
     hide(runs_inside);
     hide(applied);
     hide(ends_as);
     hide(well_listed);
     hide(applied_columns);
-    let names = gone.map_values(|n: String| n@);
-    assert(covers_one(q, t, s, cols, Seq::empty(), none_passed(cols)));
-    assert(texts_of(cols).no_duplicates()) by {
-        assert(named_apart(cols));
-    }
-    lemma_nodes_read(
+    hide(covers_apart);
+    hide(covers_one);
+    hide(is_passed);
+    hide(plain_lists);
+    hide(is_around);
+    let names = views(gone);
+    lemma_one_asked(q, t, s, cols, Seq::empty(), none_passed(cols));
+    assert(gives(from.plan.formal(), k.s.named(), q, t));
+    lemma_around_read(
         from.plan.formal(),
         second,
         third,
@@ -972,26 +1167,26 @@ pub(in crate::kql) proof fn lemma_anew_walked(
     third: formal::Json,
 )
     requires
-        !from.open,
-        is_first(one, cols),
-        is_one(one.plan.formal(), cols, written, cells),
-        s.is matches Does::Apply(x, _, _) && x.asked matches Some(asked) && known(cols)
-            == passed_of(known(from.columns@), asked@) && is_left(from, made, to, x, gone),
-        walks_stage(k, one, k1, mid, expansion(s)),
-        s.is matches Does::Apply(_, of, _) && walks_stages(ordered, k1, mid, k2, made, of@),
-        k2.s.large().len() >= k1.s.large().len(),
-        k2.s.named().len() == k.s.named().len(),
-        is_around(
-            from.plan.formal(),
-            second,
-            third,
-            to.plan.formal(),
-            made.plan.formal(),
+        walked_around(
+            ordered,
+            k,
+            from,
+            one,
+            k1,
+            mid,
+            k2,
+            made,
+            to,
+            s,
             cols,
+            written,
+            cells,
             set,
             params,
             gone,
             after,
+            second,
+            third,
         ),
     ensures
         walks_anew(ordered, k, from, k2, Ok(to), s),
@@ -1003,6 +1198,7 @@ pub(in crate::kql) proof fn lemma_anew_walked(
     hide(is_left);
     hide(walks_stage);
     hide(walks_stages);
+    hide(walked_around);
     assert forall|q: Asked, w: World, t: Tabled|
         #![trigger at_work(k, from, q, t), sees(q, w)]
         at_work(k, from, q, t) && sees(q, w) && covers_applied_anew(q, t, s) && ordered

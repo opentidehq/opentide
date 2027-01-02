@@ -321,6 +321,13 @@ proof fn lemma_items_to(
 {
     let here = at_row(q, t, rows, i);
     let items = items_of(s);
+    // Said by the item, for what no value stands under has no value to ask by.
+    assert forall|k: int| 0 <= k < items.len() implies match (#[trigger] items[k]).gives {
+        Gives::Named(_, Some(_)) | Gives::Unnamed(_) => true,
+        _ => false,
+    } by {
+        let v = vs[k];
+    }
     assert forall|k: int| 0 <= k < items.len() implies match items[k].gives {
         Gives::Named(_, Some(e)) => value(here, e)(#[trigger] vs[k]),
         Gives::Unnamed(e) => value(here, e)(#[trigger] vs[k]),
@@ -353,6 +360,13 @@ proof fn lemma_items_from(
 {
     let here = at_row(q, t, rows, i);
     let items = items_of(s);
+    // Said by the item, for what no value stands under has no value to ask by.
+    assert forall|k: int| 0 <= k < items.len() implies match (#[trigger] items[k]).gives {
+        Gives::Named(_, Some(_)) | Gives::Unnamed(_) => true,
+        _ => false,
+    } by {
+        let v = vs[k];
+    }
     assert forall|k: int| 0 <= k < items.len() implies match items[k].gives {
         Gives::Named(_, Some(e)) => value(here, e)(#[trigger] vs[k]),
         Gives::Unnamed(e) => value(here, e)(#[trigger] vs[k]),

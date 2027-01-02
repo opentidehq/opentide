@@ -13,6 +13,7 @@ use super::super::types::Type;
 use super::plan::passes_on;
 use super::stands::texts_of;
 use super::{hides, param_of};
+use crate::pattern::views;
 use crate::cql::flow::maps::{lemma_drops, lemma_replaces};
 use crate::form::{Term, Value as _};
 use crate::made::nodes::{is_node, lemma_apply_says};
@@ -151,20 +152,20 @@ pub(in crate::kql) proof fn lemma_nodes_read(
     ensures
         forall|p: means_as::Plan| #[trigger]
             says_plan(to, p) ==> exists|a: means_as::Plan, b: means_as::Plan| #[trigger]
-                passes_on(p, a, b, texts_of(cols), gone.map_values(|n: String| n@)) && says_plan(
+                passes_on(p, a, b, texts_of(cols), views(gone)) && says_plan(
                     from,
                     a,
                 ) && says_plan(inner, b),
 {
     let columns = texts_of(cols);
-    let names = gone.map_values(|n: String| n@);
+    let names = views(gone);
     assert forall|p: means_as::Plan| #[trigger] says_plan(to, p) implies exists|
         a: means_as::Plan,
         b: means_as::Plan,
     | #[trigger]
         passes_on(p, a, b, columns, names) && says_plan(from, a) && says_plan(inner, b) by {
         lemma_drops(to, second, after, p);
-        assert(after.map_values(|n: String| n@) =~= columns.map_values(|c: Text| hides(c)));
+        assert(views(after) =~= columns.map_values(|c: Text| hides(c)));
         let run = *p->Map_input;
         lemma_apply_read(second, first, params, inner, run);
         let given = *run->Apply_input;
