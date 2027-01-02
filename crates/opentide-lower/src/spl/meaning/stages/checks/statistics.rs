@@ -738,7 +738,11 @@ pub proof fn check_median_blank(items: Seq<Value>, i: int, t: Text, sorted: Seq<
         0 <= i < items.len(),
         items[i] == Value::Str(t),
         amount(items[i]) is Some,
-        decimals(t) > power_read(tidy(t)),
+        decimals(t) > (if power_ends(t) {
+            0
+        } else {
+            power_read(tidy(t))
+        }),
         tidy(t) != t,
         !same_number(up, percentile_at(sorted, (50, 1), Method::Linear)),
     ensures
