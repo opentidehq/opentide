@@ -57,6 +57,8 @@ use super::super::super::flow::{May, Shape, Stage, asked, behind, flows, sound, 
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::{events, fit, in_turn, sits};
 #[cfg(verus_keep_ghost)]
+use super::super::super::lemma_still_sure;
+#[cfg(verus_keep_ghost)]
 use super::super::super::meaning::{Asked, Layout, args_of, argument, items_of};
 #[cfg(verus_keep_ghost)]
 use super::super::super::names::texts_of;
@@ -492,7 +494,12 @@ impl Lowerer<'_> {
             }
         }
         proof_decl! { let ghost input_formal = input.formal(); }
+        proof_decl! { let ghost first = *self; }
         let base = self.s.plan(&name, input, true);
+        proof! {
+            self.kept@ = first.sure();
+            lemma_still_sure(first, *self);
+        }
         proof_decl! {
             let ghost j_base = base.formal();
             let ghost now = self.plans();

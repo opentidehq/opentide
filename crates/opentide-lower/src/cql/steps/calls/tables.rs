@@ -12,6 +12,8 @@
 use super::*;
 
 use super::super::super::join::Table;
+#[cfg(verus_keep_ghost)]
+use super::super::super::kept_tables::entry_fits;
 use super::super::super::{DEPTH, SOURCE};
 use crate::form::{Plan, Term};
 
@@ -392,7 +394,13 @@ impl Lowerer<'_> {
                 base: self.base,
                 call: call.at,
             };
-            if let Some(old) = self.tables.insert(name, table) {
+            proof_decl! { let ghost (was, one) = (*self, (name, table)); }
+            let before = self.tables.insert(name, table);
+            proof! {
+                self.kept@ = was.sure();
+                assert(entry_fits(one, was.raw_plans()));
+            }
+            if let Some(old) = before {
                 self.unread(&old);
             }
         }
@@ -593,10 +601,18 @@ impl Lowerer<'_> {
             base: self.base,
             call: call.at,
         };
+        let name = name.clone();
+        proof_decl! { let ghost (kept_as, one) = (*self, (name, table)); }
+        let before_it = self.tables.insert(name, table);
         proof! {
-            assert(table.fits(now));
+            self.kept@ = kept_as.sure();
+            if kept_as.sure() {
+                assert(now == kept_as.raw_plans());
+                assert(entry_fits(one, now));
+            }
+            assert(self.plans() == now);
         }
-        if let Some(old) = self.tables.insert(name.clone(), table) {
+        if let Some(old) = before_it {
             self.unread(&old);
         }
         proof! {

@@ -137,10 +137,11 @@ pub open spec fn reads_included(
 
 /// The row of a table that a row of the subquery gives.
 spec fn tabled(g: Ground, s: Shape, inc: Seq<Text>, from: Record, to: Record) -> bool {
-    forall|name: Text| name.len() > 0 ==> #[trigger] value_at(to, name) == only(
-        event_of(g, s.query, s.cols, from),
-        Include::Only(inc),
-    )(name)
+    forall|name: Text|
+        name.len() > 0 ==> #[trigger] value_at(to, name) == only(
+            event_of(g, s.query, s.cols, from),
+            Include::Only(inc),
+        )(name)
 }
 
 /// The columns set on a row, and nothing else kept, are what `include` names of it.
@@ -271,7 +272,8 @@ proof fn lemma_places_in(order: Seq<int>)
         let j = choose|j: int| 0 <= j < order.len() && order[j] == i;
         assert(order[j] == i);
     }
-    assert forall|i: int, j: int| 0 <= i < j < n implies #[trigger] back[i] != #[trigger] back[j] by {
+    assert forall|i: int, j: int| 0 <= i < j < n implies #[trigger] back[i]
+        != #[trigger] back[j] by {
         assert(order[back[i]] == i && order[back[j]] == j);
     }
 }
@@ -378,8 +380,11 @@ pub(in crate::cql) proof fn lemma_included_once(
     }
     reveal(table_of);
     assert forall|w: World, p: means::Plan, at: Scope|
-        has_plans(w, names) && #[trigger] says_plan(j, p) implies (#[trigger] table(w, p, at)
-        matches Ok(made) && holds_rows(ground(w), to, made)) by {
+        has_plans(w, names) && #[trigger] says_plan(j, p) implies (#[trigger] table(
+        w,
+        p,
+        at,
+    ) matches Ok(made) && holds_rows(ground(w), to, made)) by {
         let may = |g: Ground, made: Table| holds_rows(g, from, made);
         lemma_table_of(w, j, p, at, names, may);
         let made = table(w, p, at)->Ok_0;
@@ -454,8 +459,11 @@ pub(in crate::cql) proof fn lemma_gives_rows(
     let said = table_rows(source, read, Include::Only(inc));
     let holds = |g: Ground, made: Table| holds_rows(g, said, made);
     assert forall|w: World, p: means::Plan, at: Scope|
-        has_plans(w, names) && #[trigger] says_plan(j, p) implies (#[trigger] table(w, p, at)
-        matches Ok(made) && holds(ground(w), made)) by {
+        has_plans(w, names) && #[trigger] says_plan(j, p) implies (#[trigger] table(
+        w,
+        p,
+        at,
+    ) matches Ok(made) && holds(ground(w), made)) by {
         assert(says_map(p, input, of, Some(Seq::<Text>::empty()), Seq::empty()));
         lemma_one_run(w, p, at, input, names, s, source, read, may, of, inc);
     }

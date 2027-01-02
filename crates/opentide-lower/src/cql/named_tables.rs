@@ -15,7 +15,17 @@ use opentide_cql::reading::Call;
 use opentide_cql::reading::{Stage as Written, Step};
 use vstd::prelude::*;
 
+use crate::form::Plan;
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
+#[cfg(verus_keep_ghost)]
+use crate::session::refers;
+#[cfg(verus_keep_ghost)]
+use crate::told::plans::has_all;
+
 use super::Lowerer;
+#[cfg(verus_keep_ghost)]
+use super::kept_tables::table_plan;
 use super::read_written;
 #[cfg(verus_keep_ghost)]
 use super::stages::read::joins::{defined_table, defines, last_defining};
@@ -206,10 +216,51 @@ impl Lowerer<'_> {
 
     /// Where the table of this name that the lowering has was defined: which text, and where
     /// in it.
-    // unproved(library): vstd has no specification of `BTreeMap::get` by `&str`; it claims nothing
-    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            r is None ==> !self.tables.has(name@),
+    )]
     fn table_made(&self, name: &str) -> Option<(usize, ByteSpan)> {
         let table = self.tables.get(name)?;
         Some((table.base, table.call))
+    }
+
+    /// A reference to the plan of a table, which gets its name where a stage reads it first.
+    /// `None` where another table of the name has been read: one that the query or a saved
+    /// search defined before.
+    #[verus_spec(r =>
+        ensures
+            final(self).query == old(self).query,
+            final(self).depth == old(self).depth,
+            has_all(final(self).plans(), old(self).plans()),
+            r matches Some(rows) ==> refers(rows.formal(), table_plan(name@)),
+    )]
+    pub(super) fn named_table(&mut self, name: &str) -> Option<Plan> {
+        proof_decl! { let ghost was = *self; }
+        let read = self.tables.get(name)?.plan.is_none();
+        let mut named = "table::".to_owned();
+        named.push_str(name);
+        proof! { assert(named@ =~= table_plan(name@)); }
+        if !read {
+            if self.s.has_plan(named.as_str()) {
+                return None;
+            }
+            if let Some(plan) = self.tables.taken(name) {
+                proof_decl! { let ghost formal = plan.formal(); }
+                self.s.plan(named.as_str(), plan, true);
+                proof! {
+                    let (of, more) = (was.raw_plans(), self.raw_plans());
+                    assert(more.plans =~= of.plans.push((named@, formal)));
+                    assert(more.plans[of.plans.len() as int] == (named@, formal));
+                    assert(has_all(more, of));
+                    self.kept@ = was.sure();
+                    if was.sure() {
+                        assert(was.tables.fit(of));
+                        assert(self.tables.fit(more));
+                    }
+                }
+            }
+        }
+        Some(Plan::named(named.as_str()))
     }
 }
