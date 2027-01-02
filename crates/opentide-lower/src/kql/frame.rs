@@ -12,7 +12,7 @@
 use std::rc::Rc;
 
 use opentide_semantics::canonical::get;
-use opentide_semantics::env::{Env, Fate, Scope, Stop};
+use opentide_semantics::env::{Env, Event, Fate, Scope, Stop};
 use opentide_semantics::form;
 use opentide_semantics::json as formal;
 use opentide_semantics::meaning::{World, term};
@@ -42,7 +42,9 @@ use super::listed::{
     among_texts, are_texts, are_worth, come_as, is_list, list_of, texts_come, texts_written,
     written_as,
 };
+use super::meaning::Tabled;
 use super::meaning::calls::{all_values, typed_by, typeof_of};
+use super::meaning::tables::unbound;
 use super::meaning::texts::{among, listed_members, matches_regex, on_text, text_operator};
 use super::meaning::values::{
     anything_said, as_written, asks, compared_sides, converted, either_revived, equality, negated,
@@ -65,6 +67,9 @@ use super::searched::{
     said_of_pattern, said_of_text, text_says, texts_only,
 };
 use super::searched::{lemma_row_says, row_says};
+use super::sourced::piped;
+use super::sourced::{at_hand, hand};
+use super::staged::{all_apart, all_fit, in_window, sees};
 use super::starred::{is_row, is_told_row, is_word, of_plain};
 use super::texts::reads::lemma_text_worth;
 use super::told_calls::{
@@ -78,7 +83,7 @@ use super::told_times::{
 };
 use super::tree::{
     Argument, Body, Call, Expr, Function, Let, Name, Of, Parameter, Primary, Says, Set, Sign,
-    Stands,
+    Stands, Tabular,
 };
 use super::types::Type;
 use super::worded::{
@@ -91,7 +96,7 @@ use super::{Held, Kql};
 use crate::esql::value::doubled;
 use crate::form::{Constant, Predicate, Term, Value as _};
 use crate::made::{
-    constant_says, dressed, each_says, lemma_dressed_term, plainly, says, says_term,
+    constant_says, dressed, each_says, lemma_dressed_term, plainly, says, says_plan, says_term,
 };
 use crate::profile::RowsSay;
 use crate::told::exact::{
@@ -139,15 +144,144 @@ pub(in crate::kql) open spec fn asked(k: Kql, row: Row, q: Asked) -> bool {
     &&& row.aggregates is None
     &&& has_its_strings(q)
     &&& given_values(k.given@, q.given)
+    &&& at_hand(hand(k), unbound(q))
+}
+
+/// The plans with a name, as a walk holds them.
+pub(in crate::kql) type Named = Seq<(Text, formal::Json)>;
+
+/// Whether a run has each plan with a name, and may go as deep as they are many.
+pub(in crate::kql) open spec fn plans_there(named: Named, w: World) -> bool {
+    &&& w.left >= named.len()
+    &&& forall|i: int|
+        0 <= i < named.len() ==> w.module.plans.contains_key((#[trigger] named[i]).0) && says_plan(
+            named[i].1,
+            w.module.plans[named[i].0],
+        )
+}
+
+/// Whether each plan that had a name has it still, in its place: only new ones came.
+pub(in crate::kql) open spec fn extends(was: Named, is: Named) -> bool {
+    &&& was.len() <= is.len()
+    &&& forall|i: int| 0 <= i < was.len() ==> #[trigger] is[i] == was[i]
+}
+
+/// Whether some plan is what a term says.
+pub(in crate::kql) open spec fn says_some(j: formal::Json) -> bool {
+    exists|p: means_as::Plan| #[trigger] says_plan(j, p)
+}
+
+/// [`plans_there`] of the plans that say something, which is what a walk asks: there is such a
+/// run whatever the plans are ([`lemma_run_with`]).
+#[verifier::opaque]
+pub(in crate::kql) open spec fn plans_said(named: Named, w: World) -> bool {
+    &&& w.left >= named.len()
+    &&& forall|i: int|
+        0 <= i < named.len() && says_some((#[trigger] named[i]).1) ==> w.module.plans.contains_key(
+            named[i].0,
+        ) && says_plan(named[i].1, w.module.plans[named[i].0])
+}
+
+/// A run that has every plan has those that say something.
+pub(in crate::kql) proof fn lemma_said(named: Named, w: World)
+    requires
+        plans_there(named, w),
+    ensures
+        plans_said(named, w),
+{
+    reveal(plans_said);
+}
+
+/// A run that has more plans has the fewer.
+pub(in crate::kql) proof fn lemma_fewer_plans(was: Named, is: Named, w: World)
+    requires
+        extends(was, is),
+        plans_said(is, w),
+    ensures
+        plans_said(was, w),
+{
+    reveal(plans_said);
+    assert forall|i: int|
+        0 <= i < was.len() && says_some((#[trigger] was[i]).1) implies w.module.plans.contains_key(
+        was[i].0,
+    ) && says_plan(was[i].1, w.module.plans[was[i].0]) by {
+        assert(is[i] == was[i]);
+    }
+}
+
+/// A plan for each name whose term says one.
+pub(in crate::kql) open spec fn planned(named: Named) -> Map<Text, means_as::Plan>
+    decreases named.len(),
+{
+    if named.len() == 0 {
+        Map::empty()
+    } else {
+        let rest = planned(named.drop_last());
+        let (name, j) = named.last();
+        if says_some(j) {
+            rest.insert(name, choose|p: means_as::Plan| says_plan(j, p))
+        } else {
+            rest
+        }
+    }
+}
+
+proof fn lemma_planned(named: Named)
+    requires
+        forall|i: int, j: int|
+            0 <= i < j < named.len() ==> (#[trigger] named[i]).0 != (#[trigger] named[j]).0,
+    ensures
+        forall|i: int|
+            0 <= i < named.len() && says_some((#[trigger] named[i]).1) ==> planned(
+                named,
+            ).contains_key(named[i].0) && says_plan(named[i].1, planned(named)[named[i].0]),
+    decreases named.len(),
+{
+    if named.len() > 0 {
+        let rest = named.drop_last();
+        assert forall|i: int, j: int| 0 <= i < j < rest.len() implies (#[trigger] rest[i]).0 != (
+        #[trigger] rest[j]).0 by {
+            assert(rest[i] == named[i] && rest[j] == named[j]);
+        }
+        lemma_planned(rest);
+        assert forall|i: int|
+            0 <= i < named.len() && says_some((#[trigger] named[i]).1) implies planned(
+            named,
+        ).contains_key(named[i].0) && says_plan(named[i].1, planned(named)[named[i].0]) by {
+            if i < rest.len() {
+                assert(rest[i] == named[i]);
+                assert(named[i].0 != named[named.len() - 1].0);
+            }
+        }
+    }
+}
+
+/// From a run that a meaning sees, one that has the plans too.
+pub(in crate::kql) proof fn lemma_run_with(q: Asked, w: World, named: Named) -> (v: World)
+    requires
+        sees(q, w),
+        all_apart(named),
+    ensures
+        sees(q, v),
+        plans_said(named, v),
+{
+    let v = World {
+        module: means_as::Module { plans: planned(named), ..w.module },
+        left: named.len(),
+        ..w
+    };
+    lemma_planned(named);
+    reveal(plans_said);
+    v
 }
 
 /// Of what a term is asked beside its columns: the environment, the tokenizers of the module,
-/// the time of the run and the row.
-pub(in crate::kql) type Moment = (Env, Map<Text, Text>, int, Record);
+/// the time of the run, the row, the plans with a name and the events of the time looked at.
+pub(in crate::kql) type Moment = (Env, Map<Text, Text>, int, Record, Named, Seq<Event>);
 
-/// That of a meaning.
-pub(in crate::kql) open spec fn moment(q: Asked) -> Moment {
-    (q.env, q.own, q.now, q.row)
+/// That of a meaning, with these plans.
+pub(in crate::kql) open spec fn moment(q: Asked, named: Named) -> Moment {
+    (q.env, q.own, q.now, q.row, named, q.events)
 }
 
 /// Whether a world and a place in it are of a moment ([`asks`]).
@@ -155,6 +289,8 @@ pub(in crate::kql) open spec fn is_then(m: Moment, w: World, at: Scope) -> bool 
     &&& w.env == m.0
     &&& w.module.tokenizers == m.1
     &&& w.run.now == m.2
+    &&& plans_said(m.4, w)
+    &&& in_window(w.run) == m.5
     &&& at == (Scope {
         row: m.3,
         of: Map::empty(),
@@ -231,8 +367,9 @@ pub(in crate::kql) open spec fn given_everywhere(
     given: Seq<(usize, Held)>,
     of: Map<nat, Bound>,
     q: Asked,
+    named: Named,
 ) -> bool {
-    given_always(given, of, q.env, q.own, q.now)
+    given_always(given, of, q.env, q.own, q.now, q.events, named)
 }
 
 /// The same of the environment, the tokenizers and the time of the run.
@@ -243,8 +380,75 @@ pub(in crate::kql) open spec fn given_always(
     env: Env,
     own: Map<Text, Text>,
     now: int,
+    events: Seq<Event>,
+    named: Named,
 ) -> bool {
-    forall|row: Record| #[trigger] given_holds(given, of, (env, own, now, row))
+    forall|row: Record| #[trigger] given_holds(given, of, (env, own, now, row, named, events))
+}
+
+/// With more plans a held value is what it was.
+pub(in crate::kql) proof fn lemma_held_later(held: Held, of: Bound, q: Asked, was: Named, is: Named)
+    requires
+        holds_value(held, of, moment(q, was)),
+        extends(was, is),
+    ensures
+        holds_value(held, of, moment(q, is)),
+{
+    if let Bound::Value(may, _, _) = of {
+        if let Held::Value(t, _) = held {
+            assert forall|w: World, at: Scope| #[trigger]
+                is_then(moment(q, is), w, at) implies worth_any(w, t, at, may) by {
+                lemma_fewer_plans(was, is, w);
+                assert(is_then(moment(q, was), w, at));
+            }
+        }
+    }
+}
+
+/// With more plans a walk holds what it held.
+pub(in crate::kql) proof fn lemma_given_later(
+    given: Seq<(usize, Held)>,
+    of: Map<nat, Bound>,
+    q: Asked,
+    was: Named,
+    is: Named,
+)
+    requires
+        given_holds(given, of, moment(q, was)),
+        extends(was, is),
+    ensures
+        given_holds(given, of, moment(q, is)),
+{
+    reveal(given_holds);
+    assert forall|n: nat| #[trigger] of.dom().contains(n) && of[n] is Value implies last_held(
+        given,
+        n,
+    ) is Some && holds_value(last_held(given, n)->0, of[n], moment(q, is)) by {
+        lemma_held_later(last_held(given, n)->0, of[n], q, was, is);
+    }
+}
+
+/// The same whatever row it reads.
+pub(in crate::kql) proof fn lemma_given_always_later(
+    given: Seq<(usize, Held)>,
+    of: Map<nat, Bound>,
+    q: Asked,
+    was: Named,
+    is: Named,
+)
+    requires
+        given_everywhere(given, of, q, was),
+        extends(was, is),
+    ensures
+        given_everywhere(given, of, q, is),
+{
+    reveal(given_always);
+    assert forall|row: Record| #[trigger]
+        given_holds(given, of, (q.env, q.own, q.now, row, is, q.events)) by {
+        let one = Asked { row, ..q };
+        assert(given_holds(given, of, (q.env, q.own, q.now, row, was, q.events)));
+        lemma_given_later(given, of, one, was, is);
+    }
 }
 
 /// What a walk holds whatever row it reads it holds at this one.
@@ -253,16 +457,17 @@ pub(in crate::kql) proof fn lemma_given_here(
     of: Map<nat, Bound>,
     q: Asked,
     row: Record,
+    named: Named,
 )
     requires
-        given_everywhere(given, of, q),
+        given_everywhere(given, of, q, named),
     ensures
         given_values(given, of),
-        given_holds(given, of, (q.env, q.own, q.now, row)),
+        given_holds(given, of, (q.env, q.own, q.now, row, named, q.events)),
 {
     reveal(given_always);
-    assert(given_holds(given, of, (q.env, q.own, q.now, row)));
-    lemma_given_values(given, of, (q.env, q.own, q.now, row));
+    assert(given_holds(given, of, (q.env, q.own, q.now, row, named, q.events)));
+    lemma_given_values(given, of, (q.env, q.own, q.now, row, named, q.events));
 }
 
 /// Whether a walk holds the value of each parameter that a meaning has one for.
@@ -514,12 +719,12 @@ pub(in crate::kql) open spec fn covered(q: Asked, e: Expr) -> bool
         Says::Among(op, left, set) => {
             &&& covered(q, *left)
             &&& type_of(q, *left) == Type::Str
-            &&& set_texts(q, set) matches Some(ss) && (((op@ == "in"@ || op@ == "!in"@) && no_list(
-                meaning::value(q, *left),
-                false,
-            )) || ((op@ == "has_any"@ || op@ == "has_all"@) && finds_texts(q, *left, ss)))
+            &&& among_rows(q, op@, *left, set) || (set_texts(q, set) matches Some(ss) && (((op@
+                == "in"@ || op@ == "!in"@) && no_list(meaning::value(q, *left), false)) || ((op@
+                == "has_any"@ || op@ == "has_all"@) && finds_texts(q, *left, ss))))
         },
         Says::Dynamic(c) => is_json(c),
+        Says::Scalar(t) => (q.reads)(q.given, *t) && is_rows(Seq::empty(), *t),
         Says::Chain(first, rest) => {
             &&& 0 < rest@.len() <= super::DEEPEST
             &&& covered(q, *first)
@@ -676,6 +881,56 @@ pub(in crate::kql) open spec fn text_said(c: Option<Value>) -> Text {
     }
 }
 
+/// Whether what the grammar reads as a table has rows, by what the query writes alone: a
+/// pipeline with a stage, or the name of a `let` of a table where no column has it.
+pub(in crate::kql) open spec fn is_rows(columns: Seq<(Text, Type)>, t: Tabular) -> bool {
+    t.stages@.len() > 0 || ((*t.source).is matches Primary::Named(name) && found(
+        columns,
+        name.text@,
+    ) is None && (name.stands matches Stands::Let(one) && one.of is Table))
+}
+
+/// Whether it is `a in (T)` or `a !in (T)` of what [`is_rows`].
+pub(in crate::kql) open spec fn in_rows(e: Expr, columns: Seq<(Text, Type)>) -> bool {
+    e.says matches Says::Among(op, _, Set::Table(t)) && (op@ == "in"@ || op@ == "!in"@) && is_rows(
+        columns,
+        *t,
+    )
+}
+
+/// Whether each value that may come is a text, or none.
+pub(in crate::kql) open spec fn gives_texts(a: Comes) -> bool {
+    forall|v: Value| #[trigger] a(Ok(v)) ==> one(v) is Str || one(v) is Missing
+}
+
+/// Whether what an expression may be is always a value: it never makes the query fail.
+pub(in crate::kql) open spec fn no_stop(a: Comes) -> bool {
+    forall|f: Fate<Value>| #[trigger] a(f) ==> f is Ok
+}
+
+/// Whether the first column of a table holds texts and nothing else, as a `string` column of
+/// Kusto does. A row of events may hold another value there, such as a number, and a set
+/// counts the numbers `1` and `1.0` as one value where their texts are two.
+pub(in crate::kql) open spec fn holds_texts(q: Asked, t: Tabled) -> bool {
+    forall|rows: Seq<Record>, i: int|
+        #![trigger (t.may)(Ok::<Seq<Record>, Stop>(rows)), rows[i]]
+        (t.may)(Ok::<Seq<Record>, Stop>(rows)) && all_fit(q, t, rows) && 0 <= i < rows.len()
+            ==> one(column(Value::Map(rows[i]), t.columns[0].0)) is Str
+}
+
+/// Whether `in` or `!in` looks for a text with no list in it among the texts of a table that
+/// the reader of the theorem has shown covered.
+pub(in crate::kql) open spec fn among_rows(q: Asked, op: Text, left: Expr, set: Set) -> bool {
+    &&& op == "in"@ || op == "!in"@
+    &&& no_list(meaning::value(q, left), false)
+    &&& no_stop(meaning::value(q, left))
+    &&& gives_texts(meaning::value(q, left))
+    &&& set matches Set::Table(t) && is_rows(q.columns, *t) && (q.reads)(q.given, *t) && piped(
+        outside(q),
+        *t,
+    ).columns[0].1 == Type::Str && holds_texts(outside(q), piped(outside(q), *t))
+}
+
 /// The texts that the set of `in` or `has_any` is said of: literals, one `dynamic` list of
 /// texts, or the name of a `let` of such a list.
 pub(in crate::kql) open spec fn set_texts(q: Asked, set: Set) -> Option<Seq<Text>> {
@@ -749,25 +1004,54 @@ pub(in crate::kql) open spec fn holds(q: Asked, e: Expr) -> bool
 }
 
 // ------------------------------------------------------------------ what a step promises
+/// Whether whatever was at hand still is.
+pub(in crate::kql) open spec fn keeps_hand(before: Kql, after: Kql) -> bool {
+    forall|u: Asked| at_hand(hand(before), u) ==> #[trigger] at_hand(hand(after), u)
+}
+
 /// Whether what the tables of a query are read by stays as it was: its names, the catalogue
-/// the tables of `let`s that are made and what the parameters of a function stand for.
+/// and what the parameters of a function stand for. More tables of `let`s may be made, if each
+/// is what its `let` says.
 pub(in crate::kql) open spec fn reads_alike(before: Kql, after: Kql) -> bool {
     &&& after.names == before.names
     &&& after.told == before.told
     &&& after.ordered == before.ordered
     &&& after.catalog == before.catalog
-    &&& after.made == before.made
+    &&& keeps_hand(before, after)
     &&& after.given@ == before.given@
 }
 
 /// Whether a walk goes on by what it went by, and has what it had of its limits' marks and
-/// of the plans with a name: no expression that is covered gives a plan one.
+/// of the plans with a name, each in its place, with their names still apart.
 pub(in crate::kql) open spec fn goes_on(before: Kql, after: Kql) -> bool {
     &&& after.s.follows() == before.s.follows()
-    &&& after.s.named() == before.s.named()
+    &&& extends(before.s.named(), after.s.named())
+    &&& all_apart(before.s.named()) ==> all_apart(after.s.named())
     &&& after.s.large().len() >= before.s.large().len()
     &&& after.work >= before.work
     &&& reads_alike(before, after)
+}
+
+/// Whether what was at hand for one query, if it was, still is. A walk that reads a body in
+/// an expression may make a table of a `let`, which is right only for a query whose body is
+/// covered: so the walks say this of each query that they say what they made of.
+pub(in crate::kql) open spec fn hand_goes(u: Asked, before: Kql, after: Kql) -> bool {
+    at_hand(hand(before), u) ==> at_hand(hand(after), u)
+}
+
+/// [`goes_on`], with what is at hand for this one query.
+pub(in crate::kql) open spec fn goes_with(u: Asked, before: Kql, after: Kql) -> bool {
+    &&& after.s.follows() == before.s.follows()
+    &&& extends(before.s.named(), after.s.named())
+    &&& all_apart(before.s.named()) ==> all_apart(after.s.named())
+    &&& after.s.large().len() >= before.s.large().len()
+    &&& after.work >= before.work
+    &&& after.names == before.names
+    &&& after.told == before.told
+    &&& after.ordered == before.ordered
+    &&& after.catalog == before.catalog
+    &&& hand_goes(u, before, after)
+    &&& after.given@ == before.given@
 }
 
 /// Whether a walk met no limit from here to there: no part was too large for a module
@@ -777,10 +1061,26 @@ pub(in crate::kql) open spec fn had_room(before: Kql, after: Kql) -> bool {
     after.s.large().len() == before.s.large().len() && after.work < super::MOST_WORK
 }
 
-/// The same of a walk that begins with the value of each parameter that the meaning has: what
-/// it makes is then what the query means.
-pub(in crate::kql) open spec fn ready(q: Asked, before: Kql, after: Kql) -> bool {
-    had_room(before, after) && given_holds(before.given@, q.given, moment(q))
+/// The same of a walk that begins with the value of each parameter that the meaning has, in a
+/// run that has the plans which the walk named: what it makes is then what the query means.
+pub(in crate::kql) open spec fn ready(q: Asked, w: World, before: Kql, after: Kql) -> bool {
+    &&& had_room(before, after)
+    &&& given_holds(before.given@, q.given, moment(q, before.s.named()))
+    &&& plans_said(after.s.named(), w)
+}
+
+/// A walk that is ready at its end is ready for each part of it.
+pub(in crate::kql) proof fn lemma_ready_at(q: Asked, w: World, before: Kql, mid: Kql, after: Kql)
+    requires
+        ready(q, w, before, after),
+        goes_with(unbound(q), before, mid),
+        goes_with(unbound(q), mid, after),
+    ensures
+        ready(q, w, before, mid),
+        ready(q, w, mid, after),
+{
+    lemma_fewer_plans(mid.s.named(), after.s.named(), w);
+    lemma_given_later(before.given@, q.given, q, before.s.named(), mid.s.named());
 }
 
 /// What the walk of `*` promises, which is no value of the query's: the module's row.
@@ -1013,9 +1313,9 @@ pub(in crate::kql) open spec fn walks(
     forall|q: Asked, w: World, at: Scope|
         #![trigger asked(before, row0, q), asks(q, w, at)]
         asked(before, row0, q) && asks(q, w, at) && covered(q, of) ==> {
-            &&& goes_on(before, after)
+            &&& goes_with(unbound(q), before, after)
             &&& row1 == row0
-            &&& ready(q, before, after) ==> means(r, q, w, at, of)
+            &&& ready(q, w, before, after) ==> means(r, q, w, at, of)
         }
 }
 
@@ -1030,14 +1330,15 @@ pub(in crate::kql) open spec fn walks_let(before: Kql, after: Kql, of: Expr, r: 
     forall|q: Asked, w: World, at: Scope|
         #![trigger asks(q, w, at), covered(q, of)]
         q.rows == before.s.follows().says().rows && q.columns.len() == 0 && !q.open && q.stored
-            == Map::<Text, Text>::empty() && given_values(before.given@, q.given) && asks(q, w, at)
-            && covered(q, of) ==> goes_on(before, after) && (ready(q, before, after) ==> means(
-            r,
+            == Map::<Text, Text>::empty() && given_values(before.given@, q.given) && at_hand(
+            hand(before),
+            unbound(q),
+        ) && asks(q, w, at) && covered(q, of) ==> goes_with(unbound(q), before, after) && (ready(
             q,
             w,
-            at,
-            of,
-        ))
+            before,
+            after,
+        ) ==> means(r, q, w, at, of))
 }
 
 /// Whether a term is one that no other step takes for the whole row.
@@ -1074,9 +1375,9 @@ pub(in crate::kql) open spec fn walks_test(
     forall|q: Asked, w: World, at: Scope|
         #![trigger asked(before, row0, q), asks(q, w, at)]
         asked(before, row0, q) && asks(q, w, at) && holds(q, of) ==> {
-            &&& goes_on(before, after)
+            &&& goes_with(unbound(q), before, after)
             &&& row1 == row0
-            &&& ready(q, before, after) ==> may_be(w, r, at, meaning::test(q, of))
+            &&& ready(q, w, before, after) ==> may_be(w, r, at, meaning::test(q, of))
         }
 }
 
@@ -1094,9 +1395,9 @@ pub(in crate::kql) open spec fn walks_each(
         #![trigger asked(before, row0, q), asks(q, w, at)]
         asked(before, row0, q) && asks(q, w, at) && (forall|i: int|
             0 <= i < of.len() ==> holds(q, #[trigger] of[i])) ==> {
-            &&& goes_on(before, after)
+            &&& goes_with(unbound(q), before, after)
             &&& row1 == row0
-            &&& ready(q, before, after) ==> forall|i: int|
+            &&& ready(q, w, before, after) ==> forall|i: int|
                 0 <= i < of.len() ==> may_be(w, #[trigger] r[i], at, meaning::test(q, of[i]))
         }
 }
@@ -1352,6 +1653,7 @@ pub(in crate::kql) proof fn lemma_as_term(
             #![trigger asked(k, row0, q), asks(q, w, at)]
             asked(k, row0, q) && asks(q, w, at) && covered(q, of) && ready(
                 q,
+                w,
                 k,
                 after,
             ) implies means(Expressed::Value(r.0, r.1), q, w, at, of) by {
@@ -1406,7 +1708,7 @@ pub(in crate::kql) proof fn lemma_as_test(
 {
     assert forall|q: Asked, w: World, at: Scope|
         #![trigger asked(k, row0, q), asks(q, w, at)]
-        asked(k, row0, q) && asks(q, w, at) && holds(q, of) && ready(q, k, after) implies may_be(
+        asked(k, row0, q) && asks(q, w, at) && holds(q, of) && ready(q, w, k, after) implies may_be(
         w,
         r,
         at,
@@ -1538,13 +1840,12 @@ pub(in crate::kql) proof fn lemma_placed(
 {
     assert forall|q: Asked, w: World, at: Scope|
         #![trigger asked(k, row0, q), asks(q, w, at)]
-        asked(k, row0, q) && asks(q, w, at) && covered(q, of) && ready(q, k, after) implies means(
-        r,
-        q,
-        w,
-        at,
-        of,
-    ) by {
+        asked(k, row0, q) && asks(q, w, at) && covered(q, of) && ready(
+            q,
+            w,
+            k,
+            after,
+        ) implies means(r, q, w, at, of) by {
         assert(means(bare, q, w, at, of));
         match bare {
             Expressed::Value(t, ty) => {
@@ -1598,8 +1899,11 @@ pub(in crate::kql) proof fn lemma_level(
 {
     assert forall|q: Asked, w: World, at: Scope|
         #![trigger asked(k, row0, q), asks(q, w, at)]
-        asked(k, row0, q) && asks(q, w, at) && covered(q, of) implies goes_on(k, after) && row1
-        == row0 && (ready(q, k, after) ==> means(r, q, w, at, of)) by {
+        asked(k, row0, q) && asks(q, w, at) && covered(q, of) implies goes_with(
+        unbound(q),
+        k,
+        after,
+    ) && row1 == row0 && (ready(q, w, k, after) ==> means(r, q, w, at, of)) by {
         assert(asked(deeper, row0, q));
     }
 }
@@ -1782,13 +2086,8 @@ pub(in crate::kql) proof fn lemma_named(k: Kql, row: Row, after: Kql, of: Expr, 
     };
     assert forall|q: Asked, w: World, at: Scope|
         #![trigger asked(k, row, q), asks(q, w, at)]
-        asked(k, row, q) && asks(q, w, at) && covered(q, of) implies goes_on(k, after) && means(
-        r,
-        q,
-        w,
-        at,
-        of,
-    ) by {
+        asked(k, row, q) && asks(q, w, at) && covered(q, of) implies goes_with(unbound(q), k, after)
+        && means(r, q, w, at, of) by {
         let ty = found(q.columns, name.text@)->0;
         let t = term_in(r);
         let held = column(Value::Map(q.row), name.text@);
@@ -1876,9 +2175,12 @@ pub(in crate::kql) proof fn lemma_every(
     };
     assert forall|q: Asked, w: World, at: Scope|
         #![trigger asked(k, row0, q), asks(q, w, at)]
-        asked(k, row0, q) && asks(q, w, at) && covered(q, of) implies goes_on(k, after) && row1
-        == row0 && (ready(q, k, after) ==> means(Expressed::Test(r), q, w, at, of)) by {
-        if ready(q, k, after) {
+        asked(k, row0, q) && asks(q, w, at) && covered(q, of) implies goes_with(
+        unbound(q),
+        k,
+        after,
+    ) && row1 == row0 && (ready(q, w, k, after) ==> means(Expressed::Test(r), q, w, at, of)) by {
+        if ready(q, w, k, after) {
             let may = meaning::tests(q, of);
             assert(meaning::test(q, of) == all_of(may));
             assert forall|p: means_as::Predicate| #[trigger] says(r.formal(), p) implies comes_to(
@@ -1924,9 +2226,12 @@ pub(in crate::kql) proof fn lemma_some(
     };
     assert forall|q: Asked, w: World, at: Scope|
         #![trigger asked(k, row0, q), asks(q, w, at)]
-        asked(k, row0, q) && asks(q, w, at) && covered(q, of) implies goes_on(k, after) && row1
-        == row0 && (ready(q, k, after) ==> means(Expressed::Test(r), q, w, at, of)) by {
-        if ready(q, k, after) {
+        asked(k, row0, q) && asks(q, w, at) && covered(q, of) implies goes_with(
+        unbound(q),
+        k,
+        after,
+    ) && row1 == row0 && (ready(q, w, k, after) ==> means(Expressed::Test(r), q, w, at, of)) by {
+        if ready(q, w, k, after) {
             let may = meaning::tests(q, of);
             assert(meaning::test(q, of) == any_of(may));
             assert forall|p: means_as::Predicate| #[trigger] says(r.formal(), p) implies comes_to(
@@ -1972,10 +2277,13 @@ pub(in crate::kql) proof fn lemma_negated(
 {
     assert forall|q: Asked, w: World, at: Scope|
         #![trigger asked(k, row0, q), asks(q, w, at)]
-        asked(k, row0, q) && asks(q, w, at) && covered(q, of) implies goes_on(k, after) && row1
-        == row0 && (ready(q, k, after) ==> means(Expressed::Test(r), q, w, at, of)) by {
+        asked(k, row0, q) && asks(q, w, at) && covered(q, of) implies goes_with(
+        unbound(q),
+        k,
+        after,
+    ) && row1 == row0 && (ready(q, w, k, after) ==> means(Expressed::Test(r), q, w, at, of)) by {
         assert(holds(q, one));
-        if ready(q, k, after) {
+        if ready(q, w, k, after) {
             let may = meaning::test(q, one);
             assert forall|p: means_as::Predicate| #[trigger] says(r.formal(), p) implies comes_to(
                 w,
@@ -2018,16 +2326,19 @@ pub(in crate::kql) proof fn lemma_one_more(
     assert forall|q: Asked, w: World, at: Scope|
         #![trigger asked(k, row0, q), asks(q, w, at)]
         asked(k, row0, q) && asks(q, w, at) && (forall|j: int|
-            0 <= j < more.len() ==> holds(q, #[trigger] more[j])) implies goes_on(k, k2) && row2
-        == row0 && (ready(q, k, k2) ==> forall|j: int|
+            0 <= j < more.len() ==> holds(q, #[trigger] more[j])) implies goes_with(
+        unbound(q),
+        k,
+        k2,
+    ) && row2 == row0 && (ready(q, w, k, k2) ==> forall|j: int|
         0 <= j < more.len() ==> may_be(w, #[trigger] all[j], at, meaning::test(q, more[j]))) by {
         assert forall|j: int| 0 <= j < i implies holds(q, #[trigger] of.take(i)[j]) by {
             assert(more[j] == of.take(i)[j]);
         }
         assert(more[i] == of[i]);
         assert(asked(k1, row1, q));
-        if ready(q, k, k2) {
-            assert(ready(q, k, k1) && ready(q, k1, k2));
+        if ready(q, w, k, k2) {
+            lemma_ready_at(q, w, k, k1, k2);
             assert forall|j: int| 0 <= j < more.len() implies may_be(
                 w,
                 #[trigger] all[j],
@@ -2202,7 +2513,7 @@ proof fn lemma_sides_compared(
         ),
         asks(q, w, at),
         q.rows == k3.s.follows().says().rows,
-        ready(q, k3, k2),
+        ready(q, w, k3, k2),
         of.says matches Says::Compare(op, l, h) && means(
             Expressed::Value(left.0, left.1),
             q,
@@ -2453,19 +2764,20 @@ pub(in crate::kql) proof fn lemma_two_compared(
     };
     assert forall|q: Asked, w: World, at: Scope|
         #![trigger asked(k, row0, q), asks(q, w, at)]
-        asked(k, row0, q) && asks(q, w, at) && covered(q, of) implies goes_on(k, k2) && row2 == row0
-        && (ready(q, k, k2) ==> means(r, q, w, at, of)) by {
-        assert(l.says is Star ==> goes_on(k, k1) && row1 == row0);
+        asked(k, row0, q) && asks(q, w, at) && covered(q, of) implies goes_with(unbound(q), k, k2)
+        && row2 == row0 && (ready(q, w, k, k2) ==> means(r, q, w, at, of)) by {
+        assert(l.says is Star ==> goes_with(unbound(q), k, k1) && row1 == row0);
         assert(!(l.says is Star) ==> covered(q, *l));
         assert(covered(q, *h));
-        assert(goes_on(k, k1) && row1 == row0);
+        assert(goes_with(unbound(q), k, k1) && row1 == row0);
         assert(asked(k1, row1, q));
-        assert(goes_on(k1, k3));
-        assert(goes_on(k3, k2)) by {
+        assert(goes_with(unbound(q), k1, k3));
+        assert(goes_with(unbound(q), k3, k2)) by {
             reveal(tells_compared);
         }
-        if ready(q, k, k2) {
-            assert(ready(q, k, k1) && ready(q, k1, k3) && ready(q, k3, k2));
+        if ready(q, w, k, k2) {
+            lemma_ready_at(q, w, k, k1, k2);
+            lemma_ready_at(q, w, k1, k3, k2);
             if l.says is Star {
                 lemma_sides_starred(k3, k2, q, w, at, of, left, right, r);
             } else if searches(q, op@, *l, *h) {
@@ -2536,12 +2848,13 @@ pub(in crate::kql) proof fn lemma_ranged(
     };
     assert forall|q: Asked, w: World, at: Scope|
         #![trigger asked(k, row0, q), asks(q, w, at)]
-        asked(k, row0, q) && asks(q, w, at) && covered(q, of) implies goes_on(k, k3) && row3 == row0
-        && (ready(q, k, k3) ==> means(Expressed::Test(r), q, w, at, of)) by {
+        asked(k, row0, q) && asks(q, w, at) && covered(q, of) implies goes_with(unbound(q), k, k3)
+        && row3 == row0 && (ready(q, w, k, k3) ==> means(Expressed::Test(r), q, w, at, of)) by {
         assert(asked(k1, row1, q));
         assert(asked(k2, row2, q));
-        if ready(q, k, k3) {
-            assert(ready(q, k, k1) && ready(q, k1, k2) && ready(q, k2, k3));
+        if ready(q, w, k, k3) {
+            lemma_ready_at(q, w, k, k1, k3);
+            lemma_ready_at(q, w, k1, k2, k3);
             lemma_range_means(q, w, at, of, op@, *a, *b, *c, x, low, high, r);
         }
     }
@@ -2623,12 +2936,20 @@ pub(in crate::kql) proof fn lemma_let_value(
         q.rows == k.s.follows().says().rows && q.columns.len() == 0 && !q.open && q.stored == Map::<
             Text,
             Text,
-        >::empty() && given_values(k.given@, q.given) && asks(q, w, at) && covered(
+        >::empty() && given_values(k.given@, q.given) && at_hand(hand(k), unbound(q)) && asks(
             q,
-            of,
-        ) implies goes_on(k, after) && (ready(q, k, after) ==> means(r, q, w, at, of)) by {
+            w,
+            at,
+        ) && covered(q, of) implies goes_with(unbound(q), k, after) && (ready(q, w, k, after)
+        ==> means(r, q, w, at, of)) by {
         assert(q.columns =~= known(row0.columns@));
         assert(asked(entered, row0, q));
+        assert(goes_with(unbound(q), entered, done));
+        assert(goes_with(unbound(q), k, after));
+        if ready(q, w, k, after) {
+            lemma_ready_at(q, w, entered, done, after);
+            assert(ready(q, w, entered, done));
+        }
     }
 }
 
@@ -2650,11 +2971,8 @@ pub(in crate::kql) proof fn lemma_a_let(
 {
     assert forall|q: Asked, w: World, at: Scope|
         #![trigger asked(k, row, q), asks(q, w, at)]
-        asked(k, row, q) && asks(q, w, at) && covered(q, of) implies goes_on(k, after) && (ready(
-        q,
-        k,
-        after,
-    ) ==> means(r, q, w, at, of)) by {
+        asked(k, row, q) && asks(q, w, at) && covered(q, of) implies goes_with(unbound(q), k, after)
+        && (ready(q, w, k, after) ==> means(r, q, w, at, of)) by {
         let here = inside(q);
         assert(covered(here, value));
         assert(asks(here, w, at));
@@ -2707,12 +3025,9 @@ pub(in crate::kql) proof fn lemma_a_parameter(
     hide(covered);
     assert forall|q: Asked, w: World, at: Scope|
         #![trigger asked(k, row, q), asks(q, w, at)]
-        asked(k, row, q) && asks(q, w, at) && covered(q, of) implies goes_on(k, after) && (ready(
-        q,
-        k,
-        after,
-    ) ==> means(r, q, w, at, of)) by {
-        if ready(q, k, after) {
+        asked(k, row, q) && asks(q, w, at) && covered(q, of) implies goes_with(unbound(q), k, after)
+        && (ready(q, w, k, after) ==> means(r, q, w, at, of)) by {
+        if ready(q, w, k, after) {
             let n = match of.says {
                 Says::Name(name) => match name.stands {
                     Stands::Given(number) => number as nat,
@@ -2723,8 +3038,9 @@ pub(in crate::kql) proof fn lemma_a_parameter(
             lemma_parameter_covered(q, of, n);
             reveal(given_holds);
             let held = last_held(k.given@, n)->0;
-            assert(holds_value(held, q.given[n], moment(q)));
-            assert(is_then(moment(q), w, at));
+            assert(holds_value(held, q.given[n], moment(q, k.s.named())));
+            lemma_fewer_plans(k.s.named(), after.s.named(), w);
+            assert(is_then(moment(q, k.s.named()), w, at));
             reveal(comes_to);
             assert(worth_any(w, t, at, meaning::value(q, of)));
         }
@@ -2956,14 +3272,17 @@ pub(in crate::kql) proof fn lemma_one_of(
     };
     assert forall|q: Asked, w: World, at: Scope|
         #![trigger asked(k, row0, q), asks(q, w, at)]
-        asked(k, row0, q) && asks(q, w, at) && covered(q, of) implies goes_on(k, after) && row2
-        == row0 && (ready(q, k, after) ==> means(Expressed::Test(r), q, w, at, of)) by {
+        asked(k, row0, q) && asks(q, w, at) && covered(q, of) implies goes_with(
+        unbound(q),
+        k,
+        after,
+    ) && row2 == row0 && (ready(q, w, k, after) ==> means(Expressed::Test(r), q, w, at, of)) by {
         assert(asked(k1, row1, q));
         assert forall|i: int| 0 <= i < list@.len() implies covered(q, #[trigger] list@[i]) by {
             assert(writes_text(q, list@[i]));
         }
-        if ready(q, k, after) {
-            assert(ready(q, k, k1) && ready(q, k1, after));
+        if ready(q, w, k, after) {
+            lemma_ready_at(q, w, k, k1, after);
             let ss = list@.map_values(|e: Expr| text_said(constant(q, e)));
             assert forall|i: int| 0 <= i < made.len() implies (#[trigger] made[i]).1 == Type::Str
                 && constant_in(made[i].0) == Some(Value::Str(ss[i])) && is_written_text(made[i])
@@ -3044,10 +3363,11 @@ pub(in crate::kql) proof fn lemma_in_no_list(
             Set::Table(t) => !(t.stages@.len() == 0 && ((*t.source).is matches Primary::Named(name)
                 && names_list(name))),
         }),
+        !in_rows(of, known(row0.columns@)),
     ensures
         walks(k, row0, after, row1, of, r),
 {
-    assert forall|q: Asked| !covered(q, of) by {
+    assert forall|q: Asked| #[trigger] asked(k, row0, q) implies !covered(q, of) by {
         if let Says::Among(_, _, Set::Listed(all)) = of.says {
             if covered(q, of) {
                 assert forall|i: int| 0 <= i < all@.len() implies (
@@ -3136,6 +3456,7 @@ pub(in crate::kql) proof fn lemma_in_a_list(
     r: Predicate,
 )
     requires
+        !in_rows(of, known(row0.columns@)),
         of.says matches Says::Among(op, lhs, set) && is_set_of(set, one) && walks_term(
             k,
             row0,
@@ -3155,13 +3476,17 @@ pub(in crate::kql) proof fn lemma_in_a_list(
     };
     assert forall|q: Asked, w: World, at: Scope|
         #![trigger asked(k, row0, q), asks(q, w, at)]
-        asked(k, row0, q) && asks(q, w, at) && covered(q, of) implies goes_on(k, after) && row2
-        == row0 && (ready(q, k, after) ==> means(Expressed::Test(r), q, w, at, of)) by {
+        asked(k, row0, q) && asks(q, w, at) && covered(q, of) implies goes_with(
+        unbound(q),
+        k,
+        after,
+    ) && row2 == row0 && (ready(q, w, k, after) ==> means(Expressed::Test(r), q, w, at, of)) by {
         let ss = set_texts(q, set)->0;
+        assert(!among_rows(q, op@, *lhs, set));
         lemma_set_of(q, of, set, one, ss);
         assert(asked(k1, row1, q));
-        if ready(q, k, after) {
-            assert(ready(q, k, k1) && ready(q, k1, after));
+        if ready(q, w, k, after) {
+            lemma_ready_at(q, w, k, k1, after);
             assert(means_term(made, q, w, at, one));
             let all = seq![made];
             assert(constant_in(all[0].0) == Some(list_of(ss)));
@@ -3246,9 +3571,9 @@ pub(in crate::kql) open spec fn walks_terms(
         #![trigger asked(before, row0, q), asks(q, w, at)]
         asked(before, row0, q) && asks(q, w, at) && (forall|i: int|
             0 <= i < of.len() ==> covered(q, #[trigger] of[i])) ==> {
-            &&& goes_on(before, after)
+            &&& goes_with(unbound(q), before, after)
             &&& row1 == row0
-            &&& ready(q, before, after) ==> forall|i: int|
+            &&& ready(q, w, before, after) ==> forall|i: int|
                 0 <= i < of.len() ==> means_term(#[trigger] r[i], q, w, at, of[i])
         }
 }
@@ -3283,8 +3608,11 @@ pub(in crate::kql) proof fn lemma_first_term(
     assert forall|q: Asked, w: World, at: Scope|
         #![trigger asked(k, row0, q), asks(q, w, at)]
         asked(k, row0, q) && asks(q, w, at) && (forall|i: int|
-            0 <= i < 1 ==> covered(q, #[trigger] of.take(1)[i])) implies goes_on(k, after) && row1
-        == row0 && (ready(q, k, after) ==> means_term(r[0], q, w, at, of[0])) by {
+            0 <= i < 1 ==> covered(q, #[trigger] of.take(1)[i])) implies goes_with(
+        unbound(q),
+        k,
+        after,
+    ) && row1 == row0 && (ready(q, w, k, after) ==> means_term(r[0], q, w, at, of[0])) by {
         assert(of.take(1)[0] == of[0]);
     }
 }
@@ -3314,16 +3642,19 @@ pub(in crate::kql) proof fn lemma_one_more_term(
     assert forall|q: Asked, w: World, at: Scope|
         #![trigger asked(k, row0, q), asks(q, w, at)]
         asked(k, row0, q) && asks(q, w, at) && (forall|j: int|
-            0 <= j < more.len() ==> covered(q, #[trigger] more[j])) implies goes_on(k, k2) && row2
-        == row0 && (ready(q, k, k2) ==> forall|j: int|
+            0 <= j < more.len() ==> covered(q, #[trigger] more[j])) implies goes_with(
+        unbound(q),
+        k,
+        k2,
+    ) && row2 == row0 && (ready(q, w, k, k2) ==> forall|j: int|
         0 <= j < more.len() ==> means_term(#[trigger] all[j], q, w, at, more[j])) by {
         assert forall|j: int| 0 <= j < i implies covered(q, #[trigger] of.take(i)[j]) by {
             assert(more[j] == of.take(i)[j]);
         }
         assert(more[i] == of[i]);
         assert(asked(k1, row1, q));
-        if ready(q, k, k2) {
-            assert(ready(q, k, k1) && ready(q, k1, k2));
+        if ready(q, w, k, k2) {
+            lemma_ready_at(q, w, k, k1, k2);
             assert forall|j: int| 0 <= j < more.len() implies means_term(
                 #[trigger] all[j],
                 q,
@@ -3358,8 +3689,11 @@ pub(in crate::kql) proof fn lemma_kept(
 {
     assert forall|q: Asked, w: World, at: Scope|
         #![trigger asked(k, row0, q), asks(q, w, at)]
-        asked(k, row0, q) && asks(q, w, at) && covered(q, of) implies goes_on(k, after) && row1
-        == row0 && (ready(q, k, after) ==> means_term(r, q, w, at, of)) by {
+        asked(k, row0, q) && asks(q, w, at) && covered(q, of) implies goes_with(
+        unbound(q),
+        k,
+        after,
+    ) && row1 == row0 && (ready(q, w, k, after) ==> means_term(r, q, w, at, of)) by {
         assert(meaning::value(q, of) == meaning::value(q, a));
     }
 }
@@ -3385,9 +3719,12 @@ pub(in crate::kql) proof fn lemma_minus(
 {
     assert forall|q: Asked, w: World, at: Scope|
         #![trigger asked(k, row0, q), asks(q, w, at)]
-        asked(k, row0, q) && asks(q, w, at) && covered(q, of) implies goes_on(k, after) && row1
-        == row0 && (ready(q, k, after) ==> means_term(r, q, w, at, of)) by {
-        if ready(q, k, after) {
+        asked(k, row0, q) && asks(q, w, at) && covered(q, of) implies goes_with(
+        unbound(q),
+        k,
+        after,
+    ) && row1 == row0 && (ready(q, w, k, after) ==> means_term(r, q, w, at, of)) by {
+        if ready(q, w, k, after) {
             assert(means_term(made, q, w, at, a));
             let v = meaning::value(q, a);
             assert(meaning::value(q, of) == negated(v, type_of(q, a)));
@@ -3511,13 +3848,22 @@ pub(in crate::kql) proof fn lemma_a_typed_extract(
     let three = parts.take(3);
     assert forall|q: Asked, w: World, at: Scope|
         #![trigger asked(k, row0, q), asks(q, w, at)]
-        asked(k, row0, q) && asks(q, w, at) && covered(q, of) implies goes_on(k, after) && row1
-        == row0 && (ready(q, k, after) ==> means(Expressed::Value(term, to), q, w, at, of)) by {
+        asked(k, row0, q) && asks(q, w, at) && covered(q, of) implies goes_with(
+        unbound(q),
+        k,
+        after,
+    ) && row1 == row0 && (ready(q, w, k, after) ==> means(
+        Expressed::Value(term, to),
+        q,
+        w,
+        at,
+        of,
+    )) by {
         lemma_typed_covered(q, of, c, to);
         assert forall|i: int| 0 <= i < three.len() implies covered(q, #[trigger] three[i]) by {
             assert(c.args@[i] is Of);
         }
-        if ready(q, k, after) {
+        if ready(q, w, k, after) {
             let (vs, ts, cs) = (
                 values_said(q, three),
                 types_said(q, three),
@@ -4001,11 +4347,14 @@ pub(in crate::kql) proof fn lemma_a_call(
     let parts = values_of(c.args@);
     assert forall|q: Asked, w: World, at: Scope|
         #![trigger asked(k, row0, q), asks(q, w, at)]
-        asked(k, row0, q) && asks(q, w, at) && covered(q, of) implies goes_on(k, after) && row1
-        == row0 && (ready(q, k, after) ==> means_term(r, q, w, at, of)) by {
+        asked(k, row0, q) && asks(q, w, at) && covered(q, of) implies goes_with(
+        unbound(q),
+        k,
+        after,
+    ) && row1 == row0 && (ready(q, w, k, after) ==> means_term(r, q, w, at, of)) by {
         lemma_call_covered(q, of, c);
         lemma_arguments(q, of, c);
-        if ready(q, k, after) {
+        if ready(q, w, k, after) {
             let vs = meaning::arguments(q, of);
             let ts = meaning::argument_types(q, of);
             let cs = meaning::constants(q, c);
@@ -4054,11 +4403,14 @@ pub(in crate::kql) proof fn lemma_a_timed_call(
     let parts = values_of(c.args@);
     assert forall|q: Asked, w: World, at: Scope|
         #![trigger asked(k, row0, q), asks(q, w, at)]
-        asked(k, row0, q) && asks(q, w, at) && covered(q, of) implies goes_on(k, after) && row1
-        == row0 && (ready(q, k, after) ==> means_term(r, q, w, at, of)) by {
+        asked(k, row0, q) && asks(q, w, at) && covered(q, of) implies goes_with(
+        unbound(q),
+        k,
+        after,
+    ) && row1 == row0 && (ready(q, w, k, after) ==> means_term(r, q, w, at, of)) by {
         lemma_call_covered(q, of, c);
         lemma_arguments(q, of, c);
-        if ready(q, k, after) {
+        if ready(q, w, k, after) {
             let vs = meaning::arguments(q, of);
             let ts = meaning::argument_types(q, of);
             let cs = meaning::constants(q, c);
@@ -4172,11 +4524,14 @@ pub(in crate::kql) proof fn lemma_a_word(
     let parts = values_of(c.args@);
     assert forall|q: Asked, w: World, at: Scope|
         #![trigger asked(k, row0, q), asks(q, w, at)]
-        asked(k, row0, q) && asks(q, w, at) && covered(q, of) implies goes_on(k, after) && row1
-        == row0 && (ready(q, k, after) ==> means(r, q, w, at, of)) by {
+        asked(k, row0, q) && asks(q, w, at) && covered(q, of) implies goes_with(
+        unbound(q),
+        k,
+        after,
+    ) && row1 == row0 && (ready(q, w, k, after) ==> means(r, q, w, at, of)) by {
         lemma_word_covered(q, of, c, word);
-        assert(goes_on(k, after));
-        if ready(q, k, after) {
+        assert(goes_with(unbound(q), k, after));
+        if ready(q, w, k, after) {
             let (vs, ts, cs) = (
                 values_said(q, parts),
                 types_said(q, parts),
@@ -4272,11 +4627,14 @@ pub(in crate::kql) proof fn lemma_a_choice(
 {
     assert forall|q: Asked, w: World, at: Scope|
         #![trigger asked(k, row0, q), asks(q, w, at)]
-        asked(k, row0, q) && asks(q, w, at) && covered(q, of) implies goes_on(k, after) && row1
-        == row0 && (ready(q, k, after) ==> means(r, q, w, at, of)) by {
+        asked(k, row0, q) && asks(q, w, at) && covered(q, of) implies goes_with(
+        unbound(q),
+        k,
+        after,
+    ) && row1 == row0 && (ready(q, w, k, after) ==> means(r, q, w, at, of)) by {
         lemma_choice_covered(q, of, c, choice);
-        assert(goes_on(k, after));
-        if ready(q, k, after) {
+        assert(goes_with(unbound(q), k, after));
+        if ready(q, w, k, after) {
             lemma_choice_made(q, w, at, of, c, choice, r);
         }
     }
@@ -4431,9 +4789,18 @@ pub(in crate::kql) proof fn lemma_a_member(
 {
     assert forall|q: Asked, w: World, at: Scope|
         #![trigger asked(k, row0, q), asks(q, w, at)]
-        asked(k, row0, q) && asks(q, w, at) && covered(q, of) implies goes_on(k, after) && row1
-        == row0 && (ready(q, k, after) ==> means_term((made.2, Type::Dyn), q, w, at, of)) by {
-        if ready(q, k, after) {
+        asked(k, row0, q) && asks(q, w, at) && covered(q, of) implies goes_with(
+        unbound(q),
+        k,
+        after,
+    ) && row1 == row0 && (ready(q, w, k, after) ==> means_term(
+        (made.2, Type::Dyn),
+        q,
+        w,
+        at,
+        of,
+    )) by {
+        if ready(q, w, k, after) {
             let name = match of.says {
                 Says::Member(_, name) => name@,
                 _ => arbitrary(),
@@ -4487,10 +4854,13 @@ pub(in crate::kql) proof fn lemma_an_element(
     let (parts, made) = (seq![a, b], seq![value, index]);
     assert forall|q: Asked, w: World, at: Scope|
         #![trigger asked(k, row0, q), asks(q, w, at)]
-        asked(k, row0, q) && asks(q, w, at) && covered(q, of) implies goes_on(k, after) && row1
-        == row0 && (ready(q, k, after) ==> means_term((r, Type::Dyn), q, w, at, of)) by {
+        asked(k, row0, q) && asks(q, w, at) && covered(q, of) implies goes_with(
+        unbound(q),
+        k,
+        after,
+    ) && row1 == row0 && (ready(q, w, k, after) ==> means_term((r, Type::Dyn), q, w, at, of)) by {
         assert(parts[0] == a && parts[1] == b && made[0] == value && made[1] == index);
-        if ready(q, k, after) {
+        if ready(q, w, k, after) {
             let v = meaning::value(q, a);
             assert(means_term(made[0], q, w, at, parts[0]));
             assert(means_term(made[1], q, w, at, parts[1]));
@@ -4594,10 +4964,13 @@ pub(in crate::kql) proof fn lemma_chain(
     let (parts, signs) = (parts_of(of), signs_of(of));
     assert forall|q: Asked, w: World, at: Scope|
         #![trigger asked(k, row0, q), asks(q, w, at)]
-        asked(k, row0, q) && asks(q, w, at) && covered(q, of) implies goes_on(k, after) && row1
-        == row0 && (ready(q, k, after) ==> means_term(r, q, w, at, of)) by {
+        asked(k, row0, q) && asks(q, w, at) && covered(q, of) implies goes_with(
+        unbound(q),
+        k,
+        after,
+    ) && row1 == row0 && (ready(q, w, k, after) ==> means_term(r, q, w, at, of)) by {
         lemma_parts_covered(q, of);
-        if ready(q, k, after) {
+        if ready(q, w, k, after) {
             let vs = parts.map_values(|one: Expr| meaning::value(q, one));
             let cs = parts.map_values(|one: Expr| constant(q, one));
             assert forall|i: int| 0 <= i < made.len() implies worth_any(
@@ -4664,10 +5037,13 @@ pub(in crate::kql) proof fn lemma_long_sum(
 {
     assert forall|q: Asked, w: World, at: Scope|
         #![trigger asked(k, row0, q), asks(q, w, at)]
-        asked(k, row0, q) && asks(q, w, at) && covered(q, of) implies goes_on(k, after) && row1
-        == row0 && (ready(q, k, after) ==> means(r, q, w, at, of)) by {
+        asked(k, row0, q) && asks(q, w, at) && covered(q, of) implies goes_with(
+        unbound(q),
+        k,
+        after,
+    ) && row1 == row0 && (ready(q, w, k, after) ==> means(r, q, w, at, of)) by {
         lemma_parts_covered(q, of);
-        if ready(q, k, after) {
+        if ready(q, w, k, after) {
             assert forall|i: int| 0 <= i < made.len() implies #[trigger] types_in(made)[i]
                 == types_of(q, of)[i] by {
                 assert(means_term(made[i], q, w, at, parts_of(of)[i]));

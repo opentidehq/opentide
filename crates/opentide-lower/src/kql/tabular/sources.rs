@@ -47,11 +47,12 @@ use crate::kql::ranged::{
 use crate::kql::scalar::Row;
 #[cfg(verus_keep_ghost)]
 use crate::kql::sourced::{
-    catalog_lists, catalog_says, first_kept, hunts, is_again, is_made_of, knows, lemma_begins,
-    lemma_let_table, lemma_not_covered, lemma_one_text, lemma_own_column, lemma_own_first,
-    lemma_own_named, lemma_read_again, lemma_reads_events, lemma_source_placed, lemma_table_named,
-    lemma_text_or_empty, lemma_workspace, names_of_query, reads_events, reads_kept, reads_made,
-    sets_kept, spelled_of, walks_let_table, walks_source, walks_tabular,
+    at_hand, catalog_lists, catalog_says, first_kept, hand, hunts, is_again, is_made_of, knows,
+    lemma_begins, lemma_hand_kept, lemma_let_table, lemma_not_covered, lemma_one_text,
+    lemma_own_column, lemma_own_first, lemma_own_named, lemma_read_again, lemma_reads_events,
+    lemma_source_placed, lemma_table_named, lemma_text_or_empty, lemma_workspace, names_of_query,
+    reads_events, reads_kept, reads_made, sets_kept, spelled_of, walks_let_table, walks_source,
+    walks_tabular,
 };
 #[cfg(verus_keep_ghost)]
 use crate::kql::staged::{is_typed, numbers_on, typed_split};
@@ -541,7 +542,7 @@ impl Kql<'_> {
             let r = self.events_known(&name.text, columns);
             proof! {
                 assert forall|q: Asked| #[trigger] knows(*self, q) implies workspace_columns(q, name.text@) == Some(known(given)) by {
-                    assert((q.catalog)(name.text@) == catalog_says(self.catalog, name.text@));
+                    assert((q.catalog)(name.text@) == catalog_says(*self.catalog, name.text@));
                 }
             }
             proof! { lemma_workspace(*old(self), *self, r, *of, name.text@, given); }
@@ -552,8 +553,8 @@ impl Kql<'_> {
             let r = self.events_partly(&name.text, &name.text, listed);
             proof! {
                 assert forall|q: Asked| #[trigger] knows(*old(self), q) implies workspace_columns(q, name.text@) == Some(known(r.columns@)) by {
-                    assert((q.catalog)(name.text@) == catalog_says(old(self).catalog, name.text@));
-                    assert((q.listed)(name.text@) == catalog_lists(old(self).catalog, name.text@));
+                    assert((q.catalog)(name.text@) == catalog_says(*old(self).catalog, name.text@));
+                    assert((q.listed)(name.text@) == catalog_lists(*old(self).catalog, name.text@));
                 }
                 lemma_workspace(*old(self), *self, r, *of, name.text@, r.columns@);
             }
@@ -742,9 +743,16 @@ impl Kql<'_> {
             table.split.clear();
         }
         self.s.leave();
+        proof_decl! { let ghost left = *self; }
         self.takes_all_of(table.plan.draft());
+        proof_decl! { let ghost taken = *self; }
         self.given.truncate(held);
         proof! {
+            assert(hand(left) == hand(done));
+            assert forall|u: Asked| at_hand(hand(done), u) implies #[trigger] at_hand(hand(*self), u) by {
+                assert(at_hand(hand(taken), u));
+                assert(hand(*self) == hand(taken));
+            }
             lemma_called_source(k, row, inner, begun, done, *self, bare, table, *of, **e, *call, *body);
         }
         Some(table)
@@ -796,6 +804,7 @@ impl Kql<'_> {
         let name = self.free_name(let_name(&one.name), at);
         table.plan = self.s.plan(&name, table.plan, false);
         proof! {
+            lemma_hand_kept(mid, *self);
             lemma_table_named(begun, mid, first, *self, table, name@, *value);
         }
         proof_decl! { let ghost done = *self; }
@@ -822,7 +831,10 @@ impl Kql<'_> {
         let name = self.free_name(once_name(number), at);
         table.plan = self.s.plan(&name, table.plan, true);
         table.split.clear();
-        proof! { lemma_table_named(*old(self), mid, first, *self, table, name@, *of); }
+        proof! {
+            lemma_hand_kept(mid, *self);
+            lemma_table_named(*old(self), mid, first, *self, table, name@, *of);
+        }
         table
     }
 
@@ -1022,7 +1034,7 @@ impl Kql<'_> {
         ensures
             r == (Table { plan: r.plan, ..table }),
             puts_texts(
-                self.names,
+                *self.names,
                 table.plan.formal(),
                 known(table.columns@),
                 r.plan.formal(),
@@ -1036,7 +1048,7 @@ impl Kql<'_> {
                 i <= table.columns@.len(),
                 sets_kept(
                     set@,
-                    texts_among(names_of_query(self.names), known(table.columns@), i as nat),
+                    texts_among(names_of_query(*self.names), known(table.columns@), i as nat),
                 ),
             decreases table.columns@.len() - i,
         ))]

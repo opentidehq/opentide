@@ -10,16 +10,20 @@ use opentide_semantics::truth::Truth;
 use vstd::prelude::*;
 
 use super::frame::{
-    asked, covered, covers_own, declares_tables, entered, given_holds, given_values, goes_on,
-    had_room, has_default, holds_value, inside, is_a_value, is_apart, is_converted, is_nothing,
-    is_part, is_then, known, last_held, means, moment, reads_no_row, ready, takes, test_may, walks,
-    walks_let, walks_term,
+    Named, asked, covered, covers_own, declares_tables, entered, extends, given_holds,
+    given_values, goes_on, had_room, has_default, holds_value, inside, is_a_value, is_apart,
+    is_converted, is_nothing, is_part, is_then, keeps_hand, known, last_held, lemma_fewer_plans,
+    lemma_given_later, lemma_held_later, lemma_ready_at, means, moment, reads_no_row, ready, takes,
+    test_may, walks, walks_let, walks_term,
 };
+use super::meaning::tables::unbound;
 use super::meaning::values::asks;
 use super::meaning::{
     self, Asked, Bound, bound_call, constant, found, outside, own_function, positional, type_of,
 };
 use super::scalar::{Expressed, Row};
+use super::sourced::{at_hand, hand};
+use super::staged::all_apart;
 use super::tree::{Argument, Body, Call, Expr, Function, Parameter, Says, Stands};
 use super::types::Type;
 use super::{Held, Kql};
@@ -29,6 +33,10 @@ use crate::told::exact::may_be;
 use crate::told::outcomes::drafts::lemma_wider_may_be;
 use crate::told::outcomes::{as_value, told_value};
 
+#[cfg(verus_keep_ghost)]
+use super::frame::goes_with;
+#[cfg(verus_keep_ghost)]
+use super::frame::hand_goes;
 verus! {
 
 /// The value that the body of a call's function is.
@@ -123,13 +131,18 @@ pub(in crate::kql) open spec fn parameter_of(q: Asked, c: Call, i: int) -> Bound
 }
 
 /// Whether the first parameters of a call are each given what the query means by its argument.
-pub(in crate::kql) open spec fn each_given(q: Asked, c: Call, given: Seq<(usize, Held)>) -> bool {
+pub(in crate::kql) open spec fn each_given(
+    q: Asked,
+    c: Call,
+    given: Seq<(usize, Held)>,
+    named: Named,
+) -> bool {
     forall|i: int|
         #![trigger given[i]]
         0 <= i < given.len() ==> given[i].0 == own_function(c)->0.takes@[i].number && holds_value(
             given[i].1,
             parameter_of(q, c, i),
-            moment(q),
+            moment(q, named),
         )
 }
 
@@ -156,9 +169,9 @@ pub(in crate::kql) open spec fn binds(
     forall|q: Asked, w: World, at: Scope|
         #![trigger asked(before, row, q), asks(q, w, at)]
         asked(before, row, q) && asks(q, w, at) && fits_call(q, c) ==> {
-            &&& goes_on(before, after)
+            &&& goes_with(unbound(q), before, after)
             &&& all_values_held(given)
-            &&& ready(q, before, after) ==> each_given(q, c, given)
+            &&& ready(q, w, before, after) ==> each_given(q, c, given, after.s.named())
         }
 }
 
@@ -182,21 +195,22 @@ pub(in crate::kql) open spec fn enters(
         asked(before, row, q) && asks(q, w, at) && fits_call(q, c) ==> {
             &&& fits
             &&& after.s.follows() == before.s.follows()
-            &&& after.s.named() == before.s.named()
+            &&& extends(before.s.named(), after.s.named())
+            &&& all_apart(before.s.named()) ==> all_apart(after.s.named())
             &&& after.s.large().len() >= before.s.large().len()
             &&& after.work >= before.work
             &&& after.names == before.names
             &&& after.told == before.told
             &&& after.ordered == before.ordered
             &&& after.catalog == before.catalog
-            &&& after.made == before.made
+            &&& hand_goes(unbound(q), before, after)
             &&& before.given@.len() <= after.given@.len()
             &&& after.given@.take(before.given@.len() as int) == before.given@
             &&& given_values(after.given@, bound_call(q, c, own_function(c)->0.takes@.len(), 0))
-            &&& ready(q, before, after) ==> given_holds(
+            &&& ready(q, w, before, after) ==> given_holds(
                 after.given@,
                 bound_call(q, c, own_function(c)->0.takes@.len(), 0),
-                moment(q),
+                moment(q, after.s.named()),
             )
         }
 }
@@ -225,12 +239,12 @@ pub(in crate::kql) open spec fn walks_given(
         #![trigger asked(before, row, q), asks(q, w, at)]
         asked(before, row, q) && asks(q, w, at) && covered(q, of) && to == Some(type_of(q, of))
             ==> {
-            &&& goes_on(before, after)
+            &&& goes_with(unbound(q), before, after)
             &&& r is Value
-            &&& ready(q, before, after) ==> holds_value(
+            &&& ready(q, w, before, after) ==> holds_value(
                 r,
                 Bound::Value(meaning::value(q, of), type_of(q, of), constant(q, of)),
-                moment(q),
+                moment(q, after.s.named()),
             )
         }
 }
@@ -282,17 +296,17 @@ pub(in crate::kql) proof fn lemma_given_value(
             asked(k, row, q) && asks(q, w, at) && covered(q, of) && said == Some(
                 type_of(q, of),
             ) implies {
-            &&& goes_on(k, after)
+            &&& goes_with(unbound(q), k, after)
             &&& r is Value
-            &&& ready(q, k, after) ==> holds_value(
+            &&& ready(q, w, k, after) ==> holds_value(
                 r,
                 Bound::Value(meaning::value(q, of), type_of(q, of), constant(q, of)),
-                moment(q),
+                moment(q, after.s.named()),
             )
         } by {
             assert(asked(k, row0, q));
-            if ready(q, k, after) {
-                let m = moment(q);
+            if ready(q, w, k, after) {
+                let m = moment(q, after.s.named());
                 assert(super::frame::means(Expressed::Value(made.0, made.1), q, w, at, of));
                 assert forall|v: World, here: Scope| #[trigger]
                     is_then(m, v, here) implies crate::told::outcomes::worth_any(
@@ -302,6 +316,7 @@ pub(in crate::kql) proof fn lemma_given_value(
                     meaning::value(q, of),
                 ) by {
                     assert(asks(q, v, here));
+                    assert(ready(q, v, k, after));
                     assert(super::frame::means(Expressed::Value(made.0, made.1), q, v, here, of));
                 }
             }
@@ -457,21 +472,40 @@ pub(in crate::kql) proof fn lemma_one_more_argument(
     let is = was.push((p.number, held));
     assert forall|q: Asked, w: World, at: Scope|
         #![trigger asked(k, row, q), asks(q, w, at)]
-        asked(k, row, q) && asks(q, w, at) && fits_call(q, c) implies goes_on(k, after)
-        && all_values_held(is) && (ready(q, k, after) ==> each_given(q, c, is)) by {
+        asked(k, row, q) && asks(q, w, at) && fits_call(q, c) implies goes_with(
+        unbound(q),
+        k,
+        after,
+    ) && all_values_held(is) && (ready(q, w, k, after) ==> each_given(
+        q,
+        c,
+        is,
+        after.s.named(),
+    )) by {
         assert(all_plain(c.args@)) by {
             assert forall|j: int| 0 <= j < c.args@.len() implies #[trigger] c.args@[j] is Of by {}
         }
         lemma_parameter(q, c, i, value);
         assert(asked(before, row, q));
-        if ready(q, k, after) {
-            assert(ready(q, k, before) && ready(q, before, after));
-            assert(each_given(q, c, was));
+        if ready(q, w, k, after) {
+            lemma_ready_at(q, w, k, before, after);
+            assert(each_given(q, c, was, before.s.named()));
             assert forall|j: int| 0 <= j < is.len() implies #[trigger] is[j].0 == own_function(
                 c,
-            )->0.takes@[j].number && holds_value(is[j].1, parameter_of(q, c, j), moment(q)) by {
+            )->0.takes@[j].number && holds_value(
+                is[j].1,
+                parameter_of(q, c, j),
+                moment(q, after.s.named()),
+            ) by {
                 if j < i {
                     assert(is[j] == was[j]);
+                    lemma_held_later(
+                        was[j].1,
+                        parameter_of(q, c, j),
+                        q,
+                        before.s.named(),
+                        after.s.named(),
+                    );
                 }
             }
         }
@@ -518,22 +552,23 @@ proof fn lemma_all_held(
     before: Seq<(usize, Held)>,
     given: Seq<(usize, Held)>,
     n: nat,
+    named: Named,
 )
     requires
         fits_call(q, c),
         given.len() == own_function(c)->0.takes@.len(),
         n <= given.len(),
-        each_given(q, c, given),
-        given_holds(before, q.given, moment(q)),
+        each_given(q, c, given, named),
+        given_holds(before, q.given, moment(q, named)),
     ensures
-        given_holds(before + given.take(n as int), bound_call(q, c, n, 0), moment(q)),
+        given_holds(before + given.take(n as int), bound_call(q, c, n, 0), moment(q, named)),
     decreases n,
 {
     if n == 0 {
         assert(before + given.take(0) =~= before);
     } else {
         let i = n - 1;
-        lemma_all_held(q, c, before, given, i as nat);
+        lemma_all_held(q, c, before, given, i as nat, named);
         assert(before + given.take(n as int) =~= (before + given.take(i)).push(given[i]));
         let to = parameter_of(q, c, i);
         assert(bound_call(q, c, n, 0) == bound_call(q, c, i as nat, 0).insert(
@@ -543,7 +578,7 @@ proof fn lemma_all_held(
         lemma_one_more_held(
             before + given.take(i),
             bound_call(q, c, i as nat, 0),
-            moment(q),
+            moment(q, named),
             given[i].0,
             given[i].1,
             to,
@@ -620,23 +655,29 @@ pub(in crate::kql) proof fn lemma_enters(
     let all = pairs_of(given);
     assert forall|q: Asked, w: World, at: Scope|
         #![trigger asked(k, row, q), asks(q, w, at)]
-        asked(k, row, q) && asks(q, w, at) && fits_call(q, c) implies after.given@.take(
-        k.given@.len() as int,
-    ) == k.given@ && goes_on(k, read) && given_values(
+        asked(k, row, q) && asks(q, w, at) && fits_call(q, c) implies hand_goes(
+        unbound(q),
+        k,
+        after,
+    ) && after.given@.take(k.given@.len() as int) == k.given@ && goes_with(unbound(q), k, read)
+        && given_values(after.given@, bound_call(q, c, own_function(c)->0.takes@.len(), 0)) && (
+    ready(q, w, k, after) ==> given_holds(
         after.given@,
         bound_call(q, c, own_function(c)->0.takes@.len(), 0),
-    ) && (ready(q, k, after) ==> given_holds(
-        after.given@,
-        bound_call(q, c, own_function(c)->0.takes@.len(), 0),
-        moment(q),
+        moment(q, after.s.named()),
     )) by {
+        assert(goes_with(unbound(q), k, read));
+        if !declares_tables(own_function(c)->0.lets@) {
+            assert(hand(after) == hand(read));
+        }
         assert((k.given@ + all).take(k.given@.len() as int) =~= k.given@);
         assert(each_numbered(c, all));
         lemma_all_valued(q, c, k.given@, all, all.len());
         assert(all.take(all.len() as int) =~= all);
-        if ready(q, k, after) {
-            assert(ready(q, k, read));
-            lemma_all_held(q, c, k.given@, all, all.len());
+        if ready(q, w, k, after) {
+            assert(ready(q, w, k, read));
+            lemma_given_later(k.given@, q.given, q, k.s.named(), read.s.named());
+            lemma_all_held(q, c, k.given@, all, all.len(), read.s.named());
         }
     }
 }
@@ -674,25 +715,168 @@ pub(in crate::kql) proof fn lemma_called(
     ) by {
         assert forall|q: Asked, w: World, at: Scope|
             #![trigger asked(k, row, q), asks(q, w, at)]
-            asked(k, row, q) && asks(q, w, at) && covered(q, e) implies goes_on(k, after) && (ready(
-            q,
+            asked(k, row, q) && asks(q, w, at) && covered(q, e) implies goes_with(
+            unbound(q),
             k,
             after,
-        ) ==> means(r, q, w, at, e)) by {
+        ) && (ready(q, w, k, after) ==> means(r, q, w, at, e)) by {
             lemma_a_covered_call(q, e, c);
-            let there = entered(q, e);
-            let v = body_value(c);
-            assert(asks(there, w, at));
-            assert(goes_on(inside, done));
-            if ready(q, k, after) {
-                assert(moment(there) == moment(q));
-                assert(ready(there, inside, done));
-                assert(means(r, there, w, at, v));
-                if let Expressed::Test(p) = r {
-                    lemma_call_as_test(q, w, at, e, there, v, p);
-                }
-            }
+            lemma_entry(k, row, inside, c, fits, q, w, at);
+            lemma_called_here(k, inside, done, after, c, r, q, w, at, e);
         }
+    }
+}
+
+/// What entering a covered call gives, at one asking of it.
+proof fn lemma_entry(
+    k: Kql,
+    row: Row,
+    inside: Kql,
+    c: Call,
+    fits: bool,
+    q: Asked,
+    w: World,
+    at: Scope,
+)
+    requires
+        enters(k, row, inside, c, fits),
+        asked(k, row, q),
+        asks(q, w, at),
+        fits_call(q, c),
+    ensures
+        fits,
+        inside.s.follows() == k.s.follows(),
+        extends(k.s.named(), inside.s.named()),
+        all_apart(k.s.named()) ==> all_apart(inside.s.named()),
+        inside.s.large().len() >= k.s.large().len(),
+        inside.work >= k.work,
+        inside.names == k.names,
+        inside.told == k.told,
+        inside.ordered == k.ordered,
+        inside.catalog == k.catalog,
+        hand_goes(unbound(q), k, inside),
+        k.given@.len() <= inside.given@.len(),
+        inside.given@.take(k.given@.len() as int) == k.given@,
+        ready(q, w, k, inside) ==> given_holds(
+            inside.given@,
+            bound_call(q, c, own_function(c)->0.takes@.len(), 0),
+            moment(q, inside.s.named()),
+        ),
+{
+}
+
+/// A covered call at one asking of it, with what entering it gave.
+proof fn lemma_called_here(
+    k: Kql,
+    inside: Kql,
+    done: Kql,
+    after: Kql,
+    c: Call,
+    r: Expressed,
+    q: Asked,
+    w: World,
+    at: Scope,
+    e: Expr,
+)
+    requires
+        e.says == Says::Call(c),
+        own_function(c) is Some,
+        own_function(c)->0.body matches Body::Value(v) && walks_let(inside, done, v, r) && {
+            let there = entered(q, e);
+            &&& covered(there, v)
+            &&& meaning::value(q, e) == meaning::value(there, v)
+            &&& type_of(q, e) == type_of(there, v)
+            &&& constant(there, v) is None
+        },
+        entered(q, e).given == bound_call(q, c, own_function(c)->0.takes@.len(), 0),
+        q.rows == k.s.follows().says().rows,
+        given_values(inside.given@, entered(q, e).given),
+        at_hand(hand(k), unbound(q)),
+        asks(q, w, at),
+        inside.s.follows() == k.s.follows(),
+        extends(k.s.named(), inside.s.named()),
+        all_apart(k.s.named()) ==> all_apart(inside.s.named()),
+        inside.s.large().len() >= k.s.large().len(),
+        inside.work >= k.work,
+        inside.names == k.names,
+        inside.told == k.told,
+        inside.ordered == k.ordered,
+        inside.catalog == k.catalog,
+        hand_goes(unbound(q), k, inside),
+        k.given@.len() <= inside.given@.len(),
+        inside.given@.take(k.given@.len() as int) == k.given@,
+        ready(q, w, k, inside) ==> given_holds(
+            inside.given@,
+            entered(q, e).given,
+            moment(q, inside.s.named()),
+        ),
+        after == (Kql { given: after.given, ..done }),
+        k.given@.len() <= done.given@.len() ==> after.given@ == done.given@.take(
+            k.given@.len() as int,
+        ),
+    ensures
+        goes_with(unbound(q), k, after),
+        ready(q, w, k, after) ==> means(r, q, w, at, e),
+{
+    let there = entered(q, e);
+    let v = body_value(c);
+    assert(asks(there, w, at));
+    assert(unbound(there) == unbound(q));
+    assert(at_hand(hand(inside), unbound(there)));
+    assert(goes_with(unbound(q), inside, done));
+    lemma_ends(k, inside, done, after, q, w, there);
+    if ready(q, w, k, after) {
+        assert(means(r, there, w, at, v));
+        if let Expressed::Test(p) = r {
+            lemma_call_as_test(q, w, at, e, there, v, p);
+        }
+    }
+}
+
+/// What the walk is at the end of a call, and that its body is walked ready.
+proof fn lemma_ends(k: Kql, inside: Kql, done: Kql, after: Kql, q: Asked, w: World, there: Asked)
+    requires
+        there.env == q.env,
+        there.own == q.own,
+        there.now == q.now,
+        there.row == q.row,
+        there.events == q.events,
+        inside.s.follows() == k.s.follows(),
+        extends(k.s.named(), inside.s.named()),
+        all_apart(k.s.named()) ==> all_apart(inside.s.named()),
+        inside.s.large().len() >= k.s.large().len(),
+        inside.work >= k.work,
+        inside.names == k.names,
+        inside.told == k.told,
+        inside.ordered == k.ordered,
+        inside.catalog == k.catalog,
+        hand_goes(unbound(q), k, inside),
+        k.given@.len() <= inside.given@.len(),
+        inside.given@.take(k.given@.len() as int) == k.given@,
+        goes_with(unbound(q), inside, done),
+        after == (Kql { given: after.given, ..done }),
+        k.given@.len() <= done.given@.len() ==> after.given@ == done.given@.take(
+            k.given@.len() as int,
+        ),
+        ready(q, w, k, inside) ==> given_holds(
+            inside.given@,
+            there.given,
+            moment(q, inside.s.named()),
+        ),
+    ensures
+        goes_with(unbound(q), k, after),
+        ready(q, w, k, after) ==> ready(there, w, inside, done),
+{
+    assert(after.given@ == k.given@);
+    if at_hand(hand(k), unbound(q)) {
+        assert(at_hand(hand(inside), unbound(q)));
+        assert(at_hand(hand(done), unbound(q)));
+        assert(hand(after) == hand(done));
+    }
+    if ready(q, w, k, after) {
+        lemma_fewer_plans(inside.s.named(), done.s.named(), w);
+        assert(ready(q, w, k, inside));
+        assert(moment(there, inside.s.named()) == moment(q, inside.s.named()));
     }
 }
 

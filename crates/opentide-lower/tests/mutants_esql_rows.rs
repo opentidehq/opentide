@@ -24,14 +24,21 @@ fn module(query: &str) -> String {
     lowered(query).0
 }
 
-/// A filter that no aggregate reads is left out only of a call of a constant that stands by
-/// itself: of anything else what it would give is not said.
+/// A filter that no aggregate reads is left out only of a call of a computed constant that stands
+/// by itself: one that the query writes out counts the rows with it, and of anything else what it
+/// would give is not said.
 #[test]
 fn a_filter_that_nothing_reads_is_left_out_of_an_aggregate_of_a_constant_only() {
-    let (made, left) = lowered("FROM i | STATS m = MAX(5) WHERE n > 1");
+    let (made, left) = lowered("FROM i | STATS m = MAX(PI()) WHERE n > 1");
     assert!(!made.contains(r#""box":"WHERE""#), "{made}");
     assert_eq!(left, ["n > 1"]);
-    for of in ["(MAX(5))", "5", "MAX(5) + 1", "TO_UPPER(k)"] {
+    let (made, left) = lowered("FROM i | STATS m = MAX(5) WHERE n > 1");
+    assert!(
+        made.contains(r#""where":"#) && !made.contains(r#""box""#),
+        "{made}"
+    );
+    assert!(left.is_empty(), "{left:?}");
+    for of in ["(MAX(PI()))", "5", "MAX(PI()) + 1", "TO_UPPER(k)"] {
         let made = module(&format!("FROM i | STATS m = {of} WHERE n > 1 BY k"));
         assert!(made.contains(r#""box":"WHERE""#), "{of}: {made}");
     }
@@ -62,6 +69,30 @@ fn present_counts_above_zero_and_absent_at_zero() {
         let says = format!(r#""test":{{"field":"$agg.1"}},"op":"{op}""#);
         assert!(made.contains(&says), "{of}: {made}");
     }
+}
+
+/// Elasticsearch may take a row that meets the condition for a value where there is no key, and
+/// takes none for one where there is.
+#[test]
+fn present_and_absent_with_a_condition_and_no_key_are_asked_of_the_engine() {
+    for of in ["PRESENT", "ABSENT"] {
+        let alone = module(&format!("FROM i | STATS m = {of}(a) WHERE n > 1"));
+        let keyed = module(&format!("FROM i | STATS m = {of}(a) WHERE n > 1 BY k"));
+        let boxed = format!(r#""box":"{of}""#);
+        assert!(alone.contains(&boxed), "{of}: {alone}");
+        assert!(!keyed.contains(r#""box""#), "{of}: {keyed}");
+    }
+}
+
+/// Elasticsearch reads `%{WORD:a b}` as plain text, and `(?<a:n:int>…)` as `n`, a number.
+#[test]
+fn a_grok_pattern_with_a_name_that_is_read_otherwise_is_asked_of_the_engine() {
+    for odd in ["%{WORD:a b}", "(?<a:n:int>[0-9]+)", "(?'n'[0-9]+)"] {
+        let made = module(&format!(r#"FROM i | GROK s """{odd}""" | KEEP a, n"#));
+        assert!(made.contains(r#""box":"GROK""#), "{odd}: {made}");
+    }
+    let made = module(r#"FROM i | GROK s "%{WORD:a.b-c}" | KEEP `a.b-c`"#);
+    assert!(!made.contains(r#""box""#), "{made}");
 }
 
 #[test]
