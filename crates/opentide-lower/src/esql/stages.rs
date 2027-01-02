@@ -2786,6 +2786,46 @@ pub open spec fn keyed_row(
     put_all(row, titles(t, by), by.map_values(|f: Field| key_term(t, cols, rows, f.value, row)))
 }
 
+/// Whether these are what the aggregates of an `INLINE STATS` give a row: without `BY` those of
+/// its one group, and else those of the groups that it is in.
+pub open spec fn inline_values(
+    by: Seq<Field>,
+    gives: Seq<Field>,
+    groups: Seq<Group>,
+    said: Seq<Seq<Value>>,
+    row: int,
+    values: Seq<Value>,
+) -> bool {
+    &&& values.len() == gives.len()
+    &&& forall|k: int|
+        0 <= k < gives.len() ==> if by.len() == 0 {
+            #[trigger] values[k] == said[0][k]
+        } else {
+            in_any_order(of_its_groups(groups, said, row, k), values[k])
+        }
+}
+
+/// Whether a row of an `INLINE STATS` is the one at `i` of those before with its keys and what
+/// the aggregates give it.
+pub open spec fn inline_row(
+    t: Told,
+    by: Seq<Field>,
+    gives: Seq<Field>,
+    before: Flow,
+    groups: Seq<Group>,
+    said: Seq<Seq<Value>>,
+    i: int,
+    row: Tuple,
+) -> bool {
+    &&& behind_inline(before.rows, groups, i, row.behind)
+    &&& exists|values: Seq<Value>| #[trigger]
+        inline_values(by, gives, groups, said, i, values) && row.row == put_all(
+            keyed_row(t, before.cols, before.rows, by, before.rows[i].row),
+            titles(t, gives),
+            values,
+        )
+}
+
 /// `INLINE STATS`: each row, in its order, with its keys as columns and the
 /// aggregates of its groups; one of a name a column has replaces it
 /// (`inline-stats-by.md`).
@@ -2823,24 +2863,16 @@ pub open spec fn inline_command(
                     #[trigger] said[g],
                 )
             &&& forall|i: int|
-                0 <= i < after.rows.len() ==> {
-                    &&& behind_inline(before.rows, groups, i, (#[trigger] after.rows[i]).behind)
-                    &&& exists|values: Seq<Value>|
-                        {
-                            &&& #[trigger] values.len() == gives.len()
-                            &&& forall|k: int|
-                                0 <= k < gives.len() ==> if by.len() == 0 {
-                                    #[trigger] values[k] == said[0][k]
-                                } else {
-                                    in_any_order(of_its_groups(groups, said, i, k), values[k])
-                                }
-                            &&& after.rows[i].row == put_all(
-                                keyed_row(t, before.cols, before.rows, by, before.rows[i].row),
-                                titles(t, gives),
-                                values,
-                            )
-                        }
-                }
+                0 <= i < after.rows.len() ==> inline_row(
+                    t,
+                    by,
+                    gives,
+                    before,
+                    groups,
+                    said,
+                    i,
+                    #[trigger] after.rows[i],
+                )
         }
 }
 
