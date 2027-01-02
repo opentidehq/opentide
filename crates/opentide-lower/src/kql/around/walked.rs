@@ -12,7 +12,7 @@ use super::super::frame::{covered, goes_with, had_room, walks_terms};
 use super::super::grouped::{
     Made, Said, Summing, Tail, aggregate_name, all_suit, ask_says, ask_type, asked_of, counts,
     covers_sums, covers_sums_row, keys_so, lemma_asked_gives, lemma_counts_is, lemma_counts_none,
-    lemma_gives_wider, lemma_groups_go_on, lemma_sums, made_type, makes_groups, same_table,
+    lemma_gives_wider, lemma_groups_go_on, lemma_sums, made_type, makes_groups, said, same_table,
     suits_made, sum_columns, sum_names, tells_groups, walks_calls,
 };
 use super::super::meaning::tables::grouped::{aggregates_of, is_aggregate, keys_of, of_members};
@@ -381,6 +381,21 @@ proof fn lemma_carries_around(
 }
 
 // ------------------------------------------------------------------ that a plain one is covered
+/// A `summarize x = e` with no key.
+spec fn alone_as_x(s: Stage, e: Expr) -> bool {
+    match s.is {
+        Does::Summarize(aggs, keys) => {
+            &&& keys@.len() == 0
+            &&& aggs@.len() == 1
+            &&& match aggs@[0].gives {
+                Gives::Named(name, Some(x)) => name@ == "x"@ && x == e,
+                _ => false,
+            }
+        },
+        _ => false,
+    }
+}
+
 /// `summarize x = -count()` is covered, over any table with a row.
 proof fn check_minus_a_count_is_covered(
     q: Asked,
@@ -391,8 +406,7 @@ proof fn check_minus_a_count_is_covered(
     row: Record,
 )
     requires
-        s.is matches Does::Summarize(aggs, keys) && keys@.len() == 0 && aggs@.len() == 1
-            && aggs@[0].gives matches Gives::Named(name, Some(x)) && name@ == "x"@ && x == e,
+        alone_as_x(s, e),
         e.says matches Says::Minus(x) && *x == of,
         counts(of),
         fits_row(q, t, row),
@@ -421,8 +435,7 @@ proof fn check_minus_a_count_is_covered(
 
 proof fn check_takes(s: Stage, e: Expr, of: Expr)
     requires
-        s.is matches Does::Summarize(aggs, keys) && keys@.len() == 0 && aggs@.len() == 1
-            && aggs@[0].gives matches Gives::Named(name, Some(x)) && name@ == "x"@ && x == e,
+        alone_as_x(s, e),
         e.says matches Says::Minus(x) && *x == of,
         counts(of),
     ensures
@@ -465,8 +478,7 @@ proof fn check_sums(
     parts: Seq<Seq<int>>,
 )
     requires
-        s.is matches Does::Summarize(aggs, keys) && keys@.len() == 0 && aggs@.len() == 1
-            && aggs@[0].gives matches Gives::Named(name, Some(x)) && name@ == "x"@ && x == e,
+        alone_as_x(s, e),
         e.says matches Says::Minus(x) && *x == of,
         counts(of),
         fits_row(q, t, row),
