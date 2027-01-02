@@ -48,9 +48,11 @@ use crate::told::plans::{Ground, Names, ground, has_plans, lemma_table_of};
 #[cfg(verus_keep_ghost)]
 use super::flow::chain::first_layout;
 #[cfg(verus_keep_ghost)]
+use super::flow::orders::lemma_order_has;
+#[cfg(verus_keep_ghost)]
 use super::flow::{
-    self, May, Shape, Stage, arranged, events, flows, in_turn, logged, logged_fields, sits, sound,
-    text_files, vendors,
+    self, May, Shape, Stage, alike, all_alike, arranged, behind, event_of, events, firsts, flows,
+    in_turn, logged, logged_fields, only, sits, sound, text_files, vendors,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::Layout;
@@ -60,6 +62,8 @@ use super::stages::read::chain::{
 };
 #[cfg(verus_keep_ghost)]
 use super::stages::read::joins::read_as;
+#[cfg(verus_keep_ghost)]
+use super::stages::{Event, Events};
 #[cfg(verus_keep_ghost)]
 use super::steps::pending_holds;
 use super::{Flow, Lowerer, TAIL, join};
@@ -179,6 +183,81 @@ pub proof fn lemma_as_many(g: Ground, query: Text, cols: Layout, rows: Table)
         g,
         arranged(events(g, unordered(query, cols), rows), order),
     ));
+}
+
+/// What one stage gives of what a search reads, where a module gives the result of that stage.
+proof fn lemma_one_stage(g: Ground, query: Text, stage: Stage, cols: Layout, rows: Table) -> (r: (
+    Events,
+    Events,
+    Seq<int>,
+))
+    requires
+        result_of(g, query, seq![stage], cols, rows),
+    ensures
+        searched(query, first_layout())(g, r.0),
+        stage(g, r.0, r.1),
+        is_order(r.2, rows.len()),
+        all_alike(r.1, arranged(events(g, unordered(query, cols), rows), r.2)),
+{
+    let may = one_after_another(searched(query, first_layout()), seq![stage]);
+    let order = choose|order: Seq<int>| #[trigger]
+        is_order(order, rows.len()) && may(
+            g,
+            arranged(events(g, unordered(query, cols), rows), order),
+        );
+    let after = arranged(events(g, unordered(query, cols), rows), order);
+    reveal_with_fuel(one_after_another, 2);
+    assert(seq![stage].drop_last() =~= Seq::<Stage>::empty());
+    assert(behind(searched(query, first_layout()), stage)(g, after));
+    let (before, made) = choose|before: Events, made: Events| #[trigger]
+        searched(query, first_layout())(g, before) && #[trigger] stage(g, before, made)
+            && all_alike(made, after);
+    (before, made, order)
+}
+
+/// A module that leaves a filter out is refused: each row is an event that the filter holds of.
+pub proof fn lemma_a_filter_is_kept(
+    g: Ground,
+    query: Text,
+    holds: spec_fn(Ground, Event) -> bool,
+    cols: Layout,
+    rows: Table,
+    i: int,
+)
+    requires
+        result_of(g, query, seq![only(holds)], cols, rows),
+        0 <= i < rows.len(),
+    ensures
+        exists|e: Event| #[trigger] holds(g, e) && alike(e, event_of(g, query, cols, rows[i].row)),
+{
+    let (before, made, order) = lemma_one_stage(g, query, only(holds), cols, rows);
+    let all = events(g, unordered(query, cols), rows);
+    lemma_order_has(order, rows.len(), i);
+    let k = choose|k: int| 0 <= k < order.len() && order[k] == i;
+    assert(alike(made[k], arranged(all, order)[k]));
+    let test = |e: Event| holds(g, e);
+    assert(made == before.filter(test));
+    before.lemma_filter_pred(test, k);
+    assert(holds(g, made[k]));
+}
+
+/// A module that leaves a cut out is refused: a `head(n)` or a `sort(limit=n)` gives no more
+/// than `n` rows.
+pub proof fn lemma_a_cut_is_kept(
+    g: Ground,
+    query: Text,
+    by: flow::Before,
+    n: nat,
+    cols: Layout,
+    rows: Table,
+)
+    requires
+        result_of(g, query, seq![firsts(by, n)], cols, rows),
+    ensures
+        rows.len() <= n,
+{
+    let (before, made, order) = lemma_one_stage(g, query, firsts(by, n), cols, rows);
+    assert(made.len() == rows.len());
 }
 
 // ---- That it holds
