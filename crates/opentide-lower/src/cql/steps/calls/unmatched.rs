@@ -3,7 +3,8 @@
 //!
 //! `file`, `field` and `column`, which "defaults to the field parameter"; without `mode`,
 //! `include`, `nrows` and `strict` a cell is compared "using exact string matching", in
-//! its letter case or, with `ignoreCase=true`, in any, and the negated function "acts as
+//! its letter case or, with `ignoreCase=true`, in any, or, with `mode=cidr`, by the field's
+//! address in a subnet of the column, and the negated function "acts as
 //! a filter and does not perform any transformation" (functions-match). Every other form, a name that the query gives a table
 //! of its own, and rows in an order of their own, are left to `negated_entry`.
 #[cfg(verus_keep_ghost)]

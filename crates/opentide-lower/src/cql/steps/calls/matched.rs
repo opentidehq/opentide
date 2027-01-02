@@ -1,5 +1,6 @@
 //! `match()` by one field or several over a lookup file with `include=[]`: the events that a row of
-//! the file has in the column, in the letter case or with `ignoreCase=true`.
+//! the file has in the column, in the letter case or with `ignoreCase=true`, or, with
+//! `mode=cidr`, in a subnet of which the field's address is.
 //!
 //! `include`: "If no argument is given, include all columns"; `column` "defaults to the
 //! field parameter"; without `mode`, `ignoreCase`, `nrows` and `strict` a cell is compared
@@ -646,6 +647,10 @@ proof fn lemma_says_matched(
 
 } // verus!
 
+/// The file, the fields and the columns of a call, whether `mode` is "cidr", and
+/// `ignoreCase`.
+type FileAndKeys<'a> = (&'a String, Vec<String>, Vec<String>, bool, bool);
+
 #[verus_verify]
 impl Lowerer<'_> {
     /// The file, the fields and the columns of a `match()` of the form of this module.
@@ -661,7 +666,7 @@ impl Lowerer<'_> {
         &self,
         call: &'a Call,
         cols: &super::super::super::Columns,
-    ) -> Option<(&'a String, Vec<String>, Vec<String>, bool, bool)> {
+    ) -> Option<FileAndKeys<'a>> {
         let parameters = [
             "file",
             "field",
