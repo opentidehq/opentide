@@ -547,6 +547,24 @@ fn a_join_asked_for_more_or_fewer_rows_than_its_page_allows_is_a_box() {
             ("match(file=\"a.csv\", field=u, include=r, nrows=501)", true),
         ],
     );
+    // `nrows` is required of `matchAsArray()`, from 1 to 10, and it has no `mode`; the
+    // values of `mode` are written in small letters (functions-match, functions-matchasarray).
+    boxes(
+        "match",
+        &[
+            ("match(file=\"a.csv\", field=u, include=r, mode=CIDR)", true),
+        ],
+    );
+    boxes("!match", &[("!match(file=\"a.csv\", field=u, mode=Glob)", true)]);
+    boxes(
+        "!matchAsArray",
+        &[
+            ("!matchAsArray(file=\"a.csv\", field=u)", true),
+            ("!matchAsArray(file=\"a.csv\", field=u, nrows=11)", true),
+            ("!matchAsArray(file=\"a.csv\", field=u, nrows=1, mode=string)", true),
+            ("!matchAsArray(file=\"a.csv\", field=u, nrows=10)", false),
+        ],
+    );
     boxes(
         "selfJoin",
         &[

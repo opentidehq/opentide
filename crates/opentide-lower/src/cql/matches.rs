@@ -28,6 +28,14 @@ impl Lowerer<'_> {
     ) {
         // A negated one adds nothing: it is the `!match()` of the same words.
         if negated.is_some() {
+            // `nrows` is required, up to 10, and there is no `mode` (functions-matchasarray).
+            let rows = call
+                .literal("nrows")
+                .and_then(|n| n.parse::<u32>().ok())
+                .is_some_and(|n| (1..=ROWS).contains(&n));
+            if !rows || call.get("mode").is_some() {
+                return self.box_call(call, flow, at);
+            }
             let same = Call {
                 name: call.name.clone(),
                 known: call.known,
