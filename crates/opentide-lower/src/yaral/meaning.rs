@@ -38,7 +38,7 @@ use vstd::float::FloatBitsProperties;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use asked::{Asked, From, Root, Seen, Step, Typing};
+use asked::{Asked, From, Root, Seen, Step, Typing, untyped};
 #[cfg(verus_keep_ghost)]
 use fields::{
     column_value, dotted, elements, field_key, field_value, grouped_list, grouped_names, is_list,
@@ -599,19 +599,19 @@ pub open spec fn typing(q: Asked, part: Part) -> Typing
         Kind::Field(path) => path_type(q, path),
         Kind::Each(_, of) => match of.is {
             Kind::Field(path) => path_type(q, path),
-            _ => Typing::Unknown,
+            _ => untyped(),
         },
         Kind::Variable(name) => if q.typed.dom().contains(name@) {
             q.typed[name@]
         } else {
-            Typing::Unknown
+            untyped()
         },
         Kind::If(parts) => if parts@.len() > 1 {
             typing(q, parts@[1])
         } else {
-            Typing::Unknown
+            untyped()
         },
-        _ => Typing::Unknown,
+        _ => untyped(),
     }
 }
 
@@ -1073,7 +1073,7 @@ pub open spec fn atom(q: Asked, part: Part, depth: nat, bound: Option<Value>) ->
                     within,
                     x,
                     b.is,
-                    case_of_sides(q, nocase, typing(q, *a), Typing::Unknown),
+                    case_of_sides(q, nocase, typing(q, *a), untyped()),
                 ) {
                     Some(found) => found,
                     None => box_holds_at(q, part, bound),

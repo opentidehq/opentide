@@ -37,8 +37,7 @@
 //! which is proved, that the lowering is a new one ([`is_new`]), that no thing of `match` is one
 //! for which the joined rows are tested (`whole::says_values`), that of the query and of its events
 //! `zeroed::zeros_plain` and `zeros_typed` hold, by which the filters of the zero values are the
-//! right ones (`zeroed::lemma_zeros_right`), that no column of an input has a name that the lowering
-//! gives one of its own (`aboved::own_columns`), that the fields of the lines of a placeholder are
+//! right ones (`zeroed::lemma_zeros_right`), that the fields of the lines of a placeholder are
 //! of one type that is no double (`zeroed::values_plain`, `values_typed`), by which its column in a
 //! joined row has what the events hold, and that the columns of the placeholders have a
 //! value on each row (`handing::has_values`). Of the names of the query, that they stand apart
@@ -130,6 +129,7 @@ use super::single::{
     lemma_lone_events, lemma_lone_windows, lone_all_given, lone_all_own, lone_given, lone_in,
     lone_lines,
 };
+use super::sourced::{inputs_sourced, sources_plain};
 use super::spans::Lie;
 use super::started::{
     asks_each, is_new, joins_some, keys_said, lemma_groups, lemma_named_apart, names_apart,
@@ -246,6 +246,7 @@ proof fn lemma_input_stored(
 }
 
 /// So what is asked of the inputs holds.
+#[verifier::spinoff_prover]
 proof fn lemma_inputs_stored(
     m: Lines,
     l: Lowering,
@@ -1170,7 +1171,7 @@ proof fn lemma_names(query: Query, lines: Lines, join: Joining)
 
 /// The columns of the inputs are of the placeholders that their lines give.
 #[verifier::spinoff_prover]
-proof fn lemma_all_placed(ctx: Pages, lines: Lines, join: Joining, given: Seq<Fed>)
+pub(super) proof fn lemma_all_placed(ctx: Pages, lines: Lines, join: Joining, given: Seq<Fed>)
     requires
         made_right(lines, ctx.query),
         are_chained(lines, join),
@@ -1218,7 +1219,7 @@ proof fn lemma_all_placed(ctx: Pages, lines: Lines, join: Joining, given: Seq<Fe
 
 /// What the joins were made of.
 #[verifier::spinoff_prover]
-proof fn lemma_tied_joins(
+pub(super) proof fn lemma_tied_joins(
     of: Whole,
     made: Made,
     query: Query,
@@ -1337,6 +1338,10 @@ proof fn lemma_zeros_told(
     assert(plain_lines(ctx.query) && keeps_case(ctx)) by {
         reveal(plain_query);
     }
+    assert(sources_plain(ctx.query) && ctx.data.stages.dom() == Set::<Text>::empty()) by {
+        reveal(plain_query);
+    }
+    assert(inputs_sourced(ctx.query, join.l.inputs@));
     assert forall|a: int| 0 <= a < join.chain.len() implies super::fits::comes_from(
         lines.was.inputs@[join.chain[a].0 as int].source,
         source_of(ctx, #[trigger] vars[a]),
@@ -1344,6 +1349,7 @@ proof fn lemma_zeros_told(
         let i = join.chain[a].0 as int;
         assert(source_stored(join.l, i, ctx, keep, vars[a], feds[a]));
         assert(join.l.inputs@[i].source == lines.was.inputs@[i].source);
+        assert(join.l.inputs@[i].var@ == vars[a]);
     }
     assert forall|a: int, g: int, b: Bound|
         0 <= a < join.chain.len() && lines.now.filters@[join.chain[a].0 as int]@.len()

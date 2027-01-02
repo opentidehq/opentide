@@ -81,8 +81,14 @@ pub ghost enum Typing {
     Enum(Seq<Text>),
     /// A message with fields, by its name.
     Message(Text),
-    /// What the schema gives no type.
-    Unknown,
+    /// What the schema gives no type, by the message and the names that lead to it. What has no
+    /// field of its own has no name ([`untyped`]).
+    Unknown(Text),
+}
+
+/// The type of what no field of the schema says: a literal, or what a query works out.
+pub open spec fn untyped() -> Typing {
+    Typing::Unknown(Seq::empty())
 }
 
 /// The source that a path may begin with: `udm.`, `graph.` or `detection.`.
@@ -100,7 +106,8 @@ pub ghost enum Root {
 pub uninterp spec fn root_message(of: Root) -> Text;
 
 /// A field of a message in the schema's tables: its type and whether it is
-/// repeated. `None` where the message has no such field.
+/// repeated. `None` where the message has no such field. One of any type (`google.protobuf.Struct`)
+/// is `Unknown`, by the message and its own name.
 pub uninterp spec fn schema_field(message: Text, field: Text) -> Option<(Typing, bool)>;
 
 /// What the profile's row of a function (`data/catalogs/yaral/mir/functions.toml`)

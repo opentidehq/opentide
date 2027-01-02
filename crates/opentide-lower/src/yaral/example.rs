@@ -26,19 +26,24 @@ use super::exists::denies_none;
 use super::fits::input_of;
 use super::headed::{is_own_name, names_stand_apart};
 use super::lines::{are_lines, is_bare};
+use super::meaning::asked::Root;
 use super::meaning::stages::conditions::may_lack;
 use super::meaning::stages::copies::groups_read;
 use super::meaning::stages::events::{Ctx as Pages, source_of};
 use super::meaning::stages::groups::{spans_of, window_of};
 use super::meaning::stages::outcomes::argument;
-use super::meaning::stages::reads::{match_by, variables};
+use super::meaning::stages::reads::{crossed, is_table, match_by, reads_root, variables};
 use super::ordinary::ordinary_lines;
 use super::parts::{children, values_of};
-use super::query::{Read, has_joins};
-use super::read_vars::{all_plain, lists_plain};
+use super::query::{Read, Root0, has_joins};
+use super::read_vars::{all_plain, lemma_crossed, lemma_uses_wanted, lists_plain};
 use super::rule_asked::{is_rule_of_two, lemma_rule_asked, names_told, said};
 use super::ruled::{is_asked, is_fed_so};
 use super::shown::{name_in, part_in};
+use super::sourced::{
+    Want, lemma_none_wanted, lemma_root_read, named_root, query_wanted, reads_wanted, sources_plain,
+};
+use super::started::said_by;
 use super::started::{
     asks_each, is_new, joins_two, may_name, names_apart, names_plain, starts_plainly,
 };
@@ -55,26 +60,31 @@ use opentide_semantics::value::Text;
 verus! {
 
 /// Whether a part is a field of a variable.
-spec fn is_read(part: Part, var: &str) -> bool {
+pub(super) open spec fn is_read(part: Part, var: &str) -> bool {
     part.is matches Kind::Field(path) && path.known && path.of@ == var@
 }
 
-fn field(var: &str, a: &str, b: &str, at: ByteSpan) -> (r: Part)
+pub(super) fn field(var: &str, a: &str, b: &str, at: ByteSpan) -> (r: Part)
     ensures
         is_read(r, var),
+        r.at == at,
+        r.is matches Kind::Field(path) && path.known && path.of@ == var@ && path.steps@.len() == 2
+            && (path.steps@[0] matches Step::Name(x) && x@ == a@) && (
+        path.steps@[1] matches Step::Name(y) && y@ == b@),
 {
     let steps = vec![Step::Name(a.to_owned()), Step::Name(b.to_owned())];
     Part { at, is: Kind::Field(Path { of: var.to_owned(), steps, known: true }) }
 }
 
-fn variable(name: &str, at: ByteSpan) -> (r: Part)
+pub(super) fn variable(name: &str, at: ByteSpan) -> (r: Part)
     ensures
+        r.at == at,
         r.is matches Kind::Variable(x) && x@ == name@,
 {
     Part { at, is: Kind::Variable(name.to_owned()) }
 }
 
-fn compared(left: Part, sign: Sign, right: Part, at: ByteSpan) -> (r: Part)
+pub(super) fn compared(left: Part, sign: Sign, right: Part, at: ByteSpan) -> (r: Part)
     ensures
         r.at == at,
         r.is matches Kind::Compare(a, by, b, nocase) && *a == left && by == sign && *b == right
@@ -83,7 +93,7 @@ fn compared(left: Part, sign: Sign, right: Part, at: ByteSpan) -> (r: Part)
     Part { at, is: Kind::Compare(Box::new(left), sign, Box::new(right), false) }
 }
 
-fn line(at: ByteSpan, part: Part) -> (r: Line)
+pub(super) fn line(at: ByteSpan, part: Part) -> (r: Line)
     ensures
         r.at == at,
         r.says == Says::Part(part),
@@ -220,9 +230,11 @@ spec fn is_left_asked<'a, 's, 'p>(
     &&& of.counted.len()
         == 0
     // The name of the placeholder is no bound's and has no dot.
-    &&& is_own_name(
-        ip,
-    )
+    &&& is_own_name(ip)
+    // No stage is before it.
+    &&& ctx.data.stages.dom() == Set::<
+        Text,
+    >::empty()
     // What is asked of the filters of the zero values of `match`, of the query and of the events.
     &&& zeros_plain(ctx)
     &&& values_plain(ctx)
@@ -307,6 +319,127 @@ proof fn lemma_rule_lists(query: Query, a: Path, b: Path, login: Path, id: Path,
     }
 }
 
+/// Whether a path is of an event's own fields: its variable is no table's, and its first name is
+/// none that says another source.
+spec fn of_events(path: Path) -> bool {
+    !is_table(path.of@) && named_root(path) is None
+}
+
+/// A field of an event, or a part that is no field and has nothing under it, reads no other source.
+proof fn lemma_leaf_plain(part: Part, w: Want)
+    requires
+        !(w is Of) && !(w is Read),
+        children(part).len() == 0,
+        match part.is {
+            Kind::Field(path) => of_events(path),
+            Kind::Column(..) => false,
+            _ => true,
+        },
+    ensures
+        !reads_wanted(part, w),
+{
+    lemma_none_wanted(part, w);
+}
+
+/// So does a comparison of two such parts.
+proof fn lemma_compare_plain(part: Part, w: Want)
+    requires
+        part.is matches Kind::Compare(a, _, b, _) && !reads_wanted(*a, w) && !reads_wanted(*b, w),
+    ensures
+        !reads_wanted(part, w),
+{
+    if let Kind::Compare(a, _, b, _) = part.is {
+        assert(children(part) =~= seq![*a, *b]);
+        lemma_none_wanted(part, w);
+    }
+}
+
+/// The rule reads events alone.
+#[verifier::spinoff_prover]
+proof fn lemma_rule_read(query: Query, a: Path, b: Path, login: Path, id: Path, ip: Text, w: Want)
+    requires
+        is_rule_of_two(query, a, b, login, id, ip),
+        of_events(a) && of_events(b) && of_events(login) && of_events(id),
+        !(w is Of) && !(w is Read),
+    ensures
+        !query_wanted(query, w),
+{
+    hide(reads_wanted);
+    assert forall|i: int| 0 <= i < 3 implies !reads_wanted(#[trigger] line_at(query, i), w) by {
+        let part = line_at(query, i);
+        assert(i == 0 || i == 1 || i == 2);
+        if let Kind::Compare(l, _, r, _) = part.is {
+            lemma_leaf_plain(*l, w);
+            lemma_leaf_plain(*r, w);
+            lemma_compare_plain(part, w);
+        }
+    }
+    assert forall|k: int| 0 <= k < 3 implies (said_by(#[trigger] query.events@[k]) matches Some(
+        part,
+    ) ==> part == line_at(query, k)) by {}
+    let line = said(query.outcome@[0]);
+    if let Kind::Compare(l, _, r, _) = line.is {
+        lemma_leaf_plain(*l, w);
+        if let Kind::Call(call) = r.is {
+            let args = call.args@;
+            let arg = args[0].value->Some_0;
+            assert(args.last() == args[0] && args.drop_last().len() == 0);
+            assert(children(*r) =~= seq![arg]) by {
+                reveal_with_fuel(values_of, 2);
+            }
+            lemma_leaf_plain(arg, w);
+            lemma_none_wanted(*r, w);
+        }
+        lemma_compare_plain(line, w);
+    }
+    let all = said(query.condition@[0]);
+    if let Kind::And(of) = all.is {
+        if let Kind::Compare(l, _, r, _) = of@[2].is {
+            lemma_leaf_plain(*l, w);
+            lemma_leaf_plain(*r, w);
+        }
+        lemma_compare_plain(of@[2], w);
+        lemma_leaf_plain(of@[0], w);
+        lemma_leaf_plain(of@[1], w);
+        assert forall|i: int| 0 <= i < children(all).len() implies !reads_wanted(
+            #[trigger] children(all)[i],
+            w,
+        ) by {
+            assert(i == 0 || i == 1 || i == 2);
+        }
+        lemma_none_wanted(all, w);
+    }
+    lemma_leaf_plain(match_by(query)[0], w);
+    assert(query.matched@[0].by@ =~= match_by(query));
+}
+
+/// So its reads say their sources plainly.
+#[verifier::spinoff_prover]
+proof fn lemma_rule_sources(query: Query, a: Path, b: Path, login: Path, id: Path, ip: Text)
+    requires
+        is_rule_of_two(query, a, b, login, id, ip),
+        lists_plain(query),
+        of_events(a) && of_events(b) && of_events(login) && of_events(id),
+    ensures
+        sources_plain(query),
+{
+    lemma_rule_read(query, a, b, login, id, ip, Want::Misshapen);
+    lemma_uses_wanted(query, Want::Misshapen);
+    assert forall|v: Text|
+        !(#[trigger] reads_root(query, v, Root::Graph) && reads_root(
+            query,
+            v,
+            Root::Detection,
+        )) by {
+        lemma_rule_read(query, a, b, login, id, ip, Want::From(v, Root0::Graph));
+        lemma_root_read(query, v);
+    }
+    assert forall|v: Text| #[trigger] crossed(query.events@).contains(v) implies !is_table(v) by {
+        lemma_crossed(query.events@, v);
+        assert forall|k: int| 0 <= k < 3 implies (#[trigger] query.events@[k]).says is Part by {}
+    }
+}
+
 /// What is asked of the query is so of the rule.
 #[verifier::spinoff_prover]
 proof fn lemma_lines_asked(
@@ -375,12 +508,14 @@ proof fn lemma_mostly_asked<'a, 's, 'p>(
         is_plan_of(of, made, j, ctx.query),
         has_joins(before, of, made, ctx.query, read),
         is_left_asked(of, made, ctx, asked, w, at, a, b, ip),
+        of_events(a) && of_events(b) && of_events(login) && of_events(id),
     ensures
         is_asked(before, of, made, j, ctx, read, asked, w, at),
         aggregates_alone(ctx.query),
 {
     lemma_rule_named(ctx.query, a, b, login, id, ip);
     lemma_lines_asked(made.first, ctx.query, a, b, login, id, ip);
+    lemma_rule_sources(ctx.query, a, b, login, id, ip);
 }
 
 } // verus!

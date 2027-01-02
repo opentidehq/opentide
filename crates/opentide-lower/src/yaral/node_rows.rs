@@ -35,7 +35,7 @@ use super::fits::{
 };
 use super::meaning::asked::{Asked, From, Root, Seen, Step, Typing};
 use super::meaning::fields::{
-    own_column, read_at, root_of, rootless, seen, start, step_of, steps_of, zero,
+    own_column, read_at, root_of, rootless, seen, start, step_of, steps_of,
 };
 use super::meaning::stages::copies::{Copy, copies_from, copies_of, path_copies};
 use super::opened::{
@@ -45,7 +45,7 @@ use super::opened::{
 };
 use super::own::{
     cell_of, lemma_first_steps, lemma_no_key, lemma_walked_repeats, names_only, of_a_time,
-    repeated_at,
+    repeated_at, zeros_single,
 };
 use super::own_rows::{
     lemma_all_stay, lemma_one_once, lemma_set_node, lemma_whole_column, sets_over,
@@ -790,7 +790,7 @@ proof fn lemma_row_meant(
         tuples_alike(t, bare_row),
         laid(l),
         l.of == start(root),
-        one(zero(q, Typing::Unknown)) == zero(q, Typing::Unknown),
+        zeros_single(q),
         event_shaped(l, e.row),
         stands(q, l, e, c, bare_row, l.reads.len() as int, many(l, l.reads.len() as int)),
     ensures
@@ -868,7 +868,7 @@ pub(super) proof fn lemma_unnested_rows(
     requires
         q.env == w.env,
         within(at, s),
-        one(zero(q, Typing::Unknown)) == zero(q, Typing::Unknown),
+        zeros_single(q),
         laid(l),
         l.of == start(root),
         made_as(depths, l),

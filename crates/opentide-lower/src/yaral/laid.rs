@@ -12,7 +12,7 @@ use opentide_semantics::env::{Scope, Stop, Table};
 use opentide_semantics::json as formal;
 use opentide_semantics::meaning::{World, table};
 use opentide_semantics::module as means;
-use opentide_semantics::value::{Record, Text, Value, one};
+use opentide_semantics::value::{Record, Text, Value};
 use opentide_yaral::reading::Path;
 use vstd::prelude::*;
 
@@ -28,7 +28,7 @@ use super::fits::own_root;
 use super::meaning::asked::{Asked, From, Root, Step, Typing};
 use super::meaning::fields::{
     dotted, elements, has_key, item, keyed, looked, own_column, root_of, rootless, start, step_of,
-    stepped, steps_of, takes_list, zero,
+    stepped, steps_of, takes_list,
 };
 use super::meaning::stages::copies::{Copy, along, copies_from, copies_of, path_copies};
 use super::node_rows::{
@@ -39,6 +39,7 @@ use super::node_rows::{
 use super::opened::{each_of, is_list, last_open, lemma_each_itself, lists_from};
 use super::own::{
     cell_of, column_read, lemma_steps_between, lemma_walked_places, names_only, repeated_at,
+    zeros_single,
 };
 use super::spelled::unique::reader_steps;
 use super::spelled::{all_said, walked};
@@ -856,7 +857,7 @@ pub(super) proof fn lemma_input_copies(
     requires
         q.env == w.env,
         within(at, s),
-        one(zero(q, Typing::Unknown)) == zero(q, Typing::Unknown),
+        zeros_single(q),
         laid_out(input.depths@, message_at(input.source)),
         opens_for(input.depths@, message_at(input.source), unders(copying(came, read))),
         forall|i: int|

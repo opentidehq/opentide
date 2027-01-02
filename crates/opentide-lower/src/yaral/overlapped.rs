@@ -364,7 +364,10 @@ pub(super) fn overlapped(plan: Plan, window: &Window, profile: &Profile, at: Byt
     let step = || match window.kind {
         WindowKind::Hop => {
             let shown = Duration::seconds((window.seconds / 10).max(1));
-            Limit::any(&profile.unknown("hop_step"), Some(shown))
+            Limit::any(
+                &super::windows::step_of(profile, window.seconds),
+                Some(shown),
+            )
         }
         _ => Limit::stated(size),
     };

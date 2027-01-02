@@ -110,6 +110,14 @@ mod lacked;
 #[cfg(verus_keep_ghost)]
 mod laid;
 #[cfg(verus_keep_ghost)]
+mod laid_fits;
+#[cfg(verus_keep_ghost)]
+mod laid_lines;
+#[cfg(verus_keep_ghost)]
+mod laid_right;
+#[cfg(verus_keep_ghost)]
+mod left_so;
+#[cfg(verus_keep_ghost)]
 mod lefts;
 mod letters;
 #[cfg(verus_keep_ghost)]
@@ -120,6 +128,22 @@ mod listed;
 mod lists;
 #[cfg(verus_keep_ghost)]
 mod lone;
+#[cfg(verus_keep_ghost)]
+mod lone_above;
+#[cfg(verus_keep_ghost)]
+mod lone_answers;
+#[cfg(verus_keep_ghost)]
+mod lone_example;
+#[cfg(verus_keep_ghost)]
+mod lone_fed;
+#[cfg(verus_keep_ghost)]
+mod lone_free;
+#[cfg(verus_keep_ghost)]
+mod lone_grouped;
+#[cfg(verus_keep_ghost)]
+mod lone_met;
+#[cfg(verus_keep_ghost)]
+mod lone_rule;
 #[cfg(verus_keep_ghost)]
 mod marked;
 #[cfg(verus_keep_ghost)]
@@ -165,6 +189,7 @@ mod read_rows;
 #[cfg(verus_keep_ghost)]
 mod read_vars;
 mod readings;
+mod relaid;
 #[cfg(verus_keep_ghost)]
 mod returned;
 #[cfg(verus_keep_ghost)]
@@ -188,6 +213,8 @@ mod sifted;
 mod single;
 mod sliding;
 mod sorting;
+#[cfg(verus_keep_ghost)]
+mod sourced;
 #[cfg(verus_keep_ghost)]
 mod spans;
 #[cfg(verus_keep_ghost)]

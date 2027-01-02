@@ -331,10 +331,6 @@ macro_rules! open_letters {
             reveal_strlit("trimmed_space");
             reveal_strlit("yaral:trimmed_space");
             reveal_strlit("round_half");
-            reveal_strlit("log_domain");
-            reveal_strlit("yaral:log_domain");
-            reveal_strlit("bad_time");
-            reveal_strlit("yaral:bad_time");
             reveal_strlit("yaral:round_half");
         }}
     };
@@ -799,9 +795,17 @@ pub(super) open spec fn call_ready(
             ==> {
             let values = values_at(q, part, depth + 1);
             &&& is_stamp(values, zone_of_call(part, call.name@))
+            &&& readable(l, ctx, q, part, false)
             &&& children(part).len() > 1 ==> (string_text(children(part)[1]) matches Some(zone) && (
             zone_text(zone) matches Some(by) ==> reads_zone(zone, by)))
         }
+        &&& call.name@ == "math.log"@ && defined(call.name@) == Some(Defined::Here) ==> readable(
+            l,
+            ctx,
+            q,
+            part,
+            false,
+        )
         &&& is_dated(call.name@) && defined(call.name@) == Some(Defined::Here) ==> {
             let values = values_at(q, part, depth + 1);
             let last = zone_at(call.name@);
@@ -1318,9 +1322,9 @@ spec fn texts_give(q: Asked, name: Seq<char>, args: Seq<Has>, unknown: Has) -> H
     } else if name == "math.round"@ {
         math_round(q, args, unknown)
     } else if name == "math.log"@ {
-        math_log(q, args)
+        math_log(args, unknown)
     } else if name == "timestamp.as_unix_seconds"@ {
-        unix_seconds(q, args, unknown)
+        unix_seconds(args, unknown)
     } else if is_dated(name) {
         time_part(name, args, unknown)
     } else if name == "re.replace"@ {
@@ -1405,8 +1409,15 @@ spec fn takes_these(name: Seq<char>, values: Seq<Has>, by: Seq<char>, new: Seq<c
     &&& name == "timestamp.as_unix_seconds"@ ==> stamped(values, by)
 }
 
-/// Whether what a function of a time gives of a value that is no whole number is worth the
-/// vendor's answer. There is none of the others, nor where the query writes the number.
+/// Whether a function leaves to the vendor what it gives of some values: one of a time of what is
+/// no whole number, `math.log` of what has no logarithm, `timestamp.as_unix_seconds` of a text that
+/// is no time.
+spec fn leaves_some(name: Seq<char>) -> bool {
+    is_dated(name) || name == "math.log"@ || name == "timestamp.as_unix_seconds"@
+}
+
+/// Whether what such a function gives of those values is worth the vendor's answer. There is none
+/// of the others, nor of a time that the query writes as a number.
 spec fn other_worth(
     w: World,
     name: Seq<char>,
@@ -1417,7 +1428,7 @@ spec fn other_worth(
 ) -> bool {
     match other {
         Some(own) => worth(w, own, at, unknown),
-        None => is_dated(name) ==> argument(values, 0) is Int,
+        None => leaves_some(name) ==> is_dated(name) && argument(values, 0) is Int,
     }
 }
 
@@ -1443,10 +1454,6 @@ spec fn is_made(name: Seq<char>) -> bool {
 spec fn open_of(name: Seq<char>) -> Seq<char> {
     if name == "math.round"@ {
         "yaral:round_half"@
-    } else if name == "math.log"@ {
-        "yaral:log_domain"@
-    } else if name == "timestamp.as_unix_seconds"@ {
-        "yaral:bad_time"@
     } else {
         "yaral:trimmed_space"@
     }
@@ -1904,6 +1911,66 @@ proof fn lemma_stamp_takes(
     }
 }
 
+/// A function of any of these kinds is asked of values that its term takes.
+#[verifier::spinoff_prover]
+proof fn lemma_call_takes(
+    was: Lowering,
+    ctx: Ctx,
+    q: Asked,
+    part: Part,
+    call: Call,
+    by: Seq<char>,
+    new: Seq<char>,
+    depth: nat,
+)
+    requires
+        part.is == Kind::Call(call),
+        depth < depth_limit(),
+        children(part).len() == call.args@.len(),
+        of_texts(part, call, depth),
+        defined(call.name@) == Some(Defined::Here),
+        ready(was, ctx, q, part, depth),
+        call_ready(was, ctx, q, part, depth),
+        set_to(part, call.name@, by, new),
+        forall|i: int|
+            0 <= i < children(part).len() && is_text(children(part)[i]) && depth + 1 < depth_limit()
+                ==> (#[trigger] values_at(q, part, depth + 1)[i]) is Str && (one_text(
+                children(part)[i],
+            ) matches Some(text) ==> values_at(q, part, depth + 1)[i] == Has::Str(text)),
+    ensures
+        takes_these(call.name@, values_at(q, part, depth + 1), by, new),
+        is_dated(call.name@) ==> !(children(part)[0].is is Int) || argument(
+            values_at(q, part, depth + 1),
+            0,
+        ) is Int,
+        leaves_some(call.name@) && !(is_dated(call.name@) && children(part)[0].is is Int)
+            ==> readable(was, ctx, q, part, false),
+{
+    hide(meant);
+    hide(speaks_of);
+    hide(takes_these);
+    hide(set_to);
+    hide(is_dated);
+    hide(call_ready);
+    hide(readable);
+    assert(leaves_some(call.name@) && !(is_dated(call.name@) && children(part)[0].is is Int)
+        ==> readable(was, ctx, q, part, false)) by {
+        reveal(call_ready);
+    }
+    if is_dated(call.name@) {
+        lemma_dated_takes(was, ctx, q, part, call, by, new, depth);
+    } else if call.name@ == "timestamp.as_unix_seconds"@ {
+        lemma_stamp_takes(was, ctx, q, part, call, by, new, depth);
+    } else {
+        if call.name@ == "math.round"@ && children(part).len() == 2 && children(part)[1].is is Int {
+            lemma_child_below(part, 1);
+            assert(ready(was, ctx, q, children(part)[1], depth + 1));
+            lemma_number_meant(q, children(part)[1], depth + 1);
+        }
+        lemma_text_takes(was, ctx, q, part, call, by, new, depth);
+    }
+}
+
 /// A term that is worth what a function of texts gives of any values is worth what the
 /// meaning says of the call.
 #[verifier::spinoff_prover]
@@ -1929,7 +1996,9 @@ proof fn lemma_texts_call(
         carries(was, is, given, part, ctx, depth + 1),
         !is_boxed(call),
         of_texts(part, call, depth),
-        other is Some == (is_dated(call.name@) && !(children(part)[0].is is Int)),
+        other is Some == (leaves_some(call.name@) && !(is_dated(call.name@) && children(
+            part,
+        )[0].is is Int)),
         other matches Some(own) ==> forall|q: Asked, w: World, s: Scope|
             #![trigger fits(is, ctx, q, w, s), box_value(q, "yaral"@, part, false)]
             fits(is, ctx, q, w, s) && readable(was, ctx, q, part, false) ==> worth(
@@ -1969,9 +2038,6 @@ proof fn lemma_texts_call(
     ensures
         gives_value(was, is, r, part, ctx, depth),
 {
-    hide(meant);
-    hide(texts_give);
-    hide(speaks_of);
     lemma_text_names(call, call.name@);
     lemma_arguments(call);
     assert forall|q: Asked, w: World, s: Scope|
@@ -2006,23 +2072,12 @@ proof fn lemma_texts_call(
         }
         assert(as_flagged(literal, args));
         assert(call_ready(was, ctx, q, part, depth));
-        if is_dated(call.name@) {
-            lemma_dated_takes(was, ctx, q, part, call, by, new, depth);
+        lemma_call_takes(was, ctx, q, part, call, by, new, depth);
+        assert(other matches Some(own) ==> worth(w, own, s, boxed_as(q, "yaral"@, part))) by {
             if other is Some {
                 lemma_box_value(q, "yaral"@, part, false);
                 assert(worth(w, other->0, s, box_value(q, "yaral"@, part, false)));
             }
-        } else if call.name@ == "timestamp.as_unix_seconds"@ {
-            lemma_stamp_takes(was, ctx, q, part, call, by, new, depth);
-        } else {
-            if call.name@ == "math.round"@ && children(part).len() == 2 && children(
-                part,
-            )[1].is is Int {
-                lemma_child_below(part, 1);
-                assert(ready(was, ctx, q, children(part)[1], depth + 1));
-                lemma_number_meant(q, children(part)[1], depth + 1);
-            }
-            lemma_text_takes(was, ctx, q, part, call, by, new, depth);
         }
         assert(other_worth(w, call.name@, other, s, args, boxed_as(q, "yaral"@, part)));
         lemma_placed_worth(w, r, bare, s, meant(q, part, depth, None));
@@ -3278,8 +3333,12 @@ impl Lowering<'_, '_> {
         }
         proof_decl! { let ghost mid = *self; }
         // "An integer representing the number of seconds past Unix epoch": no page says what
-        // another value gives, which is the box of the call.
-        let other = if of_time(name) && !matches!(args[0].1.is, Kind::Int(_)) {
+        // another value gives, which is the box of the call. Nor does one say what `math.log` gives
+        // of zero and below, and `timestamp.as_unix_seconds` of a text that is not a time.
+        let other = if (of_time(name) && !matches!(args[0].1.is, Kind::Int(_)))
+            || name == "math.log"
+            || name == "timestamp.as_unix_seconds"
+        {
             Some(self.boxed_term(expr, "yaral", Why::Unsupported, ctx))
         } else {
             None
@@ -3291,10 +3350,6 @@ impl Lowering<'_, '_> {
         }
         let why = self.profile.unknown(if name == "math.round" {
             "round_half"
-        } else if name == "math.log" {
-            "log_domain"
-        } else if name == "timestamp.as_unix_seconds" {
-            "bad_time"
         } else {
             "trimmed_space"
         });
@@ -4087,21 +4142,38 @@ fn made_term(
         }
         r
     } else if name == "timestamp.as_unix_seconds" {
-        let r = seconds_of(given, setting.0, whys.0);
+        let r = seconds_of(given, setting.0, other);
         proof! {
             name_letters!();
-            if whys.0.name() == open_of(name@) {
-                assert forall|
-                    q: Asked,
-                    w: World,
-                    at: Scope,
-                    values: Seq<Has>,
-                    unknown: Has,
-                |
-                    #![trigger all_worth(w, terms_of(given@), at, values), texts_give(q, name@, values, unknown)]
-                    q.env == w.env && all_worth(w, terms_of(given@), at, values) && takes_these(name@, values, setting.0@, setting.1@) implies worth(w, r, at, texts_give(q, name@, values, unknown)) by {
-                    assert(texts_give(q, name@, values, unknown) == unix_seconds(q, values, unknown));
-                }
+            assert forall|
+                q: Asked,
+                w: World,
+                at: Scope,
+                values: Seq<Has>,
+                unknown: Has,
+            |
+                #![trigger all_worth(w, terms_of(given@), at, values), texts_give(q, name@, values, unknown)]
+                other_worth(w, name@, other, at, values, unknown) && all_worth(w, terms_of(given@), at, values)
+                    && takes_these(name@, values, setting.0@, setting.1@) implies worth(w, r, at, texts_give(q, name@, values, unknown)) by {
+                assert(texts_give(q, name@, values, unknown) == unix_seconds(values, unknown));
+            }
+        }
+        r
+    } else if name == "math.log" {
+        let r = logarithm(given, other);
+        proof! {
+            name_letters!();
+            assert forall|
+                q: Asked,
+                w: World,
+                at: Scope,
+                values: Seq<Has>,
+                unknown: Has,
+            |
+                #![trigger all_worth(w, terms_of(given@), at, values), texts_give(q, name@, values, unknown)]
+                other_worth(w, name@, other, at, values, unknown) && all_worth(w, terms_of(given@), at, values)
+                    implies worth(w, r, at, texts_give(q, name@, values, unknown)) by {
+                assert(texts_give(q, name@, values, unknown) == math_log(values, unknown));
             }
         }
         r
@@ -4116,7 +4188,7 @@ fn made_term(
         given@.len() > 0,
         literal@.len() == given@.len(),
         is_made(name@),
-        !is_dated(name@) && name@ != "timestamp.as_unix_seconds"@,
+        !leaves_some(name@),
         name@ == "cast.as_string"@ ==> given@.len() <= 2,
         takes_setting(name@, setting.0@, setting.1@),
     ensures
@@ -4172,8 +4244,6 @@ fn text_term(
         nearest_to(given, places as u32, why, whys.1)
     } else if name == "math.round" {
         nearest(given, why)
-    } else if name == "math.log" {
-        logarithm(given, why)
     } else if name == "re.replace" {
         swapped(given, by, new, open)
     } else if name == "re.capture" || name == "re.capture_all" {

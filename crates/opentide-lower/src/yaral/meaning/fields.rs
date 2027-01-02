@@ -13,7 +13,7 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use crate::yaral::meaning::asked::{
-    Asked, From, Root, Seen, Step, Typing, root_message, schema_field,
+    Asked, From, Root, Seen, Step, Typing, root_message, schema_field, untyped,
 };
 
 verus! {
@@ -88,7 +88,7 @@ pub open spec fn field_typing(message: Text, field: Text) -> (Typing, bool) {
     } else {
         match schema_field(message, field) {
             Some(found) => found,
-            None => (Typing::Unknown, false),
+            None => (Typing::Unknown(dotted(message, field)), false),
         }
     }
 }
@@ -100,7 +100,8 @@ pub open spec fn stepped(of: Typing, step: Step) -> (Typing, bool) {
     match step {
         Step::Name(name) => match of {
             Typing::Message(message) => field_typing(message, name),
-            _ => (Typing::Unknown, false),
+            Typing::Unknown(above) => (Typing::Unknown(dotted(above, name)), false),
+            _ => (Typing::Unknown(name), false),
         },
         Step::Key(_) => match of {
             Typing::Message(message) => if schema_field(message, "key"@) is Some && schema_field(
@@ -328,7 +329,7 @@ pub open spec fn in_copy(
 /// the one enum whose page lists no such value: an absent one stays missing"
 /// (profile, "missing"). The value numbered 0 is the list's first where that is
 /// an `UNSPECIFIED` or `UNKNOWN` one. The zero value of a field that the
-/// catalogue does not have is open.
+/// catalogue does not have is open, for each such field by itself ([`open_zero`]).
 pub open spec fn zero(q: Asked, of: Typing) -> Value {
     match of {
         Typing::Text => Value::Str(Seq::empty()),
@@ -341,8 +342,13 @@ pub open spec fn zero(q: Asked, of: Typing) -> Value {
             Value::Missing
         },
         Typing::Message(_) => Value::Missing,
-        Typing::Unknown => (q.env.opened)("yaral:uncatalogued_type"@).value,
+        Typing::Unknown(name) => (q.env.opened)(open_zero(name)).value,
     }
+}
+
+/// The open value that is the zero value of a field without a type.
+pub open spec fn open_zero(name: Text) -> Text {
+    "yaral:uncatalogued_type:"@ + name
 }
 
 /// Whether an enum's name is one of no value: it has `UNSPECIFIED` or `UNKNOWN`
@@ -397,11 +403,11 @@ pub open spec fn record(of: Seen) -> Value {
     }
 }
 
-/// The type of a path of a variable. A stage's column has none here.
+/// The type of a path of a variable. A stage's column has none here, by its own names.
 pub open spec fn path_type(q: Asked, path: Path) -> Typing {
     let from = seen(q, path.of@).from;
     if from is Stage {
-        Typing::Unknown
+        untyped()
     } else {
         let steps = steps_of(path);
         typed_after(start(root_of(from, steps)), rootless(steps))
