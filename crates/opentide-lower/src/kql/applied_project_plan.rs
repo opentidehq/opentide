@@ -13,7 +13,8 @@ use vstd::prelude::*;
 
 use super::Kql;
 use super::applied_plan::{
-    covers_adds, lemma_columns_alike, lemma_same_lists, lemma_shape_alike, lemma_shape_walked,
+    covers_adds, lemma_adds_beside, lemma_columns_alike, lemma_same_lists, lemma_shape_alike,
+    lemma_shape_walked,
 };
 use super::applied_project::{
     adds_new, adds_of, beside_of, covers_applied_projected, dropped, given, lemma_names,
@@ -28,7 +29,7 @@ use super::extended::{
     walks_extend, without_drop,
 };
 use super::frame::reads_alike;
-use super::frame::{had_room, known};
+use super::frame::{extends, had_room, known};
 use super::meaning::tables::expanded::{
     applied, applied_columns, applied_stages, expanded, names_once, stages_of, sub_table,
     well_listed,
@@ -38,9 +39,8 @@ use super::meaning::{Asked, Tabled, found, kept_as};
 use super::sourced::lemma_knows_on;
 use super::spread::covers_expand;
 use super::staged::{
-    after_stage, after_stages, all_fit, at_work, bare, bare_rows, carries, covers_stage, fits_row,
-    gives, gives_so, lemma_beside_on, lemma_eased_at, may_name, moves_on, runs, sees, stands,
-    stood, walks_stage, works,
+    after_stage, after_stages, all_fit, at_work, bare_rows, carries, covers_stage, fits_row, gives,
+    gives_so, lemma_eased_at, may_name, moves_on, runs, sees, stands, stood, walks_stage, works,
 };
 use super::tree::{Does, Expand, Item, Stage};
 use super::types::{Table, Type};
@@ -283,6 +283,42 @@ pub(in crate::kql) open spec fn names_gone(gone: Seq<String>) -> spec_fn(Text) -
     |n: Text| gone.map_values(|g: String| g@).contains(n)
 }
 
+/// The `map` that drops these names, or the one before it where there are none, is the `map` of
+/// the items with them dropped.
+#[verifier::spinoff_prover]
+proof fn lemma_dropped_map(
+    k: Kql,
+    mid: Table,
+    wide: Table,
+    to: Table,
+    set: Seq<(String, Term)>,
+    gone: Seq<String>,
+    q: Asked,
+    c: Tabled,
+    items: Seq<Item>,
+    p: means_as::Plan,
+)
+    requires
+        sets_beside(k, mid, wide, set, q, c, items),
+        is_dropped(wide, to, gone),
+        says_plan(to.plan.formal(), p),
+    ensures
+        says_map(p, mid.plan.formal(), set, None, gone.map_values(|g: String| g@)),
+        sets_over(p, mid, set),
+{
+    let from = mid.plan.formal();
+    let members = seq![("input"@, from), ("set"@, each_pair(set))];
+    if gone.len() == 0 {
+        lemma_sets(to.plan.formal(), from, set, p);
+        assert(gone.map_values(|g: String| g@) =~= Seq::empty());
+    } else {
+        let all = seq![("input"@, from), ("set"@, each_pair(set)), ("drop"@, each(gone))];
+        assert(members + seq![("drop"@, each(gone))] =~= all);
+        assert(is_node(to.plan.formal(), "map"@, all));
+        lemma_replaces(to.plan.formal(), from, set, gone, p);
+    }
+}
+
 /// The `map` of the items with what goes dropped gives rows that `mv-apply` allows, over the
 /// table that its stages of `where` and `extend` make.
 #[verifier::spinoff_prover]
@@ -321,8 +357,7 @@ proof fn lemma_dropped_stands(
         if let Does::Project(of) = stages@.last().is {
             let items = of@;
             let went = dropped(t, x, adds, items);
-            lemma_beside_on(q, expanded(q, t, s), adds, adds.len());
-            assert(applied(q, t, s).beside == t.beside && expanded(q, t, s).beside == t.beside);
+            lemma_projected_beside(q, t, s, c);
             assert(beside_of(q, t, s, adds, e) == after_stage(q, c, e)) by {
                 lemma_same_start(q, expanded(q, t, s), adds.push(e), adds, adds.len());
                 assert(adds.push(e)[adds.len() as int] == e);
@@ -332,23 +367,7 @@ proof fn lemma_dropped_stands(
                     applied(q, t, s),
                     at,
                 ) implies #[trigger] gives_so(q, applied(q, t, s), w1, p, at) by {
-                let from = mid.plan.formal();
-                let members = seq![("input"@, from), ("set"@, each_pair(set))];
-                if gone.len() == 0 {
-                    lemma_sets(to.plan.formal(), from, set, p);
-                    assert(gone.map_values(|g: String| g@) =~= Seq::empty());
-                } else {
-                    let all = seq![
-                        ("input"@, from),
-                        ("set"@, each_pair(set)),
-                        ("drop"@, each(gone)),
-                    ];
-                    assert(members + seq![("drop"@, each(gone))] =~= all);
-                    assert(is_node(to.plan.formal(), "map"@, all));
-                    lemma_replaces(to.plan.formal(), from, set, gone, p);
-                }
-                assert(says_map(p, from, set, None, gone.map_values(|g: String| g@)));
-                assert(sets_over(p, mid, set));
+                lemma_dropped_map(k2, mid, wide, to, set, gone, q, c, items, p);
                 let p0 = without_drop(p);
                 assert(gives_so(q, after_stage(q, c, e), w1, p0, at));
                 if let means_as::Plan::Map { input, set: sets, keep, drop } = p {
@@ -893,6 +912,7 @@ pub(in crate::kql) proof fn lemma_projected_at(
     hide(applied);
     assert(after.s.large().len() == mid.s.large().len() + done.s.large().len());
     assert(mid.s.large().len() >= k.s.large().len());
+    lemma_projected_beside(q, t, s, c);
     if after.s.large().len() == k.s.large().len() {
         assert(mid.s.large().len() == k.s.large().len());
         assert(moves_on(k, mid));
@@ -914,11 +934,9 @@ pub(in crate::kql) proof fn lemma_projected_at(
         }
         if had_room(k, after) && stands(k, from, q, t) && may_name(k, after, t) {
             if t.beside is Some {
+                assert(extends(mid.s.named(), done.s.named()));
                 assert(mid.s.named() =~= k.s.named());
-                assert(done.s.named() =~= clean.s.named());
-            }
-            if let Does::Apply(_, all, _) = s.is {
-                lemma_beside_on(q, expanded(q, t, s), adds_of(all@), adds_of(all@).len());
+                assert(done.s.named() =~= mid.s.named());
             }
             assert(had_room(k, mid));
             assert(stands(mid, between, q, c));
@@ -929,12 +947,36 @@ pub(in crate::kql) proof fn lemma_projected_at(
     }
 }
 
+/// Its rows are in the place of the table before it, as those before the `project` are.
+#[verifier::spinoff_prover]
+proof fn lemma_projected_beside(q: Asked, t: Tabled, s: Stage, c: Tabled)
+    requires
+        covers_applied_projected(q, t, s),
+        s.is matches Does::Apply(x, stages, _) && ({
+            let adds = adds_of(stages@);
+            c == after_stages(q, expanded(q, t, s), adds, adds.len())
+        }),
+    ensures
+        c.beside == t.beside,
+        applied(q, t, s).beside == t.beside,
+{
+    hide(covers_applied_projected);
+    hide(after_stages);
+    hide(covers_adds);
+    lemma_projected_adds(q, t, s);
+    if let Does::Apply(_, stages, _) = s.is {
+        let adds = adds_of(stages@);
+        lemma_adds_beside(q, expanded(q, t, s), adds, adds.len());
+    }
+}
+
 /// What the walk of the stages before the `project` asks of what is covered.
 pub(in crate::kql) proof fn lemma_projected_adds(q: Asked, t: Tabled, s: Stage)
     requires
         covers_applied_projected(q, t, s),
     ensures
         t.stored == Map::<Text, Text>::empty(),
+        expanded(q, t, s).beside == t.beside,
         s.is matches Does::Apply(_, stages, _) && ({
             let adds = adds_of(stages@);
             &&& covers_adds(q, expanded(q, t, s), adds)

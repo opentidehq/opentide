@@ -959,8 +959,8 @@ proof fn lemma_rewrite_goes_on(
 proof fn check_a_column_given_to_itself_is_covered(q: Asked, t: Tabled, it: Item, e: Expr)
     requires
         it.gives matches Gives::Named(name, Some(value)) && value == e && doubled(name@) == name@
-            && !name@.contains('.') && found(t.columns, name@) == Some(Type::Long) && (e.says matches
-            Says::Name(one) && one.text@ == name@),
+            && !name@.contains('.') && found(t.columns, name@) == Some(Type::Long) && (
+        e.says matches Says::Name(one) && one.text@ == name@),
         q.group is None,
         forall|c: Text| #[trigger] found(t.columns, c) != Some(Type::Str) || !q.names.contains(c),
     ensures

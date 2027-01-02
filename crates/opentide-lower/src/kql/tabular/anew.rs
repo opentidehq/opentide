@@ -22,8 +22,7 @@ use super::super::anew::read::{holds_each, sends_each};
 #[cfg(verus_keep_ghost)]
 use super::super::anew::walked::{
     is_around, is_first, is_left, is_one, lemma_anew_marked, lemma_anew_none,
-    lemma_anew_not_expanded,
-    lemma_anew_walked, walked_around,
+    lemma_anew_not_expanded, lemma_anew_walked, walked_around,
 };
 #[cfg(verus_keep_ghost)]
 use super::super::anew::{hides, param_of};

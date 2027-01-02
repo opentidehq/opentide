@@ -444,6 +444,27 @@ proof fn lemma_call_asks(q: Asked, e: Expr, c: Call, t: Tabular)
     hide(shape_called);
 }
 
+/// A call as the source of a pipeline is covered where the call is.
+#[verifier::spinoff_prover]
+proof fn lemma_source_call(q: Asked, of: Source, e: Expr)
+    requires
+        of.is matches Primary::Call(x) && *x == e,
+        covers_source(q, of),
+    ensures
+        covers_table_call(q, e),
+{
+}
+
+/// And its rows are those of the call.
+#[verifier::spinoff_prover]
+proof fn lemma_source_called(q: Asked, of: Source, e: Expr)
+    requires
+        of.is matches Primary::Call(x) && *x == e,
+    ensures
+        source(q, of) == tables::called_table(q, e),
+{
+}
+
 /// What the proof asks of a covered call.
 #[verifier::spinoff_prover]
 proof fn lemma_covered_call(q: Asked, of: Source, e: Expr, c: Call, t: Tabular)
@@ -466,8 +487,13 @@ proof fn lemma_covered_call(q: Asked, of: Source, e: Expr, c: Call, t: Tabular)
     hide(fits_call);
     hide(fits_at);
     hide(shape_called);
-    assert(covers_table_call(q, e));
-    assert(source(q, of) == tables::called_table(q, e));
+    hide(covers_source);
+    hide(covers_table_call);
+    hide(source);
+    hide(tables::called_table);
+    hide(own_function);
+    lemma_source_call(q, of, e);
+    lemma_source_called(q, of, e);
     lemma_call_asks(q, e, c, t);
     lemma_call_gives(q, e, c, t);
 }

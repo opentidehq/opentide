@@ -1247,7 +1247,15 @@ pub(in crate::kql) proof fn lemma_anew_marked(
     assert forall|q: Asked, w: World, t: Tabled|
         #![trigger at_work(k, from, q, t), sees(q, w)]
         at_work(k, from, q, t) && sees(q, w) && covers_applied_anew(q, t, s) && ordered
-            == order_is_read(q.names) implies carries(k, from, last, to, q, t, applied(q, t, s)) by {
+            == order_is_read(q.names) implies carries(
+        k,
+        from,
+        last,
+        to,
+        q,
+        t,
+        applied(q, t, s),
+    ) by {
         lemma_marked_at(k, from, one, k1, mid, s, cols, q, w, t);
     }
 }

@@ -32,7 +32,7 @@ use super::meaning::{self, Asked, Tabled, found, kept_as, type_of};
 use super::scalar::Row;
 use super::sourced::lemma_map_read;
 use super::staged::{
-    after_stage, all_apart, all_fit, at_work, bare, bare_rows, carries, fits_row, gives, gives_so,
+    after_stage, all_apart, all_fit, at_work, bare_rows, carries, fits_row, gives, gives_so,
     lemma_asked_at, reads_table, runs, sees, stands, stood, walks_stage,
 };
 use super::tree::{Argument, Call, Does, Expr, Gives, Item, Says, Stage, Stands};
@@ -927,8 +927,67 @@ pub(in crate::kql) open spec fn without_drop(p: means_as::Plan) -> means_as::Pla
     }
 }
 
+/// Of each row that the plan before gives, the terms of covered items mean the items, and the
+/// row is in the order of its names.
+#[verifier::spinoff_prover]
+proof fn lemma_rows_beside(
+    k: Kql,
+    row0: Row,
+    after: Kql,
+    row1: Row,
+    items: Seq<Item>,
+    made: Seq<(Term, Type)>,
+    q: Asked,
+    t: Tabled,
+    w: World,
+    input: means_as::Plan,
+    at: Scope,
+    rows: Tuples,
+)
+    requires
+        walks_terms(k, row0, after, row1, values_in(items), made),
+        reads_table(k, row0, q, t),
+        had_room(k, after),
+        covers_extend(q, t, items),
+        runs(q, w, after.s.named()),
+        gives_so(q, t, w, input, at.part(0)),
+        table(w, input, at.part(0)) == Ok::<Tuples, Stop>(rows),
+    ensures
+        forall|i: int| 0 <= i < rows.len() ==> in_order((#[trigger] rows[i]).row),
+        forall|i: int|
+            0 <= i < rows.len() ==> all_mean(
+                made,
+                at_row(q, t, bare_rows(rows), i),
+                w,
+                at.part(9).on(i as nat, (#[trigger] rows[i]).row),
+                items,
+            ),
+{
+    let all = bare_rows(rows);
+    assert forall|i: int| 0 <= i < rows.len() implies in_order((#[trigger] rows[i]).row) by {
+        assert(all[i] == rows[i].row);
+        assert(fits_row(q, t, all[i]));
+    }
+    assert forall|i: int| 0 <= i < rows.len() implies all_mean(
+        made,
+        at_row(q, t, all, i),
+        w,
+        at.part(9).on(i as nat, (#[trigger] rows[i]).row),
+        items,
+    ) by {
+        let here = at.part(9).on(i as nat, rows[i].row);
+        assert(all[i] == rows[i].row);
+        lemma_asked_at(k, row0, q, t, all, i);
+        let one = at_row(q, t, all, i);
+        assert(asks(one, w, here));
+        assert(covers_items(one, on_row(q, t, Seq::empty()), items));
+        lemma_all_mean(k, row0, after, row1, items, made, one, on_row(q, t, Seq::empty()), w, here);
+    }
+}
+
 /// A `map` that sets the terms of covered items over a plan of the table, whatever it drops:
 /// without that it gives what the `extend` of the items allows.
+#[verifier::spinoff_prover]
 pub(in crate::kql) proof fn lemma_extend_beside(
     k: Kql,
     row0: Row,
@@ -983,39 +1042,7 @@ pub(in crate::kql) proof fn lemma_extend_beside(
             }
         }
         if let Ok(rows) = table(w, *input, at.part(0)) {
-            let all = bare_rows(rows);
-            assert forall|i: int| 0 <= i < rows.len() implies in_order(
-                (#[trigger] rows[i]).row,
-            ) by {
-                assert(all[i] == rows[i].row);
-                assert(fits_row(q, t, all[i]));
-            }
-            assert forall|i: int| 0 <= i < rows.len() implies all_mean(
-                made,
-                at_row(q, t, all, i),
-                w,
-                at.part(9).on(i as nat, (#[trigger] rows[i]).row),
-                items,
-            ) by {
-                let here = at.part(9).on(i as nat, rows[i].row);
-                assert(all[i] == rows[i].row);
-                lemma_asked_at(k, row0, q, t, all, i);
-                let one = at_row(q, t, all, i);
-                assert(asks(one, w, here));
-                assert(covers_items(one, on_row(q, t, Seq::empty()), items));
-                lemma_all_mean(
-                    k,
-                    row0,
-                    after,
-                    row1,
-                    items,
-                    made,
-                    one,
-                    on_row(q, t, Seq::empty()),
-                    w,
-                    here,
-                );
-            }
+            lemma_rows_beside(k, row0, after, row1, items, made, q, t, w, *input, at, rows);
         }
         lemma_extend_here(q, t, s, made, w, p0, at);
     }
