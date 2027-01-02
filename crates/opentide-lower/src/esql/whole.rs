@@ -124,6 +124,8 @@ use super::renamed_proof::rename_step;
 use super::renamed_proof::{all_there, renamed_from};
 #[cfg(verus_keep_ghost)]
 use super::result::{is_named_of, lemma_named_rows, names_own, own_named};
+#[cfg(verus_keep_ghost)]
+use super::several_proof::is_joined;
 use super::sorted::Pipe;
 #[cfg(verus_keep_ghost)]
 use super::sorted::is_limit_by;
@@ -138,7 +140,7 @@ use super::sorted_proof::{allowed, in_turn, unsorted};
 #[cfg(verus_keep_ghost)]
 use super::sorts_proof::mixed_step;
 #[cfg(verus_keep_ghost)]
-use super::sources_proof::{from_columns, from_may, metadata_of, reads_well};
+use super::sources_proof::{from_columns, from_may, is_plain, metadata_of, reads_well};
 #[cfg(verus_keep_ghost)]
 use super::staged::once_of;
 #[cfg(verus_keep_ghost)]
@@ -2046,6 +2048,7 @@ proof fn lemma_filled_known(cols: Columns, names: Seq<Text>, name: Text)
 /// What the pins say of the columns before command `k`.
 proof fn lemma_columns_said(first: Lower<'_>, of: Pipeline, been: Seq<Been<'_>>, t: Told, k: nat)
     requires
+        !is_joined(of),
         1 <= k < of.steps@.len(),
         been.len() == of.steps@.len(),
         forall|j: nat|
@@ -2232,6 +2235,7 @@ proof fn lemma_ignored_asked(asked: Seq<Text>, ecs: bool)
 /// where those before it are ready.
 proof fn lemma_sayable_pinned(first: Lower<'_>, of: Pipeline, been: Seq<Been<'_>>, t: Told, i: nat)
     requires
+        !is_joined(of),
         1 <= i < of.steps@.len(),
         been.len() == of.steps@.len(),
         forall|j: nat|
@@ -2326,6 +2330,7 @@ proof fn lemma_where_answers(
     cond: Expr,
 )
     requires
+        is_plain(source),
         answers(first, of, cut, been, turns, now, r),
         all_looked(first.text@, first.names@, first.last_cut, now.s.named(), of.steps@, 1, 2),
         of.steps@.len() == 2,
@@ -2666,6 +2671,7 @@ proof fn lemma_forked_where_answers(
     b: Expr,
 )
     requires
+        is_plain(source),
         answers_forked(first, of, cut, 1, parts, been, turns, now, r),
         of.steps@.len() == 2,
         of.steps@[0].does == Does::From(source),
@@ -2984,6 +2990,7 @@ proof fn lemma_from_sort_asked(
     read: Expr,
 )
     requires
+        is_plain(source),
         answers(first, of, cut, been, turns, now, r),
         is_for(t, first, source_start(first, None, of, by_of(been))),
         all_ready(t, 1, of.steps@, been, 2),

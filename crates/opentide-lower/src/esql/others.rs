@@ -355,6 +355,7 @@ impl Lower<'_> {
 
     /// `GROK` with one pattern. One that is read here sets a column for each of its groups, by
     /// a regular expression; of another the engine is asked.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         ensures
             final(self).text@ == old(self).text@,
@@ -381,6 +382,7 @@ impl Lower<'_> {
     }
 
     /// The same, of a pattern that is read.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         requires
             text_literal(command.pattern) matches Some(text) && grok_read(text) matches Some(s)
@@ -515,6 +517,7 @@ impl Lower<'_> {
     /// Of a command whose columns the query or the reader names, and of `SAMPLE`, it gives
     /// what [`stages`](super::stages) says where the engine answers the box as it answers
     /// the command (`asked_proof::answers_rows`).
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         ensures
             final(self).text@ == old(self).text@,

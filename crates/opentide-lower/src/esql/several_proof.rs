@@ -23,8 +23,8 @@ use super::sources_proof::{events_ok, from_columns, from_may, is_plain, metadata
 use super::staged::{How, gives, gives_so, is_read, singles};
 use super::stages::{Flow, Told, all_rows, asked, of_subquery};
 use super::steps::{
-    Been, Start, all_ready, begins, by_of, is_begun, is_for, leads_by, led_by, plain_start, source_of,
-    source_start,
+    Been, Start, all_ready, begins, by_of, is_begun, is_for, leads_by, led_by, plain_start,
+    source_of, source_start,
 };
 use super::united::{cols_each, plans_each};
 use super::united_proof::{
@@ -274,7 +274,6 @@ pub(super) open spec fn is_several(
     &&& in_line(first, of, runs)
     &&& runs.len() == of.subqueries@.len()
     &&& now.aggs is None
-    &&& now.carried == first.carried
     &&& now.last_cut == first.last_cut
     &&& now.names == first.names
     &&& forall|t: Told| #[trigger]
@@ -304,7 +303,7 @@ pub(super) open spec fn came_several(
     &&& is_several(first, of, runs, now, r)
     &&& pipe.most == had.most
     &&& (forall|i: int| 0 <= i < runs.len() ==> (#[trigger] runs[i]).pipe.turns().len() == 0)
-        ==> pipe == had
+        ==> pipe == had && now.carried == first.carried
 }
 
 /// Which way the rows of a `TS` are put, nothing in the frame reads.
@@ -554,7 +553,6 @@ pub(super) proof fn lemma_is_several(
         are_parts(first, of, runs, inputs),
         now.env.series == exists|i: int| 0 <= i < inputs.len() && (#[trigger] inputs[i]).1.series,
         now.aggs is None,
-        now.carried == first.carried,
         now.last_cut == first.last_cut,
         now.names == first.names,
         of_one_shape(cols_each(inputs)) ==> {

@@ -54,6 +54,7 @@ impl Lower<'_> {
     /// For every table that its input may give, it gives what `stages::expand_command`
     /// says: the rows in any order. The columns of the last `SORT` stay, so the module has
     /// them in one that the engine may give.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         ensures
             final(self).text@ == old(self).text@,

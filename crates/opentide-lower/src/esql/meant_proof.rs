@@ -39,11 +39,11 @@ use super::forked::{
     ran_branch, reorders, started_so,
 };
 use super::forked_proof::outs_of;
+use super::joined_proof::joined_may;
 use super::looked::{is_look_of, names_of};
 use super::looked_proof::looks_as;
 use super::meaning::{Columns, single, stored, value};
 use super::renamed_proof::lemma_put_at;
-use super::joined_proof::joined_may;
 use super::several_proof::{
     Joined, Run, is_joined, is_led, joined_start, part_of, parts_of, ran_part, run_ready,
 };
@@ -51,9 +51,9 @@ use super::sorted::last_cut;
 use super::sorted_proof::{first_step, in_turn, turned};
 use super::staged::then;
 use super::stages::{
-    Flow, Told, all_titled, asked, closed, ended, eval_command, evaled, fork_union, last_named,
-    from_command, nothing, of_branch, of_events, of_subquery, put, rearranged, series_stats, step, taken_first, title, titles,
-    without_hidden,
+    Flow, Told, all_titled, asked, closed, ended, eval_command, evaled, fork_union, from_command,
+    last_named, nothing, of_branch, of_events, of_subquery, put, rearranged, series_stats, step,
+    taken_first, title, titles, without_hidden,
 };
 use super::stats_named;
 use super::stats_over_proof::over_alike;

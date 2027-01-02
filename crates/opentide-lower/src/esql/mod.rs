@@ -70,6 +70,8 @@ mod grokked;
 #[cfg(verus_keep_ghost)]
 mod inline_proof;
 #[cfg(verus_keep_ghost)]
+mod joined_proof;
+#[cfg(verus_keep_ghost)]
 mod keyed_proof;
 #[cfg(verus_keep_ghost)]
 mod known_proof;
@@ -106,8 +108,6 @@ mod paired;
 mod queried;
 #[cfg(verus_keep_ghost)]
 mod queried_found;
-#[cfg(verus_keep_ghost)]
-mod joined_proof;
 #[cfg(verus_keep_ghost)]
 mod queried_meant;
 #[cfg(verus_keep_ghost)]

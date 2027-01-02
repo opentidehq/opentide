@@ -120,6 +120,8 @@ use super::grok_proof::{grok_ready, groks_step, groups_cols};
 #[cfg(verus_keep_ghost)]
 use super::inline_proof::{inline_step, window_ready, window_said};
 #[cfg(verus_keep_ghost)]
+use super::joined_proof::{joined_may, lemma_gives_joined};
+#[cfg(verus_keep_ghost)]
 use super::limited_proof::{covers_limit, limit_by_step};
 #[cfg(verus_keep_ghost)]
 use super::looked::{is_listed_by, is_look_of, is_looked, names_of};
@@ -140,6 +142,11 @@ use super::queried_told::{
 };
 #[cfg(verus_keep_ghost)]
 use super::renamed_proof::{all_there, rename_step};
+#[cfg(verus_keep_ghost)]
+use super::several_proof::{
+    Joined, Run, all_runs_ready, came_several, is_joined, is_several, joined_start, parts_of,
+    run_ready, starts_several,
+};
 use super::sorted::Pipe;
 #[cfg(verus_keep_ghost)]
 use super::sorted::{is_limit, is_limit_by};
@@ -150,18 +157,9 @@ use super::sorting_proof::{covers_sort, keys_static};
 #[cfg(verus_keep_ghost)]
 use super::sorts_proof::{mixed_step, sort_left};
 #[cfg(verus_keep_ghost)]
-use super::several_proof::{
-    Joined, Run, all_runs_ready, came_several, is_joined, is_several, joined_start, parts_of, run_ready,
-    starts_several,
-};
-#[cfg(verus_keep_ghost)]
 use super::sources_proof::{
     from_columns, from_may, is_plain, made_of_row, metadata_of, reads_well, row_ready, row_start,
 };
-#[cfg(verus_keep_ghost)]
-use super::united_proof::{alike, cols_in, of_one_shape};
-#[cfg(verus_keep_ghost)]
-use super::joined_proof::{joined_may, lemma_gives_joined};
 #[cfg(verus_keep_ghost)]
 use super::staged::{How, covers, gives, gives_so, is_read, then, where_step};
 #[cfg(verus_keep_ghost)]
@@ -186,6 +184,8 @@ use super::stats_whole::known_single;
 use super::stats_whole::{covers_stats, quiet_keys};
 #[cfg(verus_keep_ghost)]
 use super::turned_proof::sort_step;
+#[cfg(verus_keep_ghost)]
+use super::united_proof::{alike, cols_in, of_one_shape};
 #[cfg(verus_keep_ghost)]
 use super::unsorted_proof::events_mind_no_sort;
 #[cfg(verus_keep_ghost)]
@@ -1957,13 +1957,13 @@ proof fn lemma_leads_first(
         after.text@ == first.text@,
         extends(first, after),
         after.aggs is None,
-        after.carried == first.carried,
         after.last_cut == first.last_cut,
         pipe.most == first_most(most, of),
         forall|t: Told| #[trigger]
             is_for(t, first, source_start(first, most, of, by_of(been))) ==> {
                 let h = How { t, named: after.s.named() };
                 &&& pipe.turns().len() == 0
+                &&& after.carried == first.carried
                 &&& after.env.series == source_series(of)
                 &&& gives(
                     made,
@@ -2047,6 +2047,7 @@ proof fn lemma_joined_given(
             is_for(t, first, source_start(first, most, of, by_of(been))) ==> {
                 let h = How { t, named: after.s.named() };
                 &&& pipe.turns().len() == 0
+                &&& after.carried == first.carried
                 &&& after.env.series == source_series(of)
                 &&& gives(
                     made,
@@ -2072,6 +2073,7 @@ proof fn lemma_joined_given(
     assert forall|t: Told| #[trigger] is_for(t, first, start) implies {
         let h = How { t, named: after.s.named() };
         &&& pipe.turns().len() == 0
+        &&& after.carried == first.carried
         &&& after.env.series == source_series(of)
         &&& gives(made, h, cols, source_series(of), turned(Seq::empty(), begins(t, start, been)))
         &&& tidy(made, h, cols)
@@ -2835,6 +2837,7 @@ impl Lower<'_> {
 
     /// `INLINE STATS`, whose rows keep their `$sort.` columns, and so their order. Nothing says
     /// so of the box that stands for one that is not lowered.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         ensures
             final(self).text@ == old(self).text@,

@@ -28,8 +28,7 @@ use super::metadata_proof::{
 #[cfg(verus_keep_ghost)]
 use super::several_proof::{
     Run, all_led, are_parts, came_several, count_main, in_line, is_led, is_main, is_several,
-    lemma_is_several, may_lead,
-    named_before, ran, ran_part, starts_several,
+    lemma_is_several, may_lead, named_before, ran, ran_part, starts_several,
 };
 use super::sorted::{Pipe, left_out};
 #[cfg(verus_keep_ghost)]

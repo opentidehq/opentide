@@ -102,7 +102,12 @@ pub(super) proof fn lemma_gives_joined(
         assert(all_tidy(cols, all_rows(subs)));
         assert forall|found: Seq<int>| #[trigger] allowed(Seq::empty(), f.rows, found) implies (
         joined_may(parts, cols, series))(Flow { rows: in_turn(f.rows, found), ..f }) by {
-            assert(put_so(subs, found, in_turn(f.rows, found)));
+            let g = Flow { rows: in_turn(f.rows, found), ..f };
+            assert(is_order(found, all_rows(subs).len()));
+            assert(put_so(subs, found, g.rows));
+            assert(one_of_each(parts, subs) && all_tidy(cols, all_rows(subs)));
+            assert(apart(cols) && alike(parts[0].cols, cols));
+            assert(g.cols == cols && g.series == series);
         }
         assert(whole(f));
     }
