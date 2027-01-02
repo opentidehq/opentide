@@ -718,7 +718,7 @@ proof fn lemma_done(
     let values = fields_told(of, place, said[g]);
     let sets = mid_sets(t, cols, of, picks, aggs, place)(out.row);
     assert(sets =~= window_vals(own, picks, values)) by {
-        assert forall|j: int| 0 <= j < sets.len() implies sets[j] == window_vals(
+        assert forall|j: int| 0 <= j < sets.len() implies #[trigger] sets[j] == window_vals(
             own,
             picks,
             values,
@@ -813,7 +813,7 @@ proof fn lemma_mapped(
         assert(sets[picks.len() + n].0 == set[picks.len() + n].0@);
     }
     assert(gone.names =~= names) by {
-        assert forall|k: int| 0 <= k < names.len() implies gone.names[k] == names[k] by {
+        assert forall|k: int| 0 <= k < names.len() implies #[trigger] gone.names[k] == names[k] by {
             assert(name_in(made[k].formal()) == Some(drop[k]@));
             assert(name_in(made[k].formal()) == Some(aggs[k].name));
         }

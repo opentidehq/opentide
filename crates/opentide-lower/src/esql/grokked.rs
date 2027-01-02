@@ -202,10 +202,19 @@ pub open spec fn group_name(place: nat) -> Text {
     seq!['g'] + decimal(place + 1)
 }
 
-/// Whether a column can be the next that a pattern sets: it has a name, and no other group has
-/// it, of which Elasticsearch makes one list.
+/// The characters of a column's name that are read: those that Elasticsearch takes in
+/// `%{WORD:name}`, of ASCII. It reads `%{WORD:a b}` as plain text, and `:` in `(?<a:n:int>…)`
+/// as it does in `%{…}`.
+pub open spec fn names_with(c: char) -> bool {
+    is_letter(c) || '0' <= c <= '9' || c == '_' || c == '-' || c == '.' || c == '@' || c == '['
+        || c == ']'
+}
+
+/// Whether a column can be the next that a pattern sets: it has a name of characters that are
+/// read, and no other group has it, of which Elasticsearch makes one list.
 pub open spec fn is_new(groups: Seq<Named>, column: Text) -> bool {
     &&& column.len() > 0
+    &&& forall|i: int| 0 <= i < column.len() ==> names_with(#[trigger] column[i])
     &&& forall|i: int| 0 <= i < groups.len() ==> (#[trigger] groups[i]).column != column
 }
 
@@ -230,9 +239,15 @@ pub open spec fn begins_group(p: Text) -> bool {
     &&& p.len() > 3 ==> p[3] != '=' && p[3] != '!'
 }
 
+/// Whether a text begins with a group whose name stands in `'`: `(?'name'`.
+pub open spec fn begins_quoted(p: Text) -> bool {
+    p.len() >= 3 && p[0] == '(' && p[1] == '?' && p[2] == '\''
+}
+
 /// The rest of a pattern, read after what is read of it. `None` where it has a name that
-/// [`library_text`] does not, one column twice, a pattern of the library in a class, or a
-/// letter after `\` that is not read, as `\k` of a group by its name is.
+/// [`library_text`] does not, one column twice, a pattern of the library in a class, a group
+/// whose name stands in `'`, or a letter after `\` that is not read, as `\k` of a group by its
+/// name is.
 pub open spec fn read_on(p: Text, s: Reading) -> Option<Reading>
     decreases p.len(),
 {
@@ -265,6 +280,8 @@ pub open spec fn read_on(p: Text, s: Reading) -> Option<Reading>
         } else {
             read_on(body.skip(end + 1), with_group(s, body.take(end), None, Seq::empty()))
         }
+    } else if s.inside == 0 && begins_quoted(p) {
+        None
     } else if p[0] == '\\' {
         if p.len() < 2 || begins(p.skip(1), '%', '{') {
             None
@@ -621,7 +638,35 @@ fn refer(of: &[char], from: usize, to: usize) -> Option<(String, Option<String>,
     }
 }
 
-/// Opens a group for a column. `false` where the column has no name or is set already.
+/// Whether a column's name has only characters that are read.
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r == forall|i: int| 0 <= i < of@.len() ==> names_with(#[trigger] of@[i]),
+)]
+fn is_name(of: &str) -> bool {
+    let all = characters(of);
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            all@ == of@,
+            i <= of@.len(),
+            forall|j: int| 0 <= j < i ==> names_with(#[trigger] of@[j]),
+        decreases of@.len() - i,
+    ))]
+    while i < all.len() {
+        let c = all[i];
+        if !matches!(c, 'a'..='z' | 'A'..='Z' | '0'..='9' | '_' | '-' | '.' | '@' | '[' | ']') {
+            proof! { assert(!names_with(of@[i as int])); }
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Opens a group for a column. `false` where the column has no name that is read, or is set
+/// already.
 #[verus_verify]
 #[verus_spec(r =>
     requires
@@ -651,7 +696,7 @@ fn open(out: &mut ReadGrok, column: String, to: Option<Number>) -> bool {
         }
         i += 1;
     }
-    if column.is_empty() {
+    if column.is_empty() || !is_name(&column) {
         return false;
     }
     let mut inner = String::new();
@@ -673,6 +718,10 @@ fn open(out: &mut ReadGrok, column: String, to: Option<Number>) -> bool {
 
 /// A `GROK` pattern as one regular expression. `None` where it uses a pattern
 /// that [`library`] does not have, one name twice, or a group by its name.
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(clippy::too_many_lines, reason = "most of them are its proof")
+)]
 #[verus_verify]
 #[verus_spec(r =>
     ensures
@@ -760,18 +809,22 @@ pub fn read_grok(pattern: &str) -> Option<ReadGrok> {
             }
             proof! { assert(rest.skip(3).skip(end - (i + 3) + 1) =~= of@.skip(end + 1)); }
             i = end + 1;
+        } else if c == '(' && inside == 0 && left > 2 && of[i + 1] == '?' && of[i + 2] == '\'' {
+            proof! { assert(begins_quoted(rest) && !begins(rest, '%', '{') && !begins_group(rest)); }
+            return None;
         } else if c == '\\' {
             if left < 2 || (left > 2 && of[i + 1] == '%' && of[i + 2] == '{') {
                 proof! { assert(left > 2 ==> rest.skip(1)[0] == '%' && rest.skip(1)[1] == '{'); }
                 return None;
             }
-            proof! { assert(!begins(rest.skip(1), '%', '{')); }
+            proof! { assert(!begins(rest.skip(1), '%', '{') && !begins_quoted(rest)); }
             if !escape(&mut out.pattern, of[i + 1], inside > 0) {
                 return None;
             }
             proof! { assert(rest.skip(2) =~= of@.skip(i + 2)); }
             i += 2;
         } else {
+            proof! { assert(!(inside == 0 && begins_quoted(rest))); }
             out.pattern.push(c);
             if c == '[' {
                 inside += 1;
@@ -820,6 +873,21 @@ mod tests {
         );
         assert!(read_grok("[%{WORD:n}]").is_none(), "no group in a class");
         assert!(read_grok(r"(?<a>x)\k<a>").is_none());
+        // What Elasticsearch reads otherwise than as a name, or as another one.
+        for odd in [
+            "(?<a:n>x)",
+            "(?<a:n:int>x)",
+            "(?'n'x)",
+            "%{WORD:a b}",
+            "%{WORD:a+b}",
+            "%{WORD:a/b}",
+            "(?<a b>x)",
+        ] {
+            assert!(read_grok(odd).is_none(), "{odd}");
+        }
+        for plain in ["%{WORD:@a.b-c_1}", "(?<[a][b]>x)", "[(?'n']", r"\(?'n'"] {
+            assert!(read_grok(plain).is_some(), "{plain}");
+        }
         assert!(read_grok("%{WORD:}").is_none() && read_grok("%{WORD:a:long}").is_none());
     }
 }

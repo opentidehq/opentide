@@ -1820,6 +1820,7 @@ fn written_whole(of: &Val) -> Option<i64> {
 #[verus_spec(r =>
     ensures
         percent_in(*of) matches Some(p) ==> (r matches Some(k) && k.says().0 == written_percent(p)),
+        percent_in(*of) is None ==> r is None,
 )]
 pub(super) fn percent_of(of: &Expr) -> Option<Constant> {
     let number = match &of.says {
@@ -2003,6 +2004,7 @@ proof fn lemma_flag(p: means::Predicate, count: Term, op: Op, zero: Seq<Term>, c
 }
 
 /// A usual test that tells one of two is worth it.
+#[verifier::spinoff_prover]
 proof fn lemma_two_valued(
     w: World,
     t: means::Test,
@@ -2923,7 +2925,8 @@ impl Lower<'_> {
                 assert(is_plain(of, name@, "count"@, None));
                 assert(aggs_grow(start, *self, 1));
             }
-            assert forall|c: Call| c.name@ == function@ && c.args@ == args@ && counts_rows(c)
+            assert forall|c: Call| #![trigger adds_wide(start, *self, r, c, stands)]
+                c.name@ == function@ && c.args@ == args@ && counts_rows(c)
                 && (fixed is Some <==> fixes(c))
                 implies adds_wide(start, *self, r, c, stands) by {
                 if fixes(c) {

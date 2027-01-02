@@ -1147,20 +1147,6 @@ proof fn lemma_forked_query(
                 t,
             )(last) ==> super::meant_proof::query_so(t, of, context, last),
 {
-    hide(led_by);
-    hide(all_ready);
-    hide(begins);
-    hide(source_start);
-    hide(super::meant_proof::query_so);
-    hide(is_ordered);
-    hide(is_begun);
-    hide(is_forked);
-    hide(has_been);
-    hide(has_grown);
-    hide(leads_by);
-    hide(pinned);
-    hide(carries);
-    hide(fork_start);
     lemma_order_given(first, of.main, t);
     let n = of.main.steps@.len();
     let start = fork_start(first, None, of.main, k, parts);

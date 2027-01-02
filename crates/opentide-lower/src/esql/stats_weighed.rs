@@ -19,8 +19,9 @@ use super::stats_over_proof::spine::{around, placed, spread, steady};
 #[cfg(verus_keep_ghost)]
 use super::stats_weighed_proof::{
     Swaps, dated, field_out, is_out_all, is_out_rest, lemma_join, lemma_join_rest, lemma_one_swap,
-    lemma_out_more, lemma_value_cast, out_all, out_rest, parts_of, plain_call, quotient_of,
-    reads_row, rewrote, swapped, unlike, value_cast, weighs, written_out,
+    lemma_out_more, lemma_places_all, lemma_places_rest, lemma_value_cast, out_all, out_rest,
+    parts_of, places, places_all, places_rest, plain_call, quotient_of, reads_row, rewrote,
+    swapped, unlike, value_cast, weighs, weighs_in, written_out,
 };
 
 /// Whether an expression names a column that it computes of.
@@ -210,7 +211,7 @@ fn is_seen(seen: &[usize], at: usize) -> bool {
 #[verus_verify]
 #[verus_spec(r =>
     ensures
-        r ==> spread(name@),
+        r == spread(name@),
 )]
 fn is_spread(name: &str) -> bool {
     name == "coalesce"
@@ -235,10 +236,13 @@ fn is_spread(name: &str) -> bool {
 #[verus_verify]
 #[verus_spec(r =>
     ensures
-        r ==> around(name@),
+        r == around(name@),
 )]
 fn is_around(name: &str) -> bool {
     name == "round"
+        || name == "mv_slice"
+        || name == "mv_dedupe"
+        || name == "mv_concat"
         || name == "ceil"
         || name == "floor"
         || name == "abs"
@@ -251,7 +255,7 @@ fn is_around(name: &str) -> bool {
 #[verus_verify]
 #[verus_spec(r =>
     ensures
-        !r ==> value_cast(name@),
+        r == !value_cast(name@),
 )]
 fn is_period(name: &str) -> bool {
     proof! { lemma_value_cast(name@); }
@@ -265,7 +269,7 @@ fn is_period(name: &str) -> bool {
 #[verus_verify]
 #[verus_spec(r =>
     ensures
-        r ==> plain_call(*of),
+        r == plain_call(*of),
 )]
 fn is_plain(of: &Call) -> bool {
     if !matches!(of.kind, Kind::Scalar) {
@@ -281,11 +285,13 @@ fn is_plain(of: &Call) -> bool {
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             1 <= i,
+            of.kind is Scalar && !spread(of.name@),
             forall|j: int| 1 <= j < i && j < of.args@.len() ==> steady(#[trigger] of.args@[j]),
         decreases of.args@.len() - i,
     ))]
     while i < of.args.len() {
         if !is_steady(&of.args[i]) {
+            proof! { assert(!steady(of.args@[i as int])); }
             return false;
         }
         i += 1;
@@ -308,6 +314,8 @@ fn is_plain(of: &Call) -> bool {
         unlike(final(seen)@),
         old(seen)@.len() <= final(seen)@.len(),
         forall|i: int| 0 <= i < old(seen)@.len() ==> #[trigger] final(seen)@[i] == old(seen)@[i],
+        r is Some == places(*of, old(seen)@) is Some,
+        r is Some ==> places(*of, old(seen)@) == Some(final(seen)@),
         r matches Some(to) ==> exists|f: Swaps| #[trigger] rewrote(*of, to, f)
             && swapped(f, to) && dated(f, final(seen)@, old(seen)@.len() as int),
 )]
@@ -428,6 +436,8 @@ fn out(of: &Expr, seen: &mut Vec<usize>) -> Option<Expr> {
         unlike(final(seen)@),
         old(seen)@.len() <= final(seen)@.len(),
         forall|i: int| 0 <= i < old(seen)@.len() ==> #[trigger] final(seen)@[i] == old(seen)@[i],
+        r is Some == places_all(of@, of@.len(), old(seen)@) is Some,
+        r is Some ==> places_all(of@, of@.len(), old(seen)@) == Some(final(seen)@),
         r matches Some(to) ==> is_out_all(of@, to@, final(seen)@, old(seen)@.len() as int),
 )]
 fn all(of: &[Expr], seen: &mut Vec<usize>) -> Option<Vec<Expr>> {
@@ -444,6 +454,7 @@ fn all(of: &[Expr], seen: &mut Vec<usize>) -> Option<Vec<Expr>> {
             unlike(seen@),
             start.len() <= seen@.len(),
             forall|k: int| 0 <= k < start.len() ==> #[trigger] seen@[k] == start[k],
+            places_all(of@, i as nat, start) == Some(seen@),
             out_all(of@.take(i as int), made@, f, seen@, start.len() as int),
         decreases of@.len() - i,
     ))]
@@ -452,6 +463,7 @@ fn all(of: &[Expr], seen: &mut Vec<usize>) -> Option<Vec<Expr>> {
             let ghost mid = seen@;
             let ghost had = made@;
         }
+        proof! { lemma_places_all(of@, (i + 1) as nat, start); }
         let to = out(&of[i], seen)?;
         made.push(to);
         proof! {
@@ -481,6 +493,8 @@ fn all(of: &[Expr], seen: &mut Vec<usize>) -> Option<Vec<Expr>> {
         unlike(final(seen)@),
         old(seen)@.len() <= final(seen)@.len(),
         forall|i: int| 0 <= i < old(seen)@.len() ==> #[trigger] final(seen)@[i] == old(seen)@[i],
+        r is Some == places_rest(of@, of@.len(), old(seen)@) is Some,
+        r is Some ==> places_rest(of@, of@.len(), old(seen)@) == Some(final(seen)@),
         r matches Some(to) ==> is_out_rest(of@, to@, final(seen)@, old(seen)@.len() as int),
 )]
 fn others(of: &[(Sign, Expr)], seen: &mut Vec<usize>) -> Option<Vec<(Sign, Expr)>> {
@@ -497,6 +511,7 @@ fn others(of: &[(Sign, Expr)], seen: &mut Vec<usize>) -> Option<Vec<(Sign, Expr)
             unlike(seen@),
             start.len() <= seen@.len(),
             forall|k: int| 0 <= k < start.len() ==> #[trigger] seen@[k] == start[k],
+            places_rest(of@, i as nat, start) == Some(seen@),
             out_rest(of@.take(i as int), made@, f, seen@, start.len() as int),
         decreases of@.len() - i,
     ))]
@@ -505,6 +520,7 @@ fn others(of: &[(Sign, Expr)], seen: &mut Vec<usize>) -> Option<Vec<(Sign, Expr)
             let ghost mid = seen@;
             let ghost had = made@;
         }
+        proof! { lemma_places_rest(of@, (i + 1) as nat, start); }
         let to = out(&of[i].1, seen)?;
         made.push((of[i].0, to));
         proof! {
@@ -532,6 +548,10 @@ fn others(of: &[(Sign, Expr)], seen: &mut Vec<usize>) -> Option<Vec<(Sign, Expr)
 /// Whether a `WEIGHTED_AVG` of two that read the row is in an expression.
 #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
 #[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r == weighs_in(*of),
+)]
 fn has_weighing(of: &Expr) -> bool {
     if is_aggregate(of) {
         return is_weighing(of);
@@ -543,10 +563,16 @@ fn has_weighing(of: &Expr) -> bool {
             let mut i = 0;
             #[cfg_attr(verus_keep_ghost, verus_spec(
                 invariant
+                    of.says matches Says::Chain(f, parts) && parts == *rest && f == *first,
+                    !is_aggregate_call(*of),
                     i <= rest@.len(),
+                    found ==> weighs_in(*of),
+                    !found ==> !weighs_in(**first),
+                    !found ==> forall|j: int| 0 <= j < i ==> !weighs_in((#[trigger] rest@[j]).1),
                 decreases rest@.len() - i,
             ))]
             while i < rest.len() {
+                proof! { assert(weighs_in(rest@[i as int].1) ==> weighs_in(*of)); }
                 found = found || has_weighing(&rest[i].1);
                 i += 1;
             }
@@ -557,10 +583,15 @@ fn has_weighing(of: &Expr) -> bool {
             let mut i = 0;
             #[cfg_attr(verus_keep_ghost, verus_spec(
                 invariant
+                    of.says matches Says::Call(d) && d == *c,
+                    !is_aggregate_call(*of),
                     i <= c.args@.len(),
+                    found ==> weighs_in(*of),
+                    !found ==> forall|j: int| 0 <= j < i ==> !weighs_in(#[trigger] c.args@[j]),
                 decreases c.args@.len() - i,
             ))]
             while i < c.args.len() {
+                proof! { assert(weighs_in(c.args@[i as int]) ==> weighs_in(*of)); }
                 found = found || has_weighing(&c.args[i]);
                 i += 1;
             }
@@ -571,7 +602,7 @@ fn has_weighing(of: &Expr) -> bool {
 }
 
 /// The fields of a `STATS` with a quotient in the place of each `WEIGHTED_AVG` of two columns.
-/// One where it stands in what is not followed stays as it is.
+/// One where it stands in what is not followed (`places`) stays as it is.
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     ensures

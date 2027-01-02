@@ -264,12 +264,154 @@ pub(crate) open spec fn is_out_rest(
     exists|f: Swaps| #[trigger] out_rest(of, to, f, seen, from)
 }
 
-/// Whether a field is another as it is written here: the same, or its value with quotients.
+/// Whether a `WEIGHTED_AVG` of two that read the row stands in an expression.
+pub(crate) open spec fn weighs_in(e: Expr) -> bool
+    decreases e,
+{
+    if is_aggregate_call(e) {
+        weighs(e)
+    } else {
+        match e.says {
+            Says::Minus(x) => weighs_in(*x),
+            Says::Cast(x, _) => weighs_in(*x),
+            Says::Chain(first, rest) => weighs_in(*first) || exists|i: int|
+                0 <= i < rest@.len() && weighs_in((#[trigger] rest@[i]).1),
+            Says::Call(c) => exists|i: int|
+                0 <= i < c.args@.len() && weighs_in(#[trigger] c.args@[i]),
+            _ => false,
+        }
+    }
+}
+
+/// The places of each `WEIGHTED_AVG` of an expression, after those of `seen`. `None` where one
+/// place is read twice, or a part is none that is followed: a condition, a span of time, or a
+/// function that is not one of `plain_call`.
+pub(crate) open spec fn places(e: Expr, seen: Seq<usize>) -> Option<Seq<usize>>
+    decreases e, 0nat,
+{
+    if steady(e) {
+        Some(seen)
+    } else if is_aggregate_call(e) {
+        if !weighs(e) {
+            Some(seen)
+        } else if seen.contains(e.at.start) {
+            None
+        } else {
+            Some(seen.push(e.at.start))
+        }
+    } else if !counts(e) {
+        None
+    } else {
+        match e.says {
+            Says::Call(c) => if plain_call(c) {
+                places_all(c.args@, c.args@.len(), seen)
+            } else {
+                None
+            },
+            Says::Chain(first, rest) => match places(*first, seen) {
+                Some(more) => places_rest(rest@, rest@.len(), more),
+                None => None,
+            },
+            Says::Minus(x) => places(*x, seen),
+            Says::Cast(x, name) => if value_cast(name@) {
+                places(*x, seen)
+            } else {
+                None
+            },
+            _ => None,
+        }
+    }
+}
+
+/// The same of the first `n` of some expressions.
+pub(crate) open spec fn places_all(of: Seq<Expr>, n: nat, seen: Seq<usize>) -> Option<Seq<usize>>
+    decreases of, n,
+{
+    if n == 0 || n > of.len() {
+        Some(seen)
+    } else {
+        match places_all(of, (n - 1) as nat, seen) {
+            Some(more) => places(of[n - 1], more),
+            None => None,
+        }
+    }
+}
+
+/// The same of the first `n` parts of a chain after the first.
+pub(crate) open spec fn places_rest(
+    of: Seq<(Sign, Expr)>,
+    n: nat,
+    seen: Seq<usize>,
+) -> Option<Seq<usize>>
+    decreases of, n,
+{
+    if n == 0 || n > of.len() {
+        Some(seen)
+    } else {
+        match places_rest(of, (n - 1) as nat, seen) {
+            Some(more) => places(of[n - 1].1, more),
+            None => None,
+        }
+    }
+}
+
+/// Where a part is not followed or is read twice, the whole is not.
+pub(crate) proof fn lemma_places_all(of: Seq<Expr>, n: nat, seen: Seq<usize>)
+    requires
+        0 < n <= of.len(),
+    ensures
+        places_all(of, n, seen) is None ==> places_all(of, of.len(), seen) is None,
+        places_all(of, n, seen) == match places_all(of, (n - 1) as nat, seen) {
+            Some(more) => places(of[n - 1], more),
+            None => None,
+        },
+    decreases of.len() - n,
+{
+    if n < of.len() {
+        lemma_places_all(of, n + 1, seen);
+    }
+}
+
+/// The same of the parts of a chain after the first.
+pub(crate) proof fn lemma_places_rest(of: Seq<(Sign, Expr)>, n: nat, seen: Seq<usize>)
+    requires
+        0 < n <= of.len(),
+    ensures
+        places_rest(of, n, seen) is None ==> places_rest(of, of.len(), seen) is None,
+        places_rest(of, n, seen) == match places_rest(of, (n - 1) as nat, seen) {
+            Some(more) => places(of[n - 1].1, more),
+            None => None,
+        },
+    decreases of.len() - n,
+{
+    if n < of.len() {
+        lemma_places_rest(of, n + 1, seen);
+    }
+}
+
+/// Whether a `WEIGHTED_AVG` of two that read the row has to be written as its quotient.
+pub(crate) open spec fn must_weigh(e: Expr) -> bool {
+    weighs_in(e) && places(e, Seq::empty()) is Some
+}
+
+/// One that stands alone has to be.
+proof fn lemma_must_weigh(e: Expr)
+    requires
+        weighs(e),
+    ensures
+        must_weigh(e),
+{
+}
+
+/// Whether a field is another as it is written here: its value with a quotient in the place of
+/// each `WEIGHTED_AVG` where that has to be, and else the same.
 pub(crate) open spec fn field_out(of: Field, to: Field) -> bool {
-    to == of || {
+    if must_weigh(of.value) {
         &&& to.at == of.at && to.name == of.name && to.only == of.only && to.is_filter
             == of.is_filter
         &&& exists|f: Swaps| #[trigger] rewrote(of.value, to.value, f) && swapped(f, to.value)
+    } else {
+        to == of
     }
 }
 
@@ -284,11 +426,21 @@ pub(crate) open spec fn written_out(of: Seq<Field>, to: Seq<Field>) -> bool {
 pub(crate) proof fn lemma_value_cast(name: Text)
     ensures
         name != "date_period"@ && name != "time_duration"@ && name != "dateperiod"@ && name
-            != "timeduration"@ ==> value_cast(name),
+            != "timeduration"@ <==> value_cast(name),
 {
     letters!["date_period" "time_duration" "dateperiod" "timeduration" "to_dateperiod"
         "to_timeduration" "to_" "to_boolean" "to_integer" "to_string" "to_datetime" "to_geopoint"
-        "to_geoshape" "to_cartesianpoint" "to_cartesianshape"];
+        "to_geoshape" "to_cartesianpoint" "to_cartesianshape" "bool" "boolean" "int" "integer"
+        "keyword" "string" "date" "datetime" "geo_point" "geo_shape" "cartesian_point"
+        "cartesian_shape"];
+    assert("dateperiod"@.len() == 10 && "timeduration"@.len() == 12);
+    assert("bool"@.len() == 4 && "boolean"@.len() == 7 && "int"@.len() == 3 && "integer"@.len() == 7);
+    assert("keyword"@.len() == 7 && "string"@.len() == 6 && "date"@.len() == 4);
+    assert("datetime"@.len() == 8 && "geo_point"@.len() == 9 && "geo_shape"@.len() == 9);
+    assert("cartesian_point"@.len() == 15 && "cartesian_shape"@.len() == 15);
+    assert("date_period"@.len() == 11 && "time_duration"@.len() == 13);
+    assert("to_"@ + "dateperiod"@ =~= "to_dateperiod"@);
+    assert("to_"@ + "timeduration"@ =~= "to_timeduration"@);
     let made = "to_"@ + name;
     assert(made.skip(3) =~= name);
     assert("to_dateperiod"@.skip(3) =~= "dateperiod"@);
@@ -558,6 +710,10 @@ proof fn lemma_quotient_parts(of: Expr, to: Expr)
             assert(more@[0].1 == w);
             assert(part_of(x, product) && part_of(w, product));
             assert(part_of(product, above));
+            assert(is_aggregate_call(above));
+            assert(part_of(above, to));
+            assert(has_aggregate(*first));
+            assert(has_aggregate(to));
             lemma_part_part(product, above, to);
             lemma_part_part(x, product, to);
             lemma_part_part(w, product, to);
