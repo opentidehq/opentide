@@ -116,6 +116,13 @@ use values::{anything, anything_said};
 
 verus! {
 
+/// The rows of a group, as an aggregate reads them.
+pub(super) ghost struct Members {
+    pub(super) of: Seq<Record>,
+    /// Whether each aggregate reads them in an order that the engine picks then.
+    pub(super) free: bool,
+}
+
 /// What an expression is asked of.
 pub(super) ghost struct Asked {
     /// What the environment answers where nobody else can say.
@@ -140,7 +147,7 @@ pub(super) ghost struct Asked {
     /// (`false`) read them: in its `on` alone.
     pub(super) sides: Map<bool, Side>,
     /// The rows of the group an aggregate is asked of, in `summarize`.
-    pub(super) group: Option<Seq<Record>>,
+    pub(super) group: Option<Members>,
     /// The rows a function that reads others is asked of, where a `serialize`,
     /// a `sort` or a `top` gives them an order: all of them, and the number of
     /// this one.
@@ -487,7 +494,10 @@ pub(super) open spec fn call_type(q: Asked, e: Expr) -> Type
                 ),
                 _ => Type::Unknown,
             },
-            None => {
+            // Of a group, the type that the aggregate gives: `count() * 2` is a `long`.
+            None => if q.group is Some && tables::grouped::is_aggregate(c.name@) {
+                tables::grouped::aggregate_type(c.name@, tables::grouped::first_type(q, e))
+            } else {
                 calls::builtin_type(
                     q.rows,
                     c.name@,
@@ -1359,7 +1369,11 @@ pub(super) open spec fn call(q: Asked, e: Expr) -> Comes
             // "An aggregate … of the rows of its group", in `summarize`.
             None if q.group is Some && tables::grouped::is_aggregate(
                 c.name@,
-            ) => tables::grouped::aggregate(q, e),
+            ) => if q.group->0.free {
+                tables::grouped::in_any_turn(q, e)
+            } else {
+                tables::grouped::aggregate(q, e)
+            },
             None if calls::is_window(c.name@) => window(q, e),
             None => {
                 let args = arguments(q, e);

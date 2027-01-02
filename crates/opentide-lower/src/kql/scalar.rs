@@ -26,14 +26,14 @@ use super::frame::{
     covered, goes_on, in_rows, is_bool_of, is_column, is_converted, is_listing, is_literal_list,
     is_nothing, is_part, is_rows, is_text_list, is_written_text, known, lemma_a_call,
     lemma_a_choice, lemma_a_json_call, lemma_a_let, lemma_a_member, lemma_a_parameter,
-    lemma_a_timed_call, lemma_a_word, lemma_an_element, lemma_as_term, lemma_as_test, lemma_chain,
-    lemma_dynamic, lemma_every, lemma_first_term, lemma_in_a_list, lemma_in_no_list, lemma_kept,
-    lemma_let_value, lemma_level, lemma_literal, lemma_long_sum, lemma_minus, lemma_minus_written,
-    lemma_named, lemma_named_held, lemma_negated, lemma_no_relation, lemma_one_more,
-    lemma_one_more_term, lemma_one_of, lemma_placed, lemma_ranged, lemma_searched, lemma_some,
-    lemma_two_compared, lemma_unlisted, lemma_untold_call, names_list, parts_of, reads_alike,
-    signs_of, tells_compared, tells_listed, tells_searched, values_of, walks, walks_each,
-    walks_let, walks_term, walks_terms, walks_test,
+    lemma_a_standing, lemma_a_timed_call, lemma_a_word, lemma_an_element, lemma_as_term,
+    lemma_as_test, lemma_chain, lemma_dynamic, lemma_every, lemma_first_term, lemma_in_a_list,
+    lemma_in_no_list, lemma_kept, lemma_let_value, lemma_level, lemma_literal, lemma_long_sum,
+    lemma_minus, lemma_minus_written, lemma_named, lemma_named_held, lemma_negated,
+    lemma_no_relation, lemma_one_more, lemma_one_more_term, lemma_one_of, lemma_placed,
+    lemma_ranged, lemma_searched, lemma_some, lemma_two_compared, lemma_unlisted,
+    lemma_untold_call, names_list, parts_of, reads_alike, signs_of, tells_compared, tells_listed,
+    tells_searched, values_of, walks, walks_each, walks_let, walks_term, walks_terms, walks_test,
 };
 #[cfg(verus_keep_ghost)]
 use super::frame::{lemma_star_apart, lemma_star_placed, lemma_starred, star_read, tells_starred};
@@ -60,6 +60,7 @@ use super::searched::{self, TextOp};
 use super::searched::{lemma_pattern_unsaid, text_says};
 #[cfg(verus_keep_ghost)]
 use super::sourced::walks_body;
+use super::stands::{is_aggregating, stand_name_of, standing};
 use super::tabular::cut::first_of;
 use super::texts::or_empty;
 #[cfg(verus_keep_ghost)]
@@ -116,6 +117,9 @@ pub(super) struct Row<'t> {
     pub(super) search: Option<bool>,
     /// Which of the columns have their lists as they came, where that is known.
     pub(super) copies: Option<&'t super::copies::Copies>,
+    /// The aggregate calls that the row holds as columns ([`super::stands`]): of each, the
+    /// byte it is written at and its type.
+    pub(super) stands: Option<&'t [(usize, Type)]>,
 }
 
 #[verus_verify]
@@ -128,6 +132,7 @@ impl<'t> Row<'t> {
             r.windows is None,
             r.aggregates is None,
             r.search is None,
+            r.stands is None,
     )]
     pub(super) fn of(table: &'t Table) -> Self {
         Self {
@@ -138,6 +143,7 @@ impl<'t> Row<'t> {
             aggregates: None,
             search: None,
             copies: Some(&table.copies),
+            stands: None,
         }
     }
 
@@ -154,6 +160,7 @@ impl<'t> Row<'t> {
             aggregates: None,
             search: None,
             copies: None,
+            stands: None,
         }
     }
 
@@ -215,7 +222,7 @@ impl Expressed {
     ensures
         r == (own_function(*call) is Some),
 )]
-fn is_own(call: &Call) -> bool {
+pub(super) fn is_own(call: &Call) -> bool {
     match &call.stands {
         Stands::Let(one) => matches!(&one.of, Of::Function(_)),
         _ => false,
@@ -1092,6 +1099,23 @@ impl Kql<'_> {
             let r = self.function(name, call, row);
             proof! { lemma_own_call(k, row0, *self, *row, *of, *call, r); }
             return r;
+        }
+        // An aggregate of a grouped row is read from the column that it stands as.
+        #[expect(
+            clippy::collapsible_if,
+            reason = "Verus has no `let` in a longer condition"
+        )]
+        if let Some(list) = row.stands {
+            if is_aggregating(name) {
+                let r = match standing(list, call.at.start) {
+                    Some(ty) => {
+                        Expressed::Value(Term::field(&stand_name_of(ty, call.at.start), None), ty)
+                    }
+                    None => self.lost(of.at, "an expression"),
+                };
+                proof! { lemma_a_standing(k, row0, *self, *of, *call, r); }
+                return r;
+            }
         }
         let profile = self.s.followed();
         let plain = row.aggregates.is_none() && !is_own(call) && are_values(&call.args);

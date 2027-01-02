@@ -3,6 +3,8 @@
 //! Only ghost code: a normal build has none of it.
 //!
 //! Verus: proved in #6100
+use crate::kql::grouped::saids_of;
+use crate::kql::grouped::what_asks;
 use opentide_semantics::value::Text;
 use vstd::prelude::*;
 
@@ -583,7 +585,7 @@ proof fn lemma_covered_parts(q: Asked, t: Tabled, s: Stage, calls: Seq<Made>)
         forall|n: int|
             0 <= n < others_of(aggregates_of(s)).len() ==> #[trigger] made_type(
                 calls[n],
-                others_of(aggregates_of(s))[n],
+                what_asks(item_value(others_of(aggregates_of(s))[n])),
             ) == item_type(on_row(q, t, Seq::empty()), others_of(aggregates_of(s))[n]),
     ensures
         is_parted(q, t, s, typed_of(aggregates_of(s), calls), picking_at(aggregates_of(s))),
@@ -633,7 +635,10 @@ proof fn lemma_covered_parts(q: Asked, t: Tabled, s: Stage, calls: Seq<Made>)
             i - 1
         };
         assert(others[j] == aggs[i]);
-        assert(made_type(calls[j], others[j]) == item_type(on_row(q, t, Seq::empty()), others[j]));
+        assert(made_type(calls[j], what_asks(item_value(others[j]))) == item_type(
+            on_row(q, t, Seq::empty()),
+            others[j],
+        ));
     }
 }
 
@@ -662,7 +667,7 @@ pub(super) proof fn lemma_walk_made(
         is_walked_beside(k, from, after, to, keys, aggs, walked),
         from.copies.keeps_none(),
         from.order@.len() == 0,
-        all_suit(walked.calls, others_of(aggs)),
+        all_suit(walked.calls, saids_of(values_in(others_of(aggs)))),
     ensures
         walk_makes(from, to, keys, aggs, walked),
 {
@@ -699,7 +704,7 @@ proof fn lemma_meant_columns(q: Asked, t: Tabled, s: Stage, calls: Seq<Made>)
         forall|n: int|
             0 <= n < others_of(aggregates_of(s)).len() ==> #[trigger] made_type(
                 calls[n],
-                others_of(aggregates_of(s))[n],
+                what_asks(item_value(others_of(aggregates_of(s))[n])),
             ) == item_type(on_row(q, t, Seq::empty()), others_of(aggregates_of(s))[n]),
     ensures
         is_meant(q, t, s, typed_of(aggregates_of(s), calls), picking_at(aggregates_of(s))),
@@ -755,12 +760,12 @@ pub(super) proof fn lemma_beside_columns(
         covers_beside(q, t, keys_of(s), aggregates_of(s)),
         is_walked_beside(k, from, after, to, keys_of(s), aggregates_of(s), walked),
         at_work(k, from, q, t),
-        all_suit(walked.calls, others_of(aggregates_of(s))),
+        all_suit(walked.calls, saids_of(values_in(others_of(aggregates_of(s))))),
         had_room(k, after),
         forall|n: int|
             0 <= n < others_of(aggregates_of(s)).len() ==> #[trigger] made_type(
                 walked.calls[n],
-                others_of(aggregates_of(s))[n],
+                what_asks(item_value(others_of(aggregates_of(s))[n])),
             ) == item_type(on_row(q, t, Seq::empty()), others_of(aggregates_of(s))[n]),
     ensures
         known(to.columns@) == after_stage(q, t, s).columns,

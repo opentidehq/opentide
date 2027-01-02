@@ -911,6 +911,7 @@ pub(in crate::kql) proof fn lemma_topped(
         row0.side is None,
         row0.search is None,
         row0.aggregates is None,
+        row0.stands is None,
         row1 == row0 ==> is_keyed(from, keyed_by, made.0, ways_of(sorts_of(s))[0]),
         cut.order@.len() > 0 ==> has_no_order(cut, to),
     ensures

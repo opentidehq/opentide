@@ -514,6 +514,7 @@ pub(in crate::kql) proof fn lemma_computed_stage(
         row0.side is None,
         row0.search is None,
         row0.aggregates is None,
+        row0.stands is None,
         sets_lists(set, x, made, x.lists@.len()),
         reads_hidden(x, y),
         from.copies.keeps_none() && from.order@.len() == 0 ==> is_listed(

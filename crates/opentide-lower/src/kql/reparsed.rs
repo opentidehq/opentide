@@ -21,6 +21,8 @@ use super::frame::{
 #[cfg(verus_keep_ghost)]
 use super::meaning::calls::{all_values, is_parse_json, parsed, reparsed as read_again};
 #[cfg(verus_keep_ghost)]
+use super::meaning::tables::grouped::is_aggregate;
+#[cfg(verus_keep_ghost)]
 use super::meaning::values::{asks, by_row, either, either_revived};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked, constant, loose, own_function, type_of, written_here};
@@ -31,6 +33,8 @@ use super::rows::{all_given, no_constant};
 use super::rows::{computed, given};
 #[cfg(verus_keep_ghost)]
 use super::scalar::{Expressed, Row};
+#[cfg(verus_keep_ghost)]
+use super::stands::lemma_are_of_a_row;
 #[cfg(verus_keep_ghost)]
 use super::tree::Call;
 use super::tree::{Argument, Expr, Says, Stands};
@@ -149,6 +153,7 @@ proof fn lemma_text_covered(q: Asked, a: Expr, x: Expr)
     ensures
         covered(q, x),
 {
+    lemma_are_of_a_row();
     if let Says::Call(c) = a.says {
         assert(c.args@[0] is Of);
     }
@@ -274,7 +279,7 @@ proof fn lemma_means(q: Asked, of: Expr, c: Call, a: Expr)
         reads_one(c),
         c.args@[0] == Argument::Of(a),
         own_function(c) is None,
-        q.group is None,
+        q.group is None || !is_aggregate(c.name@),
     ensures
         type_of(q, of) == Type::Dyn,
         constant(q, of) is None,
@@ -316,12 +321,13 @@ pub(in crate::kql) proof fn lemma_a_reading(
     r: (Term, Type),
 )
     requires
+        row0.stands is None || !is_aggregate(c.name@),
         of.says matches Says::Call(one) && one == c,
         reads_one(c),
         c.args@[0] == Argument::Of(a),
         forall|q: Asked| #[trigger]
-            covered(q, of) ==> covered(q, a) && is_read(q, a) && own_function(c) is None
-                && q.group is None,
+            covered(q, of) && (q.group is None || !is_aggregate(c.name@)) ==> covered(q, a)
+                && is_read(q, a) && own_function(c) is None,
         walks_json(k, row0, after, row1, a, r),
     ensures
         walks(k, row0, after, row1, of, Expressed::Value(r.0, r.1)),

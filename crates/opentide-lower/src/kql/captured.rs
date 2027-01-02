@@ -2881,6 +2881,7 @@ pub(in crate::kql) proof fn lemma_parsed(
         row0.side is None,
         row0.search is None,
         row0.aggregates is None,
+        row0.stands is None,
         is_converted(after.s.follows().says().rows, made.0, made.1, Type::Str, text),
         p.of == Some(e),
         is_simple(p) ==> {
@@ -2975,6 +2976,7 @@ proof fn lemma_parsed_for(
         row0.side is None,
         row0.search is None,
         row0.aggregates is None,
+        row0.stands is None,
         is_converted(after.s.follows().says().rows, made.0, made.1, Type::Str, text),
         p.of == Some(e),
         is_simple(p) ==> {

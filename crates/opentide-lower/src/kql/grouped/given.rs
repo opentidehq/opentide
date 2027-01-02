@@ -24,13 +24,15 @@ use super::super::meaning::tables::grouped::{
 };
 use super::super::meaning::tables::on_row;
 use super::super::meaning::tables::rows::{any_order, in_order_of};
-use super::super::meaning::{self, Asked, Tabled, constant, number_type, test, type_of, value};
+use super::super::meaning::{
+    self, Asked, Members, Tabled, constant, number_type, test, type_of, value,
+};
 use super::super::staged::bare_rows;
 use super::super::tabular::asks::Which;
 use super::super::tree::{Argument, Call, Expr, Item, Says};
 use super::super::types::Type;
 use super::asked::*;
-use super::rows::may_say;
+use super::summed::ask_says;
 use super::*;
 use crate::told::groups::{counted, is_given, is_said};
 use crate::told::outcomes::{Comes, just};
@@ -119,7 +121,7 @@ spec fn spread_of(which: Which, values: Seq<Value>) -> Value {
 }
 
 /// What such an aggregate gives of some values that are not null, of the rows it reads.
-spec fn gives_of(
+pub(in crate::kql) closed spec fn gives_of(
     q: Asked,
     which: Which,
     ty: Type,
@@ -302,7 +304,7 @@ proof fn lemma_some_stay<T>(of: Seq<T>, stays: spec_fn(T) -> bool)
 proof fn lemma_exact(
     q: Asked,
     a: means_as::Aggregate,
-    e: Expr,
+    ask: Said,
     made: Made,
     got: Seq<Value>,
     every: Seq<Value>,
@@ -310,39 +312,39 @@ proof fn lemma_exact(
     v: Value,
 )
     requires
-        said(e) is Some,
-        is_read(a, e, made),
-        every == got.map_values(|v: Value| read_as(said(e)->0.which, made_ty(made), v)),
-        !(said(e)->0.which is Rows),
-        adds(said(e)->0.which) ==> forall|i: int|
+        is_asked(ask),
+        is_read(a, ask, made),
+        every == got.map_values(|v: Value| read_as(ask.which, made_ty(made), v)),
+        !(ask.which is Rows),
+        adds(ask.which) ==> forall|i: int|
             0 <= i < every.len() ==> ((#[trigger] every[i]) is Missing || is_summed(every[i])),
-        said(e)->0.which is Any ==> forall|i: int|
+        ask.which is Any ==> forall|i: int|
             0 <= i < every.len() ==> one(#[trigger] every[i]) == every[i] && every[i] != Value::Str(
                 Seq::empty(),
             ),
-        is_mean(said(e)->0.which, made_ty(made)) ==> got.len() > 0 && !(got[0] is Missing),
-        said(e)->0.which is Percentile ==> guesses_no_null(q.env),
+        is_mean(ask.which, made_ty(made)) ==> got.len() > 0 && !(got[0] is Missing),
+        ask.which is Percentile ==> guesses_no_null(q.env),
         exact == aggregated(q.env, a, every, present(every)),
         v == exact || (a.estimate is Some && exists|site: Site| #[trigger]
             (q.env.estimates)(site, exact) == v),
     ensures
         gives_of(
             q,
-            said(e)->0.which,
+            ask.which,
             made_ty(made),
             got.len(),
             present(got),
-            said(e)->0.most,
-            finished(said(e)->0.which, made_ty(made), v),
+            ask.most,
+            finished(ask.which, made_ty(made), v),
         ),
-        is_ready(said(e)->0.which, made_ty(made), v),
+        is_ready(ask.which, made_ty(made), v),
 {
-    if skips(said(e)->0.which, made_ty(made)) {
+    if skips(ask.which, made_ty(made)) {
         lemma_passed(got);
     } else {
         assert(every =~= got);
     }
-    let (which, ty) = (said(e)->0.which, made_ty(made));
+    let (which, ty) = (ask.which, made_ty(made));
     let read = present(every);
     if adds(which) {
         lemma_some_stay(every, |v: Value| !(v is Missing));
@@ -367,8 +369,8 @@ proof fn lemma_exact(
         } else {
             different(read)
         };
-        assert(opentide_semantics::env::taken_if(q.env, a.max) == Some(said(e)->0.most.many()));
-        assert(exact == Value::List(at_most(values, said(e)->0.most.many()))) by {
+        assert(opentide_semantics::env::taken_if(q.env, a.max) == Some(ask.most.many()));
+        assert(exact == Value::List(at_most(values, ask.most.many()))) by {
             if values.len() == 0 {
                 assert(values =~= Seq::empty());
             }
@@ -380,7 +382,7 @@ proof fn lemma_exact(
     if which is Percentile && read.len() > 0 {
         assert((|a: Value, b: Value| keys(key(a), key(b))) =~= (|x: Value, y: Value|
             keys(key(x), key(y))));
-        assert(exact == percentile(in_order(read), said(e)->0.most.percent()->0, Method::Nearest));
+        assert(exact == percentile(in_order(read), ask.most.percent()->0, Method::Nearest));
     }
     if which is Near || which is Percentile {
         let f = Ok::<Value, Stop>(v);
@@ -711,32 +713,36 @@ proof fn lemma_kept_at(of: Seq<int>, a: spec_fn(int) -> bool, b: spec_fn(int) ->
 
 // ------------------------------------------------------------------ what it says of a group
 /// What an aggregate's value is at a row of a group; nothing where it counts the rows.
-spec fn read_at(q: Asked, t: Tabled, e: Expr, row: Record) -> Value {
-    match read_of(e) {
-        Some(x) => value_at(q, t, said(e)->0.which, x, row),
+pub(in crate::kql) open spec fn read_at(q: Asked, t: Tabled, ask: Said, row: Record) -> Value {
+    match ask.value {
+        Some(x) => value_at(q, t, ask.which, x, row),
         None => Value::Missing,
     }
 }
 
 /// Whether its test is true of a row; of each where it has none.
-spec fn kept_at(q: Asked, t: Tabled, e: Expr, row: Record) -> bool {
-    match reads_where(q, t, e) {
+pub(in crate::kql) closed spec fn kept_at(q: Asked, t: Tabled, ask: Said, row: Record) -> bool {
+    match reads_where(q, t, ask) {
         Some(f) => f(row),
         None => true,
     }
 }
 
 /// Its outcomes at some rows.
-spec fn xs_of(q: Asked, t: Tabled, e: Expr, rows: Seq<Record>) -> Seq<Fate<Value>> {
-    Seq::new(rows.len(), |i: int| Ok::<Value, Stop>(read_at(q, t, e, rows[i])))
+pub(in crate::kql) open spec fn xs_of(q: Asked, t: Tabled, ask: Said, rows: Seq<Record>) -> Seq<
+    Fate<Value>,
+> {
+    Seq::new(rows.len(), |i: int| Ok::<Value, Stop>(read_at(q, t, ask, rows[i])))
 }
 
-spec fn ps_of(q: Asked, t: Tabled, e: Expr, rows: Seq<Record>) -> Seq<Fate<Truth>> {
+pub(in crate::kql) open spec fn ps_of(q: Asked, t: Tabled, ask: Said, rows: Seq<Record>) -> Seq<
+    Fate<Truth>,
+> {
     Seq::new(
         rows.len(),
         |i: int|
             Ok::<Truth, Stop>(
-                match tested(e) {
+                match ask.test {
                     Some(p) => truth_at(q, t, p, rows[i]),
                     None => Truth::True,
                 },
@@ -768,7 +774,7 @@ proof fn lemma_value_is(at: Asked, e: Expr)
     requires
         said(e) is Some,
         e.says matches Says::Call(c) && is_aggregate(c.name@),
-        at.group is Some,
+        at.group is Some && !at.group->0.free,
     ensures
         value(at, e) == aggregate(at, e),
 {
@@ -799,11 +805,11 @@ proof fn lemma_outcomes(q: Asked, t: Tabled, e: Expr, c: Call, rows: Seq<Record>
     requires
         said(e) is Some,
         e.says == Says::Call(c),
-        forall|i: int| 0 <= i < rows.len() ==> has_its_own(q, t, e, #[trigger] rows[i]),
+        forall|i: int| 0 <= i < rows.len() ==> has_its_own(q, t, said(e)->0, #[trigger] rows[i]),
     ensures
         ({
             let at = of_group(q, t, rows);
-            let (xs, ps) = (xs_of(q, t, e, rows), ps_of(q, t, e, rows));
+            let (xs, ps) = (xs_of(q, t, said(e)->0, rows), ps_of(q, t, said(e)->0, rows));
             let which = said(e)->0.which;
             &&& if which is Rows {
                 xs == Seq::new(rows.len(), |i: int| Ok::<Value, Stop>(Value::Missing))
@@ -821,7 +827,7 @@ proof fn lemma_outcomes(q: Asked, t: Tabled, e: Expr, c: Call, rows: Seq<Record>
     let at = of_group(q, t, rows);
     let n = rows.len();
     let s = said(e)->0;
-    let (xs, ps) = (xs_of(q, t, e, rows), ps_of(q, t, e, rows));
+    let (xs, ps) = (xs_of(q, t, said(e)->0, rows), ps_of(q, t, said(e)->0, rows));
     assert forall|i: int| 0 <= i < n implies #[trigger] member(at, rows[i]) == on_row(
         q,
         t,
@@ -833,12 +839,12 @@ proof fn lemma_outcomes(q: Asked, t: Tabled, e: Expr, c: Call, rows: Seq<Record>
         assert forall|i: int| 0 <= i < n implies value(member(at, rows[i]), s.value->0)(
             #[trigger] xs[i],
         ) by {
-            assert(has_its_own(q, t, e, rows[i]));
+            assert(has_its_own(q, t, said(e)->0, rows[i]));
         }
     }
     if let Some(p) = tested(e) {
         assert forall|i: int| 0 <= i < n implies test(member(at, rows[i]), p)(#[trigger] ps[i]) by {
-            assert(has_its_own(q, t, e, rows[i]));
+            assert(has_its_own(q, t, said(e)->0, rows[i]));
         }
     }
 }
@@ -850,7 +856,7 @@ proof fn lemma_counts_all(at: Asked, e: Expr, c: Call, v: Value)
         c.name@ == "count"@,
         c.args@.len() == 0,
         !boxed_aggregate(c.name@),
-        at.group matches Some(rows) && v == Value::Int(rows.len() as int),
+        at.group matches Some(Members { of: rows, .. }) && v == Value::Int(rows.len() as int),
     ensures
         aggregate(at, e)(Ok(v)),
 {
@@ -905,7 +911,8 @@ proof fn lemma_gives_of_each(
         e.says == Says::Call(c),
         c.name@ != "count"@,
         !boxed_aggregate(c.name@),
-        at.group matches Some(rows) && of_each_row(rows.len(), xs, ps) && aggregated_of(
+        at.group matches Some(Members { of: rows, .. }) && of_each_row(rows.len(), xs, ps)
+            && aggregated_of(
             at,
             e,
             rows.len(),
@@ -922,7 +929,7 @@ proof fn lemma_gives_of_each(
 {
     reveal(aggregated_of);
     reveal(limit_of);
-    assert(of_each_row(at.group->0.len(), xs, ps));
+    assert(of_each_row(at.group->0.of.len(), xs, ps));
 }
 
 /// What it gives of outcomes is by the type of its first argument.
@@ -1007,14 +1014,17 @@ proof fn lemma_one_gives(q: Asked, t: Tabled, e: Expr, c: Call, rows: Seq<Record
         said(e) is Some,
         e.says == Says::Call(c),
         c.name@ != "count"@,
-        fits_type(said(e)->0.which, read_type(on_row(q, t, Seq::empty()), e)),
-        forall|i: int| 0 <= i < rows.len() ==> has_its_own(q, t, e, #[trigger] rows[i]),
+        fits_type(said(e)->0.which, read_type(on_row(q, t, Seq::empty()), said(e)->0)),
+        forall|i: int| 0 <= i < rows.len() ==> has_its_own(q, t, said(e)->0, #[trigger] rows[i]),
         gives_of(
             q,
             said(e)->0.which,
-            reads_ty(q, t, e),
-            kept_rows(rows.len(), told_ps(q, t, e, rows)).len(),
-            present_at(xs_of(q, t, e, rows), kept_rows(rows.len(), told_ps(q, t, e, rows))),
+            reads_ty(q, t, said(e)->0),
+            kept_rows(rows.len(), told_ps(q, t, said(e)->0, rows)).len(),
+            present_at(
+                xs_of(q, t, said(e)->0, rows),
+                kept_rows(rows.len(), told_ps(q, t, said(e)->0, rows)),
+            ),
             said(e)->0.most,
             v,
         ),
@@ -1024,8 +1034,8 @@ proof fn lemma_one_gives(q: Asked, t: Tabled, e: Expr, c: Call, rows: Seq<Record
             c.name@,
             rows.len(),
             first_type(of_group(q, t, rows), e),
-            xs_of(q, t, e, rows),
-            told_ps(q, t, e, rows),
+            xs_of(q, t, said(e)->0, rows),
+            told_ps(q, t, said(e)->0, rows),
             limit_of(of_group(q, t, rows), c),
             percent_in(of_group(q, t, rows), c),
         )(Ok(v)),
@@ -1033,8 +1043,8 @@ proof fn lemma_one_gives(q: Asked, t: Tabled, e: Expr, c: Call, rows: Seq<Record
     let at = of_group(q, t, rows);
     let n = rows.len();
     let s = said(e)->0;
-    let xs = xs_of(q, t, e, rows);
-    let told = told_ps(q, t, e, rows);
+    let xs = xs_of(q, t, said(e)->0, rows);
+    let told = told_ps(q, t, said(e)->0, rows);
     lemma_is_call(e);
     let (which, tests) = which_of(c.name@)->0;
     lemma_by_name(c, which, tests);
@@ -1042,7 +1052,7 @@ proof fn lemma_one_gives(q: Asked, t: Tabled, e: Expr, c: Call, rows: Seq<Record
     lemma_percent(at, e, c);
     lemma_first_type(q, t, e, rows);
     let (many, values) = (kept_rows(n, told).len(), present_at(xs, kept_rows(n, told)));
-    lemma_gives_at(q, at, which, reads_ty(q, t, e), many, values, s.most, v);
+    lemma_gives_at(q, at, which, reads_ty(q, t, said(e)->0), many, values, s.most, v);
     lemma_one_value(at, c.name@, which, tests, n, first_type(at, e), xs, told, s.most, v);
 }
 
@@ -1056,14 +1066,17 @@ spec fn takes_read(which: Which, v: Value) -> bool {
 proof fn lemma_aggregate_gives(q: Asked, t: Tabled, e: Expr, rows: Seq<Record>, v: Value)
     requires
         said(e) is Some,
-        fits_type(said(e)->0.which, read_type(on_row(q, t, Seq::empty()), e)),
-        forall|i: int| 0 <= i < rows.len() ==> has_its_own(q, t, e, #[trigger] rows[i]),
+        fits_type(said(e)->0.which, read_type(on_row(q, t, Seq::empty()), said(e)->0)),
+        forall|i: int| 0 <= i < rows.len() ==> has_its_own(q, t, said(e)->0, #[trigger] rows[i]),
         gives_of(
             q,
             said(e)->0.which,
-            reads_ty(q, t, e),
-            kept_rows(rows.len(), told_ps(q, t, e, rows)).len(),
-            present_at(xs_of(q, t, e, rows), kept_rows(rows.len(), told_ps(q, t, e, rows))),
+            reads_ty(q, t, said(e)->0),
+            kept_rows(rows.len(), told_ps(q, t, said(e)->0, rows)).len(),
+            present_at(
+                xs_of(q, t, said(e)->0, rows),
+                kept_rows(rows.len(), told_ps(q, t, said(e)->0, rows)),
+            ),
             said(e)->0.most,
             v,
         ),
@@ -1082,12 +1095,12 @@ proof fn lemma_aggregate_gives(q: Asked, t: Tabled, e: Expr, rows: Seq<Record>, 
             assert(kept_rows(n, None) == places(n));
             lemma_counts_all(at, e, c, v);
         } else {
-            let (xs, ps) = (xs_of(q, t, e, rows), ps_of(q, t, e, rows));
+            let (xs, ps) = (xs_of(q, t, said(e)->0, rows), ps_of(q, t, said(e)->0, rows));
             let asks = test_place(c.name@, c.args@.len());
             let p = percent_in(at, c);
             lemma_outcomes(q, t, e, c, rows);
             lemma_one_gives(q, t, e, c, rows, v);
-            lemma_by_type(at, e, c, n, xs, told_ps(q, t, e, rows), limit_of(at, c), p);
+            lemma_by_type(at, e, c, n, xs, told_ps(q, t, said(e)->0, rows), limit_of(at, c), p);
             lemma_gives_told(at, e, c, n, asks, limit_of(at, c), p, xs, ps, v);
             lemma_gives_of_each(at, e, c, xs, ps, Ok(v));
         }
@@ -1098,7 +1111,7 @@ proof fn lemma_aggregate_gives(q: Asked, t: Tabled, e: Expr, rows: Seq<Record>, 
 pub(in crate::kql) proof fn lemma_said_of(
     q: Asked,
     t: Tabled,
-    it: Item,
+    ask: Said,
     a: means_as::Aggregate,
     made: Made,
     rows: Tuples,
@@ -1106,61 +1119,53 @@ pub(in crate::kql) proof fn lemma_said_of(
     v: Value,
 )
     requires
-        aggregate_name(it) is Some,
-        is_read(a, item_value(it), made),
-        made_ty(made) == reads_ty(q, t, item_value(it)),
-        is_whole(made, item_value(it)),
-        fits_type(
-            said(item_value(it))->0.which,
-            read_type(on_row(q, t, Seq::empty()), item_value(it)),
-        ),
-        read_of(item_value(it)) is Some ==> any_order(t),
+        is_asked(ask),
+        is_read(a, ask, made),
+        made_ty(made) == reads_ty(q, t, ask),
+        is_whole(made, ask),
+        fits_type(ask.which, read_type(on_row(q, t, Seq::empty()), ask)),
+        ask.value is Some ==> any_order(t),
         forall|i: int| 0 <= i < members.len() ==> 0 <= #[trigger] members[i] < rows.len(),
-        forall|i: int|
-            0 <= i < rows.len() ==> has_its_own(q, t, item_value(it), (#[trigger] rows[i]).row),
+        forall|i: int| 0 <= i < rows.len() ==> has_its_own(q, t, ask, (#[trigger] rows[i]).row),
         is_given(
             q.env,
             a,
             rows,
-            counted(rows, members, reads_where(q, t, item_value(it))),
-            reads_what(q, t, item_value(it)),
+            counted(rows, members, reads_where(q, t, ask)),
+            reads_what(q, t, ask),
             v,
         ),
-        is_mean(said(item_value(it))->0.which, reads_ty(q, t, item_value(it))) ==> members.len() > 0
-            && tested(item_value(it)) is None,
-        said(item_value(it))->0.which is Percentile ==> guesses_no_null(q.env),
+        is_mean(ask.which, reads_ty(q, t, ask)) ==> members.len() > 0 && ask.test is None,
+        ask.which is Percentile ==> guesses_no_null(q.env),
     ensures
-        may_say(q, t, it, rows_at(bare_rows(rows), members), finish_of(q, t, item_value(it), v)),
-        reads_ty(q, t, item_value(it)) == Type::Str && gives_read(said(item_value(it))->0.which)
-            ==> !(one(finish_of(q, t, item_value(it), v)) is Missing),
-        is_ready(said(item_value(it))->0.which, reads_ty(q, t, item_value(it)), v),
+        ask_says(q, t, rows_at(bare_rows(rows), members), ask, finish_of(q, t, ask, v)),
+        reads_ty(q, t, ask) == Type::Str && gives_read(ask.which) ==> !(one(
+            finish_of(q, t, ask, v),
+        ) is Missing),
+        is_ready(ask.which, reads_ty(q, t, ask), v),
 {
-    let e = item_value(it);
     let few = rows_at(bare_rows(rows), members);
-    let read = counted(rows, members, reads_where(q, t, e));
-    lemma_covered_said(it);
-    lemma_gives_one_column(e);
+    let read = counted(rows, members, reads_where(q, t, ask));
     let exact = choose|exact: Value| #[trigger]
-        is_said(q.env, a, rows, read, reads_what(q, t, e), exact) && (v == exact || (
+        is_said(q.env, a, rows, read, reads_what(q, t, ask), exact) && (v == exact || (
         a.estimate is Some && exists|site: Site| #[trigger] (q.env.estimates)(site, exact) == v));
-    lemma_what_reads(q, t, e);
-    if let Some(f) = reads_what(q, t, e) {
+    lemma_what_reads(q, t, ask);
+    if let Some(f) = reads_what(q, t, ask) {
         let order = choose|order: Seq<int>| #[trigger]
             is_order(order, read.len()) && {
                 let every = order.map_values(|i: int| one(f(rows[read[i]].row)));
                 exact == aggregated(q.env, a, every, present(every))
             };
-        lemma_reads_some(q, t, e, a, made, rows, members, order, exact, v);
+        lemma_reads_some(q, t, ask, a, made, rows, members, order, exact, v);
     } else {
-        lemma_reads_none(q, t, e, a, made, rows, members, v);
+        lemma_reads_none(q, t, ask, a, made, rows, members, v);
     }
-    assert(in_some_order(q, t, few, e)(Ok(finish_of(q, t, e, v))));
 }
 
 /// Where it reads a value of each row it is none that counts them.
-proof fn lemma_what_reads(q: Asked, t: Tabled, e: Expr)
+proof fn lemma_what_reads(q: Asked, t: Tabled, ask: Said)
     ensures
-        reads_what(q, t, e) is Some <==> read_of(e) is Some,
+        reads_what(q, t, ask) is Some <==> ask.value is Some,
 {
 }
 
@@ -1168,7 +1173,7 @@ proof fn lemma_what_reads(q: Asked, t: Tabled, e: Expr)
 proof fn lemma_reads_none(
     q: Asked,
     t: Tabled,
-    e: Expr,
+    ask: Said,
     a: means_as::Aggregate,
     made: Made,
     rows: Tuples,
@@ -1176,56 +1181,62 @@ proof fn lemma_reads_none(
     v: Value,
 )
     requires
-        said(e) matches Some(s) && s.which is Rows && s.value is None,
-        is_read(a, e, made),
+        ask.which is Rows && ask.value is None,
+        is_read(a, ask, made),
+        fits_type(ask.which, reads_ty(q, t, ask)),
         forall|i: int| 0 <= i < members.len() ==> 0 <= #[trigger] members[i] < rows.len(),
-        forall|i: int| 0 <= i < rows.len() ==> has_its_own(q, t, e, (#[trigger] rows[i]).row),
+        forall|i: int| 0 <= i < rows.len() ==> has_its_own(q, t, ask, (#[trigger] rows[i]).row),
         is_given(
             q.env,
             a,
             rows,
-            counted(rows, members, reads_where(q, t, e)),
-            reads_what(q, t, e),
+            counted(rows, members, reads_where(q, t, ask)),
+            reads_what(q, t, ask),
             v,
         ),
     ensures
-        in_some_order(q, t, rows_at(bare_rows(rows), members), e)(Ok(v)),
+        ask_says(q, t, rows_at(bare_rows(rows), members), ask, v),
 {
     let few = rows_at(bare_rows(rows), members);
     let n = members.len();
-    let stays = |i: int| kept_at(q, t, e, few[i]);
+    let stays = |i: int| kept_at(q, t, ask, few[i]);
     let all = places(n);
     let turned = in_order_of(few, all);
-    lemma_reads_at(q, t, e, rows, members);
+    lemma_reads_at(q, t, ask, rows, members);
     assert(is_order(all, few.len()));
     assert(turned =~= few);
-    assert forall|i: int| 0 <= i < n implies has_its_own(q, t, e, #[trigger] few[i]) by {
+    assert forall|i: int| 0 <= i < n implies has_its_own(q, t, ask, #[trigger] few[i]) by {
         assert(few[i] == rows[members[i]].row);
     }
-    let ps = told_ps(q, t, e, few);
-    lemma_keeps_same(q, t, e, few);
+    let ps = told_ps(q, t, ask, few);
+    lemma_keeps_same(q, t, ask, few);
     lemma_kept_at(places(n), keeps(ps), stays);
-    assert(kept_rows(n, ps).len() == counted(rows, members, reads_where(q, t, e)).len());
-    lemma_aggregate_gives(q, t, e, few, v);
+    assert(kept_rows(n, ps).len() == counted(rows, members, reads_where(q, t, ask)).len());
+    lemma_says(q, t, ask, few, all, v);
 }
 
 /// Its test at the rows, where it has one.
-spec fn told_ps(q: Asked, t: Tabled, e: Expr, rows: Seq<Record>) -> Option<Seq<Fate<Truth>>> {
-    if tested(e) is Some {
-        Some(ps_of(q, t, e, rows))
+pub(in crate::kql) open spec fn told_ps(
+    q: Asked,
+    t: Tabled,
+    ask: Said,
+    rows: Seq<Record>,
+) -> Option<Seq<Fate<Truth>>> {
+    if ask.test is Some {
+        Some(ps_of(q, t, ask, rows))
     } else {
         None
     }
 }
 
 /// The rows that the test keeps are those that it is true of.
-proof fn lemma_keeps_same(q: Asked, t: Tabled, e: Expr, rows: Seq<Record>)
+proof fn lemma_keeps_same(q: Asked, t: Tabled, ask: Said, rows: Seq<Record>)
     ensures
         forall|i: int|
-            0 <= i < rows.len() ==> (#[trigger] keeps(told_ps(q, t, e, rows))(i) <==> kept_at(
+            0 <= i < rows.len() ==> (#[trigger] keeps(told_ps(q, t, ask, rows))(i) <==> kept_at(
                 q,
                 t,
-                e,
+                ask,
                 rows[i],
             )),
 {
@@ -1236,7 +1247,7 @@ proof fn lemma_keeps_same(q: Asked, t: Tabled, e: Expr, rows: Seq<Record>)
 proof fn lemma_reads_some(
     q: Asked,
     t: Tabled,
-    e: Expr,
+    ask: Said,
     a: means_as::Aggregate,
     made: Made,
     rows: Tuples,
@@ -1246,48 +1257,51 @@ proof fn lemma_reads_some(
     v: Value,
 )
     requires
-        said(e) matches Some(s) && s.value is Some && !(s.which is Rows),
-        is_read(a, e, made),
-        made_ty(made) == reads_ty(q, t, e),
-        fits_type(said(e)->0.which, read_type(on_row(q, t, Seq::empty()), e)),
+        is_asked(ask),
+        ask.value is Some && !(ask.which is Rows),
+        is_read(a, ask, made),
+        made_ty(made) == reads_ty(q, t, ask),
+        fits_type(ask.which, read_type(on_row(q, t, Seq::empty()), ask)),
         any_order(t),
         forall|i: int| 0 <= i < members.len() ==> 0 <= #[trigger] members[i] < rows.len(),
-        forall|i: int| 0 <= i < rows.len() ==> has_its_own(q, t, e, (#[trigger] rows[i]).row),
-        is_order(order, counted(rows, members, reads_where(q, t, e)).len()),
+        forall|i: int| 0 <= i < rows.len() ==> has_its_own(q, t, ask, (#[trigger] rows[i]).row),
+        is_order(order, counted(rows, members, reads_where(q, t, ask)).len()),
         ({
-            let read = counted(rows, members, reads_where(q, t, e));
-            let every = order.map_values(|i: int| one((reads_what(q, t, e)->0)(rows[read[i]].row)));
+            let read = counted(rows, members, reads_where(q, t, ask));
+            let every = order.map_values(
+                |i: int| one((reads_what(q, t, ask)->0)(rows[read[i]].row)),
+            );
             exact == aggregated(q.env, a, every, present(every))
         }),
         v == exact || (a.estimate is Some && exists|site: Site| #[trigger]
             (q.env.estimates)(site, exact) == v),
-        is_mean(said(e)->0.which, reads_ty(q, t, e)) ==> members.len() > 0 && tested(e) is None,
-        said(e)->0.which is Percentile ==> guesses_no_null(q.env),
+        is_mean(ask.which, reads_ty(q, t, ask)) ==> members.len() > 0 && ask.test is None,
+        ask.which is Percentile ==> guesses_no_null(q.env),
     ensures
-        in_some_order(q, t, rows_at(bare_rows(rows), members), e)(Ok(finish_of(q, t, e, v))),
-        reads_ty(q, t, e) == Type::Str && gives_read(said(e)->0.which) ==> !(one(
-            finish_of(q, t, e, v),
+        ask_says(q, t, rows_at(bare_rows(rows), members), ask, finish_of(q, t, ask, v)),
+        reads_ty(q, t, ask) == Type::Str && gives_read(ask.which) ==> !(one(
+            finish_of(q, t, ask, v),
         ) is Missing),
-        is_ready(said(e)->0.which, reads_ty(q, t, e), v),
+        is_ready(ask.which, reads_ty(q, t, ask), v),
 {
     let few = rows_at(bare_rows(rows), members);
     let n = members.len();
-    let stays = |i: int| kept_at(q, t, e, few[i]);
-    let read = counted(rows, members, reads_where(q, t, e));
+    let stays = |i: int| kept_at(q, t, ask, few[i]);
+    let read = counted(rows, members, reads_where(q, t, ask));
     let all = whole_order(n, stays, order);
     let turned = in_order_of(few, all);
-    let every = order.map_values(|i: int| one((reads_what(q, t, e)->0)(rows[read[i]].row)));
-    lemma_reads_at(q, t, e, rows, members);
+    let every = order.map_values(|i: int| one((reads_what(q, t, ask)->0)(rows[read[i]].row)));
+    lemma_reads_at(q, t, ask, rows, members);
     assert(is_order(order, kept(n, stays).len()));
     lemma_whole_order(n, stays, order);
     assert(is_order(all, few.len()));
-    assert forall|i: int| 0 <= i < n implies has_its_own(q, t, e, #[trigger] turned[i]) by {
+    assert forall|i: int| 0 <= i < n implies has_its_own(q, t, ask, #[trigger] turned[i]) by {
         assert(0 <= all[i] < n);
         assert(turned[i] == rows[members[all[i]]].row);
     }
-    let ps = told_ps(q, t, e, turned);
-    let xs = xs_of(q, t, e, turned);
-    lemma_keeps_same(q, t, e, turned);
+    let ps = told_ps(q, t, ask, turned);
+    let xs = xs_of(q, t, ask, turned);
+    lemma_keeps_same(q, t, ask, turned);
     assert forall|i: int| 0 <= i < n implies (#[trigger] keeps(ps)(i) <==> i < order.len()) by {
         assert(turned[i] == few[all[i]]);
         assert(stays(all[i]) <==> i < order.len());
@@ -1296,15 +1310,15 @@ proof fn lemma_reads_some(
     let places_kept = kept_rows(n, ps);
     assert(places_kept == places(order.len()));
     let got = places_kept.map_values(|i: int| xs[i]->Ok_0);
-    lemma_every(q, t, e, rows, members, order);
-    let (which, ty) = (said(e)->0.which, reads_ty(q, t, e));
+    lemma_every(q, t, ask, rows, members, order);
+    let (which, ty) = (ask.which, reads_ty(q, t, ask));
     assert forall|i: int| 0 <= i < order.len() implies {
         &&& #[trigger] every[i] == read_as(which, ty, xs[i]->Ok_0)
         &&& takes_read(which, every[i])
         &&& one(xs[i]->Ok_0) == xs[i]->Ok_0
         &&& is_mean(which, ty) ==> !(xs[i]->Ok_0 is Missing)
     } by {
-        assert(taken_well(q, t, e, every[i], xs[i]->Ok_0));
+        assert(taken_well(q, t, ask, every[i], xs[i]->Ok_0));
     }
     assert(got.map_values(|v: Value| read_as(which, ty, v)) =~= every);
     if is_mean(which, ty) {
@@ -1313,56 +1327,63 @@ proof fn lemma_reads_some(
         assert(got[0] == xs[0]->Ok_0);
     }
     assert(present_at(xs, places_kept) == present(got));
-    lemma_exact(q, a, e, made, got, every, exact, v);
-    let u = finish_of(q, t, e, v);
+    lemma_exact(q, a, ask, made, got, every, exact, v);
+    let u = finish_of(q, t, ask, v);
     if ty == Type::Str && gives_read(which) {
-        lemma_text_there(q, which, got.len(), got, said(e)->0.most, u);
+        lemma_text_there(q, which, got.len(), got, ask.most, u);
     }
-    lemma_aggregate_gives(q, t, e, turned, u);
-    let f = Ok::<Value, Stop>(u);
-    assert(value(of_group(q, t, in_order_of(few, all)), e)(f));
+    lemma_says(q, t, ask, few, all, u);
 }
 
 /// The first values in that order are those that the module reads, each as it is taken.
 #[verifier::spinoff_prover]
-proof fn lemma_every(q: Asked, t: Tabled, e: Expr, rows: Tuples, members: Seq<int>, order: Seq<int>)
+proof fn lemma_every(
+    q: Asked,
+    t: Tabled,
+    ask: Said,
+    rows: Tuples,
+    members: Seq<int>,
+    order: Seq<int>,
+)
     requires
-        said(e) matches Some(s) && s.value is Some,
+        ask.value is Some,
         forall|i: int| 0 <= i < members.len() ==> 0 <= #[trigger] members[i] < rows.len(),
-        forall|i: int| 0 <= i < rows.len() ==> has_its_own(q, t, e, (#[trigger] rows[i]).row),
-        is_order(order, counted(rows, members, reads_where(q, t, e)).len()),
+        forall|i: int| 0 <= i < rows.len() ==> has_its_own(q, t, ask, (#[trigger] rows[i]).row),
+        is_order(order, counted(rows, members, reads_where(q, t, ask)).len()),
     ensures
         ({
             let few = rows_at(bare_rows(rows), members);
-            let stays = |i: int| kept_at(q, t, e, few[i]);
-            let read = counted(rows, members, reads_where(q, t, e));
+            let stays = |i: int| kept_at(q, t, ask, few[i]);
+            let read = counted(rows, members, reads_where(q, t, ask));
             let turned = in_order_of(few, whole_order(members.len(), stays, order));
-            let every = order.map_values(|i: int| one((reads_what(q, t, e)->0)(rows[read[i]].row)));
+            let every = order.map_values(
+                |i: int| one((reads_what(q, t, ask)->0)(rows[read[i]].row)),
+            );
             &&& order.len() <= turned.len()
             &&& forall|i: int|
                 0 <= i < order.len() ==> taken_well(
                     q,
                     t,
-                    e,
+                    ask,
                     #[trigger] every[i],
-                    xs_of(q, t, e, turned)[i]->Ok_0,
+                    xs_of(q, t, ask, turned)[i]->Ok_0,
                 )
         }),
 {
     let few = rows_at(bare_rows(rows), members);
-    let stays = |i: int| kept_at(q, t, e, few[i]);
+    let stays = |i: int| kept_at(q, t, ask, few[i]);
     let n = members.len();
-    let read = counted(rows, members, reads_where(q, t, e));
+    let read = counted(rows, members, reads_where(q, t, ask));
     let all = whole_order(n, stays, order);
     let turned = in_order_of(few, all);
-    let f = reads_what(q, t, e)->0;
+    let f = reads_what(q, t, ask)->0;
     let every = order.map_values(|i: int| one(f(rows[read[i]].row)));
-    lemma_reads_at(q, t, e, rows, members);
+    lemma_reads_at(q, t, ask, rows, members);
     lemma_sides(n, stays);
     lemma_whole_order(n, stays, order);
     assert forall|i: int| 0 <= i < order.len() implies {
         &&& #[trigger] every[i] == one(f(turned[i]))
-        &&& has_its_own(q, t, e, turned[i])
+        &&& has_its_own(q, t, ask, turned[i])
     } by {
         let k = order[i];
         assert(0 <= k < read.len());
@@ -1370,53 +1391,53 @@ proof fn lemma_every(q: Asked, t: Tabled, e: Expr, rows: Tuples, members: Seq<in
         assert(read[k] == members[all[i]]);
         assert(turned[i] == rows[read[k]].row);
     }
-    let xs = xs_of(q, t, e, turned);
+    let xs = xs_of(q, t, ask, turned);
     assert forall|i: int| 0 <= i < order.len() implies taken_well(
         q,
         t,
-        e,
+        ask,
         #[trigger] every[i],
         xs[i]->Ok_0,
     ) by {
-        lemma_taken_well(q, t, e, turned[i]);
-        assert(xs[i]->Ok_0 == read_at(q, t, e, turned[i]));
+        lemma_taken_well(q, t, ask, turned[i]);
+        assert(xs[i]->Ok_0 == read_at(q, t, ask, turned[i]));
     }
 }
 
 /// Whether what the module reads of a row is its value of KQL's, as the aggregate takes it.
-spec fn taken_well(q: Asked, t: Tabled, e: Expr, read: Value, x: Value) -> bool {
-    &&& read == read_as(said(e)->0.which, reads_ty(q, t, e), x)
-    &&& takes_read(said(e)->0.which, read)
+spec fn taken_well(q: Asked, t: Tabled, ask: Said, read: Value, x: Value) -> bool {
+    &&& read == read_as(ask.which, reads_ty(q, t, ask), x)
+    &&& takes_read(ask.which, read)
     &&& one(x) == x
-    &&& is_mean(said(e)->0.which, reads_ty(q, t, e)) ==> !(x is Missing)
+    &&& is_mean(ask.which, reads_ty(q, t, ask)) ==> !(x is Missing)
 }
 
 /// What is read of one row is its value of KQL's, as the aggregate takes it.
-proof fn lemma_taken_well(q: Asked, t: Tabled, e: Expr, row: Record)
+proof fn lemma_taken_well(q: Asked, t: Tabled, ask: Said, row: Record)
     requires
-        said(e) matches Some(s) && s.value is Some,
-        has_its_own(q, t, e, row),
+        ask.value is Some,
+        has_its_own(q, t, ask, row),
     ensures
-        taken_well(q, t, e, one((reads_what(q, t, e)->0)(row)), read_at(q, t, e, row)),
+        taken_well(q, t, ask, one((reads_what(q, t, ask)->0)(row)), read_at(q, t, ask, row)),
 {
 }
 
 /// The rows that it reads are those at the places that its test keeps.
-proof fn lemma_reads_at(q: Asked, t: Tabled, e: Expr, rows: Tuples, members: Seq<int>)
+proof fn lemma_reads_at(q: Asked, t: Tabled, ask: Said, rows: Tuples, members: Seq<int>)
     requires
         forall|i: int| 0 <= i < members.len() ==> 0 <= #[trigger] members[i] < rows.len(),
     ensures
         ({
             let few = rows_at(bare_rows(rows), members);
-            let stays = |i: int| kept_at(q, t, e, few[i]);
-            let read = counted(rows, members, reads_where(q, t, e));
+            let stays = |i: int| kept_at(q, t, ask, few[i]);
+            let read = counted(rows, members, reads_where(q, t, ask));
             read == kept(members.len(), stays).map_values(|i: int| members[i])
         }),
 {
     let few = rows_at(bare_rows(rows), members);
-    let stays = |i: int| kept_at(q, t, e, few[i]);
+    let stays = |i: int| kept_at(q, t, ask, few[i]);
     let n = members.len();
-    if let Some(says) = reads_where(q, t, e) {
+    if let Some(says) = reads_where(q, t, ask) {
         let a = |i: int| says(rows[i].row);
         assert forall|i: int| 0 <= i < n implies a(#[trigger] members[i]) == stays(i) by {
             assert(few[i] == rows[members[i]].row);
@@ -1427,6 +1448,94 @@ proof fn lemma_reads_at(q: Asked, t: Tabled, e: Expr, rows: Tuples, members: Seq
         lemma_all_stay(places(n), stays);
         assert(places(n).map_values(|i: int| members[i]) =~= members);
     }
+}
+
+// ------------------------------------------------------------------ what is said of it as asked
+/// An order of the rows, and what the aggregate gives of them so.
+proof fn lemma_says(q: Asked, t: Tabled, ask: Said, rows: Seq<Record>, order: Seq<int>, v: Value)
+    requires
+        fits_type(ask.which, reads_ty(q, t, ask)),
+        is_order(order, rows.len()),
+        any_order(t) || order == places(rows.len()),
+        forall|i: int|
+            0 <= i < rows.len() ==> has_its_own(q, t, ask, #[trigger] in_order_of(rows, order)[i]),
+        gives_of(
+            q,
+            ask.which,
+            reads_ty(q, t, ask),
+            kept_rows(rows.len(), told_ps(q, t, ask, in_order_of(rows, order))).len(),
+            present_at(
+                xs_of(q, t, ask, in_order_of(rows, order)),
+                kept_rows(rows.len(), told_ps(q, t, ask, in_order_of(rows, order))),
+            ),
+            ask.most,
+            v,
+        ),
+    ensures
+        ask_says(q, t, rows, ask, v),
+{
+    let turned = in_order_of(rows, order);
+    assert(turned.len() == rows.len());
+}
+
+/// Of no rows, the count is 0.
+pub(in crate::kql) proof fn lemma_counts_none(q: Asked, t: Tabled, of: Said)
+    requires
+        of.which is Rows,
+        of.value is None,
+        of.test is None,
+    ensures
+        ask_says(q, t, Seq::empty(), of, Value::Int(0)),
+{
+    let none = Seq::<Record>::empty();
+    let order = Seq::<int>::empty();
+    assert(places(0) =~= order);
+    assert(is_order(order, 0));
+    assert(in_order_of(none, order) =~= none);
+    assert(kept_rows(0, told_ps(q, t, of, none)).len() == 0);
+}
+
+/// What may be said of what an aggregate asks is what KQL may give of it.
+pub(in crate::kql) proof fn lemma_asked_gives(
+    q: Asked,
+    t: Tabled,
+    e: Expr,
+    rows: Seq<Record>,
+    v: Value,
+)
+    requires
+        said(e) is Some,
+        ask_says(q, t, rows, said(e)->0, v),
+    ensures
+        in_some_order(q, t, rows, e)(Ok(v)),
+{
+    let ask = said(e)->0;
+    let order = choose|order: Seq<int>| #[trigger]
+        is_order(order, rows.len()) && (any_order(t) || order == places(rows.len())) && {
+            let turned = in_order_of(rows, order);
+            &&& forall|i: int|
+                0 <= i < turned.len() ==> has_its_own(q, t, ask, #[trigger] turned[i])
+            &&& gives_of(
+                q,
+                ask.which,
+                reads_ty(q, t, ask),
+                kept_rows(turned.len(), told_ps(q, t, ask, turned)).len(),
+                present_at(
+                    xs_of(q, t, ask, turned),
+                    kept_rows(turned.len(), told_ps(q, t, ask, turned)),
+                ),
+                ask.most,
+                v,
+            )
+        };
+    lemma_aggregate_gives(q, t, e, in_order_of(rows, order), v);
+}
+
+/// What a percentile gives is the percentile of what it reads.
+pub(in crate::kql) proof fn lemma_gives_percentiles(q: Asked)
+    ensures
+        super::super::around::percentiles::gives_percentiles(q),
+{
 }
 
 } // verus!

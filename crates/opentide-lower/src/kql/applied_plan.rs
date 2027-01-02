@@ -1448,6 +1448,7 @@ proof fn check_a_member_values(q: Asked, t: Tabled, x: Expand, e: Expr, a: Text,
 /// Such a value is covered on any row.
 proof fn check_a_member_of_an_element(q: Asked, e: Expr, a: Text)
     requires
+        q.group is None,
         is_a_member_of_an_element(e, a),
         found(q.columns, a) == Some(Type::Dyn) && doubled(a) == a,
     ensures
@@ -1505,6 +1506,7 @@ proof fn check_an_element_of_one(q: Asked, of: Expr, list: Expr, i: Expr)
 #[verifier::spinoff_prover]
 proof fn check_a_dynamic_name(q: Asked, list: Expr, a: Text)
     requires
+        q.group is None,
         list.says matches Says::Name(n) && n.text@ == a && n.stands is Nothing,
         found(q.columns, a) == Some(Type::Dyn) && doubled(a) == a,
     ensures
@@ -1904,6 +1906,7 @@ proof fn lemma_element_comes(a: Comes, at: Comes, n: int)
 #[verifier::spinoff_prover]
 proof fn check_a_member_stays_on(q: Asked, e: Expr, a: Text, f: Fate<Value>)
     requires
+        q.group is None,
         is_a_member_of_an_element(e, a),
         found(q.columns, a) == Some(Type::Dyn) && doubled(a) == a,
         value(q, e)(f),

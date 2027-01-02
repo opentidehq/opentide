@@ -4,6 +4,8 @@
 //! Only ghost code: a normal build has none of it.
 //!
 //! Verus: proved in #6100
+use crate::kql::grouped::what_asks;
+use crate::kql::grouped::{lemma_calls_asked, saids_of};
 use opentide_semantics::demand::read_from;
 use opentide_semantics::env::{Scope, Stop, Table as Tuples, Tuple, as_map};
 use opentide_semantics::keys::{Group, as_keys, those};
@@ -196,7 +198,7 @@ pub(super) proof fn lemma_beside_typed(
         forall|n: int|
             0 <= n < walked.calls.len() ==> made_ty(#[trigger] walked.calls[n]) == read_type(
                 on_row(q, t, Seq::empty()),
-                item_value(others_of(aggregates_of(s))[n]),
+                what_asks(item_value(others_of(aggregates_of(s))[n])),
             ),
 {
     let (keys, aggs) = (keys_of(s), aggregates_of(s));
@@ -217,12 +219,13 @@ pub(super) proof fn lemma_beside_typed(
     };
     lemma_keys_mean(k, walked.row0, walked.mid, walked.row1, e, walked.made, q, t, row, w, here);
     crate::kql::staged::lemma_reads_on(k, walked.mid, walked.row0, walked.rowb, q, t);
+    lemma_calls_asked(on_row(q, t, row), on_row(q, t, Seq::empty()), values_in(others));
     lemma_calls_mean(
         walked.mid,
         walked.rowb,
         after,
         walked.row2,
-        others,
+        saids_of(values_in(others)),
         walked.calls,
         q,
         t,
@@ -233,14 +236,20 @@ pub(super) proof fn lemma_beside_typed(
     assert(had_room(k, walked.mid));
     crate::kql::frame::lemma_fewer_plans(walked.mid.s.named(), after.s.named(), w);
     assert forall|n: int| 0 <= n < walked.calls.len() implies made_ty(#[trigger] walked.calls[n])
-        == read_type(shape, item_value(others[n])) by {
+        == read_type(shape, what_asks(item_value(others[n]))) by {
         let x = item_value(others[n]);
         assert(values_in(others)[n] == x);
-        assert(is_whole(walked.calls[n], values_in(others)[n]));
-        assert(means_call(walked.calls[n], on_row(q, t, row), w, here, values_in(others)[n]));
+        assert(is_whole(walked.calls[n], what_asks(values_in(others)[n])));
+        assert(means_call(
+            walked.calls[n],
+            on_row(q, t, row),
+            w,
+            here,
+            what_asks(values_in(others)[n]),
+        ));
         assert(covers_call(on_row(q, t, row), shape, values_in(others)[n]));
         if let Some(y) = read_of(x) {
-            assert(covers_read(on_row(q, t, row), shape, said(x)->0.which, y));
+            assert(covers_read(on_row(q, t, row), shape, what_asks(x).which, y));
             assert(crate::kql::frame::means_term(
                 walked.calls[n].value->0,
                 on_row(q, t, row),
@@ -969,7 +978,7 @@ proof fn lemma_beside_keep_at(
         covers_beside(q, t, keys_of(s), aggregates_of(s)),
         is_walked_beside(k, from, after, to, keys_of(s), aggregates_of(s), walked),
         at_work(k, from, q, t),
-        all_suit(walked.calls, others_of(aggregates_of(s))),
+        all_suit(walked.calls, saids_of(values_in(others_of(aggregates_of(s))))),
         had_room(k, after),
         gives(from.plan.formal(), after.s.named(), q, t),
         is_window_of(
@@ -1163,7 +1172,7 @@ pub(super) proof fn lemma_beside_kept(
         covers_beside(q, t, keys_of(s), aggregates_of(s)),
         is_walked_beside(k, from, after, to, keys_of(s), aggregates_of(s), walked),
         at_work(k, from, q, t),
-        all_suit(walked.calls, others_of(aggregates_of(s))),
+        all_suit(walked.calls, saids_of(values_in(others_of(aggregates_of(s))))),
         had_room(k, after),
         gives(from.plan.formal(), after.s.named(), q, t),
         known(to.columns@) == after_stage(q, t, s).columns,

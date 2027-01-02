@@ -713,7 +713,7 @@ pub proof fn lemma_over_in_order(r: Record, set: Record)
 }
 
 /// Two records in order with one map are one, last column first.
-proof fn lemma_one_map(a: Record, b: Record)
+pub proof fn lemma_one_map(a: Record, b: Record)
     requires
         in_order(a),
         in_order(b),

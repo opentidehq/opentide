@@ -179,7 +179,7 @@ pub(in crate::kql) fn most_of(name: &str) -> u32 {
         r is Some == argument_at(*call, at as int) is Some,
         r matches Some(e) ==> argument_at(*call, at as int) == Some(*e),
 )]
-fn argument(call: &Call, at: usize) -> Option<&Expr> {
+pub(super) fn argument(call: &Call, at: usize) -> Option<&Expr> {
     if at >= call.args.len() {
         return None;
     }
@@ -230,7 +230,7 @@ fn limit(call: &Call, at: usize) -> Option<u32> {
         r is Some == percent_at(*call, at as int) is Some,
         r matches Some(p) ==> Some(percent_value(*p)) == percent_at(*call, at as int),
 )]
-fn percent(call: &Call, at: usize) -> Option<&Constant> {
+pub(super) fn percent(call: &Call, at: usize) -> Option<&Constant> {
     let of = argument(call, at)?;
     let Says::Literal(literal) = &of.says else {
         return None;

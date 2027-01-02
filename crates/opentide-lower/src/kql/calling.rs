@@ -1028,6 +1028,7 @@ impl Kql<'_> {
     )]
     fn value_argument(&mut self, of: &Expr, to: Option<Type>, row: &Row<'_>) -> Held {
         let mut from = Row {
+            stands: row.stands,
             columns: row.columns,
             open: row.open,
             side: row.side,

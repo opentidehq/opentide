@@ -321,9 +321,9 @@ proof fn lemma_best_of(
         c.name@ != "percentiles"@,
         values_at(q, e, 0, xs),
         stop_of(xs) is None,
-        0 <= pos < q.group->0.len(),
-        xs.len() == q.group->0.len(),
-        picked_row(q, t, e, q.group->0[pos], gets_of(t, keys, c, c.args@.len()), ys, f),
+        0 <= pos < q.group->0.of.len(),
+        xs.len() == q.group->0.of.len(),
+        picked_row(q, t, e, q.group->0.of[pos], gets_of(t, keys, c, c.args@.len()), ys, f),
         ys.len() > 0,
         ys[0] == xs[pos],
         xs[pos]->Ok_0 is Missing ==> forall|k: int|
@@ -337,7 +337,7 @@ proof fn lemma_best_of(
     ensures
         several_of(q, t, keys, e, xs, f),
 {
-    let n = q.group->0.len();
+    let n = q.group->0.of.len();
     let all = Seq::new(n, |i: int| i);
     let keep = |i: int| !(xs[i]->Ok_0 is Missing);
     let counted = all.filter(keep);
@@ -369,7 +369,7 @@ proof fn lemma_best_of(
         }
         lemma_kept_same(all, test, keep);
     }
-    assert(at_a_row(q.group->0, pos, ys));
+    assert(at_a_row(q.group->0.of, pos, ys));
 }
 
 /// What the aggregate takes after `x` is the cell of the picked row in that column.
