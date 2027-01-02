@@ -22,9 +22,9 @@
 //! false is not proved.
 //!
 //! [`answers`] says of a command what the lowering makes of it (`steps::led`).
-//! [`lemma_answers_meant`] says the same theorem of `stages` alone, of a query without a `FORK`
-//! and a `SET`: the rows are those that [`query`](super::stages::query) gives, up to what
-//! `meant_proof::came_so` gives up of each command.
+//! [`lemma_answers_meant`] says the same theorem of `stages` alone, and [`lemma_forked_meant`]
+//! of a query with a `FORK`: the rows are those that [`query`](super::stages::query) gives, up
+//! to what `meant_proof::came_so` gives up of each command.
 //!
 //! Of a query with one `FORK` the theorem is [`answers_forked`]: the walk before it, the
 //! `FORK` of what that gives, and a walk behind it, with the same cut. What it shows is tried
@@ -32,10 +32,12 @@
 //! the parts are, only rows of the source that one of the two keeps, each with the name of
 //! its branch. It does not show that every such row is given, nor how often.
 //!
-//! What is not in it is what [`lower`](super::lower) does after: the columns that the result
-//! shows under the query's own names, the boxes of `SET`, the bound of `integer` numbers and
-//! [`Session::finish_boxing`](crate::session::Session::finish_boxing), which is proved of
-//! itself.
+//! What [`lower`](super::lower) does after is in `result`: the columns under the query's own
+//! names, each `SET` asked of the engine around the commands, and the module.
+//! [`lemma_query_meant`], and [`lemma_forked_query_meant`] of a query with a `FORK`, start from
+//! nothing but what `lower` says of the module it made
+//! ([`says_query`](super::result::says_query)), and end at the rows of its `main`. Of a query
+//! with a `SET`, and of a module that is not as it was drafted, they say nothing.
 
 use opentide_esql::reading::Query;
 #[cfg(verus_keep_ghost)]
@@ -1260,6 +1262,230 @@ pub(super) proof fn lemma_forked_meant(
             done(last) && last.cols == cols && last.series == false && stands_for(last, got);
     }
     rows
+}
+
+/// What a plan of a query has to give in a run: some table, whose rows are, in every order that
+/// the columns of its last `SORT` allow (and some order is allowed), what the query gives.
+pub(super) open spec fn gives_query(
+    got: Result<Table, opentide_semantics::env::Stop>,
+    turns: Turns,
+    cols: Columns,
+    series: bool,
+    t: Told,
+    of: Query,
+    context: Context,
+) -> bool {
+    got matches Ok(rows) && {
+        &&& exists|found: Seq<int>| #[trigger] allowed(turns, rows, found)
+        &&& forall|found: Seq<int>| #[trigger]
+            allowed(turns, rows, found) ==> named_so(
+                t,
+                of,
+                context,
+                Flow { cols: own_named(cols), rows: in_turn(rows, found), series },
+            )
+    }
+}
+
+/// Whether `t` says of the order of a `TS` what the query does.
+pub(super) open spec fn told_order(t: Told, of: Pipeline) -> bool {
+    &&& t.unordered == !super::stages::orders_in(of, of.steps@.len())
+    &&& t.newest == (t.unordered && super::stages::reads_series(of))
+}
+
+/// **The theorem of a module**: where a module is that of a query as
+/// [`lower`](super::lower) says it is, its `main` gives the rows of the query, in every run that
+/// the premises speak of.
+///
+/// They are, for what was lowered step by step (`been`): `all_ready`, what each command asks of
+/// the plan before it; `is_for`, that `t` is told of this text and that the events are as the
+/// source reads them; and `is_read`, that the run is one of this module. A query with a `SET` is
+/// asked of the engine as a whole, and nothing is said of it here.
+pub(super) proof fn lemma_query_meant(
+    m: means::Module,
+    source: Text,
+    context: Context,
+    of: Query,
+    d: super::result::Drafted<'_>,
+) -> (found: (Seq<Been<'_>>, Turns))
+    requires
+        super::result::says_query(m, source, context, of, d),
+        of.settings@.len() == 0,
+        is_begun(d.first, of.main),
+        is_ordered(of.main),
+    ensures
+        m.plans.contains_key("main"@),
+        forall|t: Told, w: World, at: Scope|
+            #![trigger is_read(How { t, named: d.now.s.named() }, w), table(w, m.plans["main"@], at)]
+            all_ready(t, 1, of.main.steps@, found.0, of.main.steps@.len()) && is_for(
+                t,
+                d.first,
+                source_start(d.first, None, of.main),
+            ) && told_order(t, of.main) && is_read(How { t, named: d.now.s.named() }, w)
+                ==> gives_query(
+                table(w, m.plans["main"@], at),
+                found.1,
+                cols_of(d.now.env),
+                is_serial(source_series(of.main), 1, of.main.steps@, of.main.steps@.len() as int),
+                t,
+                of,
+                context,
+            ),
+{
+    hide(answers);
+    hide(all_ready);
+    hide(is_for);
+    hide(is_begun);
+    hide(is_ordered);
+    hide(names_own);
+    hide(named_so);
+    let cut = last_cut(context, of.is_limited, super::stages::series_stats(of.main.steps@)) as int;
+    let (been, turns) = choose|been: Seq<Been<'_>>, turns: Turns| #[trigger]
+        answers(d.first, of.main, cut, been, turns, d.now, d.rows);
+    lemma_main_said(m, source, context, of, d);
+    let p = m.plans["main"@];
+    assert forall|t: Told, w: World, at: Scope|
+        #![trigger is_read(How { t, named: d.now.s.named() }, w), table(w, m.plans["main"@], at)]
+        all_ready(t, 1, of.main.steps@, been, of.main.steps@.len()) && is_for(
+            t,
+            d.first,
+            source_start(d.first, None, of.main),
+        ) && told_order(t, of.main) && is_read(
+            How { t, named: d.now.s.named() },
+            w,
+        ) implies gives_query(
+        table(w, p, at),
+        turns,
+        cols_of(d.now.env),
+        is_serial(source_series(of.main), 1, of.main.steps@, of.main.steps@.len() as int),
+        t,
+        of,
+        context,
+    ) by {
+        let _ = lemma_answers_meant(
+            d.first,
+            of,
+            context,
+            been,
+            turns,
+            d.now,
+            d.rows,
+            d.named,
+            t,
+            p,
+            w,
+            at,
+        );
+    }
+    (been, turns)
+}
+
+/// The same of a query with one `FORK`, its command `k`: `parts` is what was lowered before it
+/// and in its branches, `been` what was behind it.
+pub(super) proof fn lemma_forked_query_meant(
+    m: means::Module,
+    source: Text,
+    context: Context,
+    of: Query,
+    d: super::result::Drafted<'_>,
+    k: nat,
+) -> (found: (Parts<'_>, Seq<Been<'_>>, Turns))
+    requires
+        super::result::says_query(m, source, context, of, d),
+        of.settings@.len() == 0,
+        is_begun(d.first, of.main),
+        is_ordered(of.main),
+        one_fork(of.main.steps@, k as int),
+    ensures
+        m.plans.contains_key("main"@),
+        forall|t: Told, w: World, at: Scope|
+            #![trigger is_read(How { t, named: d.now.s.named() }, w), table(w, m.plans["main"@], at)]
+            all_ready(t, k + 1, of.main.steps@, found.1, of.main.steps@.len()) && is_for(
+                t,
+                found.0.after,
+                fork_start(d.first, None, of.main, k, found.0),
+            ) && told_order(t, of.main) && is_read(How { t, named: d.now.s.named() }, w)
+                ==> gives_query(
+                table(w, m.plans["main"@], at),
+                found.2,
+                cols_of(d.now.env),
+                false,
+                t,
+                of,
+                context,
+            ),
+{
+    hide(answers_forked);
+    hide(all_ready);
+    hide(is_for);
+    hide(fork_start);
+    hide(is_begun);
+    hide(is_ordered);
+    hide(names_own);
+    hide(named_so);
+    let cut = last_cut(context, of.is_limited, super::stages::series_stats(of.main.steps@)) as int;
+    let (parts, been, turns) = choose|parts: Parts<'_>, been: Seq<Been<'_>>, turns: Turns|
+     #[trigger]
+        answers_forked(d.first, of.main, cut, k, parts, been, turns, d.now, d.rows);
+    lemma_main_said(m, source, context, of, d);
+    let p = m.plans["main"@];
+    assert forall|t: Told, w: World, at: Scope|
+        #![trigger is_read(How { t, named: d.now.s.named() }, w), table(w, m.plans["main"@], at)]
+        all_ready(t, k + 1, of.main.steps@, been, of.main.steps@.len()) && is_for(
+            t,
+            parts.after,
+            fork_start(d.first, None, of.main, k, parts),
+        ) && told_order(t, of.main) && is_read(
+            How { t, named: d.now.s.named() },
+            w,
+        ) implies gives_query(
+        table(w, p, at),
+        turns,
+        cols_of(d.now.env),
+        false,
+        t,
+        of,
+        context,
+    ) by {
+        let _ = lemma_forked_meant(
+            d.first,
+            of,
+            context,
+            k,
+            parts,
+            been,
+            turns,
+            d.now,
+            d.rows,
+            d.named,
+            t,
+            p,
+            w,
+            at,
+        );
+    }
+    (parts, been, turns)
+}
+
+/// The plan `main` of the module of a query without a `SET` is the one under the query's names.
+proof fn lemma_main_said(
+    m: means::Module,
+    source: Text,
+    context: Context,
+    of: Query,
+    d: super::result::Drafted<'_>,
+)
+    requires
+        super::result::says_query(m, source, context, of, d),
+        of.settings@.len() == 0,
+    ensures
+        m.plans.contains_key("main"@),
+        says_plan(d.named, m.plans["main"@]),
+{
+    let plans = d.now.s.named().push(("main"@, d.node));
+    assert(plans.last() == ("main"@, d.node));
+    assert(opentide_semantics::canonical::member(plans, "main"@) == Some(d.node));
+    assert(m.plans.dom().contains("main"@));
 }
 
 /// Where the walk behind a `FORK` starts, and the last cut that the lowering knows of there.

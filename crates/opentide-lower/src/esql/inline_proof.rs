@@ -5,7 +5,7 @@
 //!
 //! Only ghost code: a normal build has none of it.
 //!
-//! Verus: pending #5242
+//! Verus: proved in #5242
 use opentide_esql::reading::{Call, Expr, Field, Stats};
 use opentide_semantics::env::{Env, Scope, Site, Table, Tuple, is_order, taken};
 use opentide_semantics::function::present;

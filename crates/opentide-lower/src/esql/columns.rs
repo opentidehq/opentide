@@ -1,6 +1,6 @@
 //! `KEEP`, `DROP` and `RENAME`.
 //!
-//! Verus: pending #5242
+//! Verus: proved in #5242
 //!
 //! `DROP` is proved in the frame of `staged` against
 //! `stages::project_command`: see `columns_proof`.

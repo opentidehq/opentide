@@ -1,7 +1,7 @@
 //! Comparisons: which of two comes first, and whether a value is one of some
 //! others, each read as the types of both say.
 //!
-//! Verus: pending #5242
+//! Verus: proved in #5242
 
 use std::net::Ipv4Addr;
 

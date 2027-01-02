@@ -1,6 +1,6 @@
 //! `MV_EXPAND`.
 //!
-//! Verus: pending #5242
+//! Verus: proved in #5242
 //!
 //! It is proved in the frame of `staged` against `stages::expand_command`: see
 //! `expanded_proof`.

@@ -974,7 +974,16 @@ impl Lower<'_> {
             assert(widened(self.text@, *of, all.0));
             assert(split_so(self.text@, all.0, all.1, all.2@, places));
         }
-        Some(all)
+        let r = Some(all);
+        proof! {
+            let one = r->Some_0;
+            assert(one == all);
+            assert(widened(self.text@, *of, one.0));
+            assert(split_so(self.text@, one.0, one.1, one.2@, places));
+            assert(exists|places: Seq<int>| #[trigger]
+                split_so(self.text@, one.0, one.1, one.2@, places));
+        }
+        r
     }
 
     /// The names of the columns after the first `n`, to drop them.

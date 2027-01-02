@@ -4,7 +4,7 @@
 //! It reads [`opentide_esql::reading`], plain data. The query's text gives the names of
 //! boxes and of unnamed columns, and says whether two parts are written the same.
 //!
-//! Verus: pending #5242
+//! Verus: proved in #5242
 
 mod among;
 #[cfg(verus_keep_ghost)]

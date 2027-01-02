@@ -261,7 +261,7 @@ pub(super) open spec fn knows_ignored(l: Lower<'_>) -> bool {
 /// - `CHANGE_POINT`: `stages` sorts the rows by the key and cuts them at 1,000, as the
 ///   documentation says; the lowering keeps them all in their order. Elasticsearch runs it
 ///   with a platinum licence alone, so it is not measured.
-/// - `DEDUP`: Elasticsearch 9.5.6 does not read it.
+/// - `DEDUP` where the index may have columns that the query does not know: the engine is asked.
 /// - A command that is not read: `command_open` has no contract.
 /// - `INLINE STATS` of which a key may be a list: what its plan gives is proved
 ///   (`stats_named::inline`), but by premises on the run that no whole query says yet, so

@@ -1,6 +1,6 @@
 //! `SORT`, `LIMIT`, and the limit that ends every query.
 //!
-//! Verus: pending #5242
+//! Verus: proved in #5242
 
 use opentide_core::ByteSpan;
 use opentide_esql::reading::{Does, Expr, Key, Pipeline, Query, Says, Step};

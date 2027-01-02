@@ -12,8 +12,9 @@
 //! [`lemma_led_step`] proves each command, [`lemma_started`] the source, [`lemma_run`] the
 //! commands one after another, by induction over them, and [`lemma_cut_last`] the end. The
 //! theorem is `whole::lemma_answers_meant`: a mistake in `led`, or in the cut at the end of a
-//! query, is noticed there. Of a query with a `FORK`
-//! ([`answers_forked`](super::whole::answers_forked)) this is pending in #5242.
+//! query, is noticed there. Of a query with one `FORK` it is `whole::lemma_forked_meant`, where
+//! the walks before the `FORK`, in each branch and behind it are runs of their own
+//! ([`forked_so`]).
 //!
 //! The loosening stands between any two commands, so this does not say that one run of `stages`
 //! gives the rows: each command is that of `stages`, of rows that look like those that the one

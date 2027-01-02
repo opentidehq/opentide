@@ -418,6 +418,30 @@ proof fn lemma_steady(
     }
 }
 
+/// What [`is_worth`] says of the value and the type.
+proof fn lemma_worth_read(
+    t: Told,
+    cols: Columns,
+    by: Seq<Field>,
+    key_row: Record,
+    said: spec_fn(Expr) -> Value,
+    e: Expr,
+    to: Expr,
+    r: Asked,
+)
+    requires
+        is_worth(t, cols, by, key_row, said, e, to, r),
+    ensures
+        over_value(t, cols, key_row, by, said, e) == value(r, to),
+        over_type(cols, e) == type_of(r.cols, to),
+{
+    hide(over_value);
+    hide(value);
+    hide(over_type);
+    hide(type_of);
+    reveal(is_worth);
+}
+
 /// The values and the types of the arguments of a call.
 #[verifier::spinoff_prover]
 proof fn lemma_call_args(
@@ -464,7 +488,7 @@ proof fn lemma_call_args(
         let d = call_of(to);
         let last = n - 1;
         assert(is_worth(t, cols, by, key_row, said, c.args@[last], d.args@[last], r));
-        reveal(is_worth);
+        lemma_worth_read(t, cols, by, key_row, said, c.args@[last], d.args@[last], r);
         assert(meaning::value_at(r, to, last) == value(r, d.args@[last]));
         assert(meaning::type_at(r.cols, to, last) == type_of(r.cols, d.args@[last]));
     }

@@ -112,7 +112,8 @@ pub open(super) spec fn starts_query(
 
 /// Whether a module is that of a query: its plan is that of the commands, as
 /// [`whole_says`](super::whole::whole_says) has it, under the query's own names, with each `SET`
-/// asked of the engine. What its rows are is [`lemma_query_meant`](super::whole::lemma_query_meant).
+/// asked of the engine. What its rows are is
+/// [`lemma_query_meant`](super::whole::lemma_query_meant).
 pub open(super) spec fn says_query(
     m: means::Module,
     source: Text,

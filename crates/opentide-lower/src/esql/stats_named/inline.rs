@@ -5,7 +5,7 @@
 //! are among its own. Where no key is a list, a row is in one group, and `Lower::inline_window`
 //! (`stats`) writes a window instead: what it owes is in `esql::inline_proof`.
 //!
-//! Verus: pending #5242
+//! Verus: proved in #5242
 #[cfg(verus_keep_ghost)]
 mod composed;
 #[cfg(verus_keep_ghost)]
