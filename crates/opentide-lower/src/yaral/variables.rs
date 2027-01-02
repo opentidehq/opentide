@@ -248,6 +248,12 @@ impl Lowering<'_, '_> {
             *final(self) == (Lowering { placeholders: final(self).placeholders, ..*old(self) }),
             same_marks(old(self).placeholders.entries(), final(self).placeholders.entries()),
             same_zeros(old(self).placeholders.entries(), final(self).placeholders.entries()),
+            btree_set_inv(&old(self).optional) ==> each_there_first(
+                old(self).placeholders.entries(),
+                final(self).placeholders.entries(),
+                old(self).optional@,
+                old(self).placeholders.entries().len() as int,
+            ),
     )]
     fn there_first(&mut self) {
         let many = self.placeholders.all().len();
@@ -259,6 +265,16 @@ impl Lowering<'_, '_> {
                 *self == (Lowering { placeholders: self.placeholders, ..*old(self) }),
                 same_marks(old(self).placeholders.entries(), self.placeholders.entries()),
                 same_zeros(old(self).placeholders.entries(), self.placeholders.entries()),
+                forall|k: int|
+                    n <= k < many ==> #[trigger] self.placeholders.entries()[k] == old(
+                        self,
+                    ).placeholders.entries()[k],
+                btree_set_inv(&old(self).optional) ==> each_there_first(
+                    old(self).placeholders.entries(),
+                    self.placeholders.entries(),
+                    old(self).optional@,
+                    n as int,
+                ),
             decreases many - n,
         ))]
         while n < many {
@@ -735,12 +751,16 @@ impl Lowering<'_, '_> {
     #[verus_spec(r =>
         ensures
             names@.len() == 0 ==> !r,
+            r == exists|k: int|
+                0 <= k < names@.len() && self.placeholders.at((#[trigger] names@[k])@) is Some,
     )]
     fn knows_some(&self, names: &[String]) -> bool {
         let mut n = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 n <= names@.len(),
+                forall|k: int|
+                    0 <= k < n ==> self.placeholders.at((#[trigger] names@[k])@) is None,
             decreases names@.len() - n,
         ))]
         while n < names.len() {
@@ -1816,24 +1836,75 @@ fn open_again(open: &mut [bool], readers: Option<&Vec<usize>>) {
     }
 }
 
+verus! {
+
+/// The inputs that `optional` does not have, and then those that it has.
+pub(super) open spec fn there_first_of(inputs: Seq<usize>, optional: Set<usize>) -> Seq<usize> {
+    inputs.filter(|i: usize| !optional.contains(i)) + inputs.filter(|i: usize| optional.contains(i))
+}
+
+/// Each of the first `n` variables keeps its name, and its inputs are in the
+/// order that `there_first_of` gives.
+pub(super) open spec fn each_there_first(
+    before: Seq<(String, Placeholder)>,
+    after: Seq<(String, Placeholder)>,
+    optional: Set<usize>,
+    n: int,
+) -> bool {
+    &&& after.len() == before.len()
+    &&& forall|k: int|
+        0 <= k < n ==> {
+            &&& (#[trigger] after[k]).0 == before[k].0
+            &&& after[k].1.inputs@ == there_first_of(before[k].1.inputs@, optional)
+        }
+}
+
+} // verus!
+
 /// The inputs that have to have an event, and then the others, each in their order.
 #[verus_spec(r =>
     ensures
         forall|i: usize| r@.contains(i) == inputs@.contains(i),
+        btree_set_inv(optional) ==> r@ == there_first_of(inputs@, optional@),
 )]
 fn there_first(inputs: &[usize], optional: &BTreeSet<usize>) -> Vec<usize> {
+    proof! {
+        broadcast use vstd::std_specs::btree::group_btree_axioms, vstd::laws_cmp::group_laws_cmp;
+        assert(vstd::laws_cmp::obeys_cmp_concrete_eq::<usize>()) by {
+            reveal(vstd::laws_cmp::obeys_cmp_ord);
+        }
+    }
     let mut there: Vec<usize> = Vec::new();
     let mut absent: Vec<usize> = Vec::new();
     let mut n = 0;
+    proof_decl! {
+        let ghost here = |i: usize| !optional@.contains(i);
+        let ghost gone = |i: usize| optional@.contains(i);
+    }
+    proof! {
+        reveal(Seq::filter);
+        assert(inputs@.take(0) =~= Seq::<usize>::empty());
+    }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             n <= inputs@.len(),
             forall|k: int| 0 <= k < n ==> there@.contains(#[trigger] inputs@[k]) || absent@.contains(inputs@[k]),
             forall|k: int| 0 <= k < there@.len() ==> inputs@.contains(#[trigger] there@[k]),
             forall|k: int| 0 <= k < absent@.len() ==> inputs@.contains(#[trigger] absent@[k]),
+            vstd::laws_cmp::obeys_cmp_concrete_eq::<usize>(),
+            here == (|i: usize| !optional@.contains(i)),
+            gone == (|i: usize| optional@.contains(i)),
+            btree_set_inv(optional) ==> there@ == inputs@.take(n as int).filter(here),
+            btree_set_inv(optional) ==> absent@ == inputs@.take(n as int).filter(gone),
         decreases inputs@.len() - n,
     ))]
     while n < inputs.len() {
+        proof! {
+            broadcast use vstd::std_specs::btree::group_btree_axioms, vstd::laws_cmp::group_laws_cmp;
+            reveal_with_fuel(Seq::filter, 2);
+            assert(inputs@.take(n + 1).drop_last() =~= inputs@.take(n as int));
+            assert(inputs@.take(n + 1).last() == inputs@[n as int]);
+        }
         let input = inputs[n];
         proof_decl! { let ghost (a, b) = (there@, absent@); }
         if optional.contains(&input) {
@@ -1861,6 +1932,7 @@ fn there_first(inputs: &[usize], optional: &BTreeSet<usize>) -> Vec<usize> {
     proof_decl! { let ghost (a, b) = (there@, absent@); }
     there.append(&mut absent);
     proof! {
+        assert(inputs@.take(n as int) =~= inputs@);
         assert(there@ =~= a + b);
         assert forall|i: usize| there@.contains(i) == inputs@.contains(i) by {
             if a.contains(i) {
@@ -1964,7 +2036,7 @@ fn is_in(all: &[usize], input: usize) -> bool {
     requires
         btree_set_inv(set),
     ensures
-        r ==> exists|i: usize| #[trigger] all@.contains(i) && set@.contains(i),
+        r == exists|i: usize| #[trigger] all@.contains(i) && set@.contains(i),
 )]
 fn some_in(all: &[usize], set: &BTreeSet<usize>) -> bool {
     proof! {
@@ -1979,6 +2051,7 @@ fn some_in(all: &[usize], set: &BTreeSet<usize>) -> bool {
             n <= all@.len(),
             btree_set_inv(set),
             vstd::laws_cmp::obeys_cmp_concrete_eq::<usize>(),
+            forall|k: int| 0 <= k < n ==> !set@.contains(#[trigger] all@[k]),
         decreases all@.len() - n,
     ))]
     while n < all.len() {
@@ -1988,6 +2061,12 @@ fn some_in(all: &[usize], set: &BTreeSet<usize>) -> bool {
             return true;
         }
         n += 1;
+    }
+    proof! {
+        assert forall|i: usize| #[trigger] all@.contains(i) implies !set@.contains(i) by {
+            let k = choose|k: int| 0 <= k < all@.len() && all@[k] == i;
+            assert(!set@.contains(all@[k]));
+        }
     }
     false
 }
