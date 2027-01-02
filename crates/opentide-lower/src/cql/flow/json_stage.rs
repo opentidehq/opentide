@@ -31,7 +31,7 @@ use super::super::meaning::{Asked, Layout, field};
 use super::super::stages::named::on_named;
 #[cfg(verus_keep_ghost)]
 use super::super::stages::parsed::{
-    each_zero_or_one, json_event, json_gives, json_leaves, nameless, under,
+    each_zero_or_one, json_event, json_gives, json_leaves, nameless, said_number, under,
 };
 #[cfg(verus_keep_ghost)]
 use super::super::stages::rows::Nulls;
@@ -42,7 +42,7 @@ use super::chain::{closed, lemma_behind_closed};
 #[cfg(verus_keep_ghost)]
 use super::drops::lemma_weaker;
 #[cfg(verus_keep_ghost)]
-use super::json_prefixed::lemma_json_outside;
+use super::json_prefixed::{lemma_json_outside, lemma_made_open};
 #[cfg(verus_keep_ghost)]
 use super::json_written::{lemma_read_written, written_of};
 #[cfg(verus_keep_ghost)]
@@ -91,8 +91,9 @@ pub open spec fn unchanged() -> spec_fn(Ground, Event, Event) -> bool {
 pub open spec fn of_the_query(s: Shape) -> bool {
     forall|g: Ground, row: Record, new: Record|
         #![trigger (s.also)(g, row), (s.also)(g, new)]
-        (s.also)(g, row) && (forall|c: Text| !own(c) ==> value_at(new, c) == value_at(row, c)) ==> (
-        s.also)(g, new)
+        (s.also)(g, row) && (forall|c: Text|
+            #![trigger own(c)]
+            !own(c) ==> value_at(new, c) == value_at(row, c)) ==> (s.also)(g, new)
 }
 
 /// What the module's column holds, from the environment and the field that is read.
@@ -144,7 +145,10 @@ proof fn lemma_own_row(g: Ground, s: Shape, row: Record, new: Record)
     }
     assert((s.also)(g, new)) by {
         assert((s.also)(g, row));
-        assert forall|c: Text| !own(c) implies value_at(new, c) == value_at(row, c) by {
+        assert forall|c: Text| #![trigger own(c)] !own(c) implies value_at(new, c) == value_at(
+            row,
+            c,
+        ) by {
             assert(c != object());
         }
     }
@@ -277,18 +281,21 @@ pub(in crate::cql) proof fn lemma_object_put(
     lemma_mapped(j, input, of, None, none, names, s, t, may, values, does);
 }
 
-/// A `map` that takes the module's column away keeps the events, and their order.
-pub(in crate::cql) proof fn lemma_object_gone(
+/// The same of any flow whose rows fit `s`: the module's column is gone, and nothing else.
+pub(in crate::cql) proof fn lemma_own_gone(
     j: formal::Json,
     input: formal::Json,
     names: Names,
+    t: Shape,
     s: Shape,
     may: May,
-    from: Text,
-    vee: Held,
 )
     requires
-        flows(input, names, marked(s, from, vee), may),
+        flows(input, names, t, may),
+        t.query == s.query,
+        t.cols == s.cols,
+        t.by == s.by,
+        forall|g: Ground, row: Record| #[trigger] fit(g, t, row) ==> fit(g, s, row),
         s.by == by_keys(Seq::empty(), false),
         of_the_query(s),
         forall|p: means::Plan| #[trigger]
@@ -302,7 +309,6 @@ pub(in crate::cql) proof fn lemma_object_gone(
     ensures
         flows(j, names, s, behind(may, each_by(unchanged()))),
 {
-    let t = marked(s, from, vee);
     let of = Seq::<(String, Term)>::empty();
     let drop = seq![object()];
     let values: spec_fn(Asked) -> Seq<Value> = |q: Asked| Seq::<Value>::empty();
@@ -346,6 +352,7 @@ pub(in crate::cql) proof fn lemma_object_gone(
                     }
                 }
             }
+            assert(fit(g, t, row));
             assert(fit(g, s, row));
             lemma_own_row(g, s, row, new);
             let x = event_of(g, s.query, s.cols, row);
@@ -375,6 +382,34 @@ pub(in crate::cql) proof fn lemma_object_gone(
         }
     }
     lemma_mapped(j, input, of, None, drop, names, t, s, may, values, does);
+}
+
+/// A `map` that takes the module's column away keeps the events, and their order.
+pub(in crate::cql) proof fn lemma_object_gone(
+    j: formal::Json,
+    input: formal::Json,
+    names: Names,
+    s: Shape,
+    may: May,
+    from: Text,
+    vee: Held,
+)
+    requires
+        flows(input, names, marked(s, from, vee), may),
+        s.by == by_keys(Seq::empty(), false),
+        of_the_query(s),
+        forall|p: means::Plan| #[trigger]
+            says_plan(j, p) ==> says_map(
+                p,
+                input,
+                Seq::<(String, Term)>::empty(),
+                None,
+                seq![object()],
+            ),
+    ensures
+        flows(j, names, s, behind(may, each_by(unchanged()))),
+{
+    lemma_own_gone(j, input, names, marked(s, from, vee), s, may);
 }
 
 /// A value whose text reads as an object or an array that `parseJson()` takes.
@@ -411,7 +446,7 @@ proof fn lemma_event_allowed(
     let gives = json_gives(from, prefix, nulls, exclude_empty, false);
     let v = x(from);
     let s = text_of(v);
-    lemma_read_written(s);
+    lemma_read_written(s, g.env);
     if !there(v) {
         assert(gives(g, x, Some(x)));
         assert(gives(g, x, None));
@@ -419,9 +454,25 @@ proof fn lemma_event_allowed(
         match read_json(s) {
             Some(j) => if parses(j) && (j is Object || j is List) && !nameless(j) {
                 let leaves = json_leaves(j, Seq::empty());
-                let written = |leaf: Json| written_of(leaf);
-                let values = Seq::new(leaves.len(), |m: int| written(leaves[m].1));
+                let written = |one: (Text, Json)|
+                    written_of(one.1, g.env, said_number(g.env, v, prefix, prefix + one.0));
+                let values = Seq::new(leaves.len(), |m: int| written(leaves[m]));
                 let y = json_event(x, leaves, values, prefix, nulls, exclude_empty, false);
+                lemma_made_open(x, j, values, prefix, nulls, exclude_empty, false);
+                assert(super::super::stages::parsed::leaves_written(
+                    g.env,
+                    y,
+                    x,
+                    v,
+                    j,
+                    values,
+                    prefix,
+                    nulls,
+                    exclude_empty,
+                    false,
+                ));
+                assert(Some(y)->Some_0 == y);
+                assert(read_json(text_of(x(from)))->Some_0 == j);
                 assert(gives(g, x, Some(y)));
                 assert forall|name: Text| name.len() > 0 && #[trigger] named(name) implies y(name)
                     == x(name) by {
