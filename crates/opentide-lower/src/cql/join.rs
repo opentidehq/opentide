@@ -9,6 +9,7 @@ use crate::form::{
 };
 use crate::words::{Dir, JoinKind, MissingKey, Place};
 
+use super::named_tables::Named;
 use super::names::Names;
 use super::stats::Folds;
 use super::{Columns, Event, Flow, Lowerer, wide};
@@ -34,6 +35,10 @@ pub(super) struct Table {
     /// `None` for a table of a call that is not lowered.
     pub columns: Option<Vec<String>>,
     pub at: ByteSpan,
+    /// Which text its `defineTable()` is in, as `Lowerer::base` tells them apart.
+    pub base: usize,
+    /// Where the call stands in that text.
+    pub call: ByteSpan,
 }
 
 /// Whether one of these is the name of a column that a module would keep under another
@@ -232,7 +237,8 @@ impl Lowerer<'_> {
 }
 
 impl Lowerer<'_> {
-    /// The rows of a table: one the query defines, or a lookup file.
+    /// The rows of a table: one the query defines, or a lookup file. `None` where no page
+    /// says which table the name is.
     pub(super) fn table_rows(
         &mut self,
         file: &str,
@@ -240,10 +246,16 @@ impl Lowerer<'_> {
         at: ByteSpan,
     ) -> Option<Plan> {
         let name = format!("table::{file}");
-        match self.tables.get_mut(file) {
-            Some(table) => {
+        match self.table_named(file) {
+            Named::Table => {
+                let table = self.tables.get_mut(file)?;
                 let held = table.columns.as_ref()?;
                 if !columns.iter().all(|c| held.contains(c)) {
+                    return None;
+                }
+                // Another table of the name has been read: one that the query or a saved
+                // search defined before.
+                if table.plan.is_some() && self.s.has_plan(&name) {
                     return None;
                 }
                 if let Some(plan) = table.plan.take() {
@@ -251,16 +263,18 @@ impl Lowerer<'_> {
                 }
                 Some(self.at(Plan::named(&name), at))
             }
-            None => Some(self.at(Plan::reference(file, columns), at)),
+            Named::File => Some(self.at(Plan::reference(file, columns), at)),
+            Named::Unclear => None,
         }
     }
 
     /// The columns of a table that a stage takes all of: those of the query's
     /// own table, or those of a file that the query reads.
     pub(super) fn all_columns(&self, file: &str, stage: ByteSpan) -> Option<(Vec<String>, bool)> {
-        match self.tables.get(file) {
-            Some(table) => Some((table.columns.clone()?, true)),
-            None => Some((self.file_columns(self.stage_key(stage))?, false)),
+        match self.table_named(file) {
+            Named::Table => Some((self.tables.get(file)?.columns.clone()?, true)),
+            Named::File => Some((self.file_columns(self.stage_key(stage))?, false)),
+            Named::Unclear => None,
         }
     }
 

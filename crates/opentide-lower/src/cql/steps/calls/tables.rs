@@ -289,6 +289,8 @@ impl Lowerer<'_> {
                 plan: None,
                 columns: None,
                 at: self.s.place(at),
+                base: self.base,
+                call: call.at,
             };
             if let Some(old) = self.tables.insert(name, table) {
                 self.unread(&old);
@@ -430,6 +432,8 @@ impl Lowerer<'_> {
             plan: Some(rows),
             columns: Some(include),
             at: self.s.place(at),
+            base: self.base,
+            call: call.at,
         };
         if let Some(old) = self.tables.insert(name.clone(), table) {
             self.unread(&old);

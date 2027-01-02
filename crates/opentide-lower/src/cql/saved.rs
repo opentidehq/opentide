@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 
 use opentide_core::ByteSpan;
 use opentide_cql::ast;
-use opentide_cql::reading::{self, Step, span, text, unquote};
+use opentide_cql::reading::{self, Stage as Written, Step, span, text, unquote};
 use opentide_cql::{SyntaxKind, SyntaxNode};
 use opentide_parse::ast::AstNode;
 
@@ -360,6 +360,34 @@ impl<'q> Lowerer<'q> {
         })
     }
 
+    /// No lookup file is meant where the name of a table is read that a saved search defines
+    /// whose call is a box.
+    #[verus_spec(
+        ensures
+            final(self).query == old(self).query,
+            final(self).depth == old(self).depth,
+            final(self).plans() == old(self).plans(),
+    )]
+    fn shadow_tables(&mut self, steps: &[Step], at: ByteSpan) {
+        let mut next = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                next <= steps@.len(),
+                self.query == old(self).query,
+                self.depth == old(self).depth,
+                self.plans() == old(self).plans(),
+            decreases steps@.len() - next,
+        ))]
+        while next < steps.len() {
+            if let Written::Call(call) = &steps[next].is {
+                if call.name.as_str() == "defineTable" {
+                    self.shadow_table(call, at);
+                }
+            }
+            next += 1;
+        }
+    }
+
     /// What the context is told a saved search was read.
     // unproved(library): `format!`; it claims nothing
     #[verus_verify(external_body)]
@@ -441,6 +469,7 @@ impl<'q> Lowerer<'q> {
                     }
                     return;
                 }
+                self.shadow_tables(one.steps, at);
                 self.opaque(flow, at, "saved search", Why::Unsupported);
             }
             Err(why) => self.opaque(flow, at, "saved search", why),

@@ -255,9 +255,7 @@ proof fn lemma_part_out(e: Env, why: Unknown, v: Value, start: int, count: int)
     let args = seq![v, Value::Int(start), Value::Int(count)];
     lemma_unit_in(e, why);
     assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger]
-        call(e, f, args, false, inner) == Ok::<Value, Stop>(
-            taken_out(e, why, v, start, count),
-        ) by {
+        call(e, f, args, false, inner) == Ok::<Value, Stop>(taken_out(e, why, v, start, count)) by {
         reveal(call);
         let own = args.map_values(|v: Value| one(v));
         assert(own =~= args);
@@ -288,7 +286,11 @@ proof fn lemma_cut(e: Env, why: Unknown, v: Value, start: int, count: int, trim:
         ({
             let part = taken_out(e, why, v, start, count);
             let is = Value::Str(cut(text_of(v), unit_in(e, why), start, count, trim));
-            is == if trim { bare(part, TextSide::Both) } else { part }
+            is == if trim {
+                bare(part, TextSide::Both)
+            } else {
+                part
+            }
         }),
 {
     let part = between(text_of(v), unit_in(e, why), start, start + count);
@@ -315,15 +317,13 @@ proof fn lemma_column(
 )
     requires
         cases.len() == 1,
-        forall|x: means::Term| #[trigger] says_term(r.formal(), x) ==> says_term(chosen.formal(), x),
-        forall|x: means::Term| #[trigger] says_term(chosen.formal(), x) ==> (
-        x matches means::Term::Choose(ps, None) && crate::made::cases_say(cases, ps)),
-        forall|p: means::Predicate| #[trigger] says(cases[0].0.formal(), p) ==> crate::told::tests(
-            p,
-            size,
-            Op::Gt,
-            seq![bound],
-        ),
+        forall|x: means::Term| #[trigger]
+            says_term(r.formal(), x) ==> says_term(chosen.formal(), x),
+        forall|x: means::Term| #[trigger]
+            says_term(chosen.formal(), x) ==> (x matches means::Term::Choose(ps, None)
+                && crate::made::cases_say(cases, ps)),
+        forall|p: means::Predicate| #[trigger]
+            says(cases[0].0.formal(), p) ==> crate::told::tests(p, size, Op::Gt, seq![bound]),
         worth(w, size, s, n),
         worth(w, bound, s, Value::Int(start)),
         n is Int || n is Missing,
@@ -341,8 +341,17 @@ proof fn lemma_column(
         ),
 {
     let over = n is Int && n->Int_0 > start;
-    let is = if over { v } else { Value::Missing };
-    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(w, x, s, is) by {
+    let is = if over {
+        v
+    } else {
+        Value::Missing
+    };
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(
+        w,
+        x,
+        s,
+        is,
+    ) by {
         assert(says_term(chosen.formal(), x));
         let ps = x->Choose_0;
         assert(says(cases[0].0.formal(), ps[0].0) && says_term(cases[0].1.formal(), ps[0].1));
@@ -353,7 +362,11 @@ proof fn lemma_column(
         }
         assert(tells(w, ps[0].0, s, over));
         let holds = seq![over];
-        let k: int = if over { 0 } else { 1 };
+        let k: int = if over {
+            0
+        } else {
+            1
+        };
         crate::told::algebra::lemma_choose_gives(w, ps, None, s, k, holds, is);
     }
 }
@@ -472,7 +485,15 @@ proof fn lemma_rows(
 }
 
 /// A part of a text is what a field may hold.
-proof fn lemma_part_holds(names: Names, query: Seq<char>, cols: Layout, number: Seq<char>, start: int, width: int, trim: bool)
+proof fn lemma_part_holds(
+    names: Names,
+    query: Seq<char>,
+    cols: Layout,
+    number: Seq<char>,
+    start: int,
+    width: int,
+    trim: bool,
+)
     ensures
         holds_field(names, query, cols, part_says(number, start, width, trim), false),
 {
