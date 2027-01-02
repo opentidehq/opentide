@@ -57,7 +57,6 @@ use vstd::prelude::*;
 
 verus! {
 
-
 /// A column that a row has, and that is a text, is what its term gives.
 pub(in crate::cql) proof fn lemma_each_gives(w: World, x: means::Term, here: Scope, name: Text)
     requires
@@ -189,8 +188,12 @@ pub(in crate::cql) proof fn lemma_sorted_texts_worth(
     }
     assert forall|at: Scope| #[trigger] orders_by(w, said, at, keyed, good) by {
         assert forall|h: Scope, j: int|
-            about(h, at) && good(h.row) && 0 <= j
-                < said.len() implies #[trigger] gives(w, said[j].by, h, keyed(h.row)[j]) by {
+            about(h, at) && good(h.row) && 0 <= j < said.len() implies #[trigger] gives(
+            w,
+            said[j].by,
+            h,
+            keyed(h.row)[j],
+        ) by {
             let v = value_at(h.row, each);
             assert(keyed_at(w, by.0@[0].0, h));
             assert(holds(h.row, each));
@@ -202,9 +205,9 @@ pub(in crate::cql) proof fn lemma_sorted_texts_worth(
     }
     assert(own(each));
     assert forall|row: Record, i: int|
-        0 <= i < items.len() && value_at(row, each) == one(#[trigger] items[i]) implies #[trigger] good(
-        row,
-    ) by {
+        0 <= i < items.len() && value_at(row, each) == one(
+            #[trigger] items[i],
+        ) implies #[trigger] good(row) by {
         reveal_with_fuel(one, 2);
     }
     lemma_sorted_term(w, x, here, given, each, list, items, value, keyed, good);
