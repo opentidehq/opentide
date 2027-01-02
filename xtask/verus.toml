@@ -304,7 +304,8 @@ unverified = [
 # The two longest took 22 and 23 minutes, and are two each: what `esql`'s conditions come to, and SPL's meaning with
 # its ranks and percentiles, have parts of their own (#5237). `esql`'s arithmetic and calls went to its operands.
 # `yaral` took 28 minutes and `kql` 22, half of it before the first module: the rows and groups that a YARA-L rule's
-# matches come to, and what KQL means with its `mv-apply`, have parts of their own (#5237).
+# matches come to, and what KQL means with its `mv-apply`, have parts of their own (#5237). The rest took 23 minutes:
+# what the evaluator does step by step (`told`) left it.
 opentide-lower = [
   ["esql"],
   ["eql"],
@@ -511,6 +512,7 @@ opentide-lower = [
     "kql::captured",
     "kql::meaning",
   ],
+  ["told"],
 ]
 
 # Every function of a shipped crate that decides something is proved, or says
