@@ -33,7 +33,7 @@ use super::meaning::{Asked, Tabled, found, kept_as};
 use super::sourced::lemma_map_read;
 use super::staged::{
     after_stage, after_stages, all_fit, at_work, bare, bare_rows, carries, fits_row, gives,
-    gives_so, kept_of, lemma_sifted_rows, runs, sees, stands, walks_stage,
+    gives_so, kept_of, lemma_sifted_rows, runs, sees, stands, stood, walks_stage,
 };
 use super::starred::{has_texts, is_told, is_told_row, is_word, of_plain};
 use super::tagged::{is_map, lemma_tag_first};
@@ -250,7 +250,7 @@ proof fn lemma_kept_here(
         text_alone(e) == Some(s),
         word_says(q.rows, exact, s, meets),
         sees(q, w),
-        bare(at),
+        stood(t, at),
         p matches means_as::Plan::Filter { input, condition } && gives_so(
             q,
             t,
@@ -567,7 +567,8 @@ pub(in crate::kql) proof fn lemma_searched_stage(
         if stands(k, from, q, t) {
             reveal(gives);
             assert forall|v: World, p: means_as::Plan, at: Scope|
-                says_plan(made.formal(), p) && runs(q, v, k.s.named()) && bare(
+                says_plan(made.formal(), p) && runs(q, v, k.s.named()) && stood(
+                    u,
                     at,
                 ) implies #[trigger] gives_so(q, u, v, p, at) by {
                 lemma_map_read(made.formal(), kept.formal(), set, p);

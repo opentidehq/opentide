@@ -11,7 +11,7 @@
 //! Only ghost code: a normal build has none of it.
 //!
 //! Verus: pending #5243
-use super::staged::{is_typed, looks_typed, typed_as, typed_split};
+use super::staged::{is_typed, looks_typed, stood, typed_as, typed_split};
 use std::collections::BTreeSet;
 
 use opentide_semantics::canonical::{get, member};
@@ -90,7 +90,7 @@ pub(in crate::kql) open spec fn unites(q: Asked, all: Seq<Tabled>) -> bool {
     &&& all.len() > 0
     &&& forall|i: int|
         0 <= i < all.len() ==> (#[trigger] all[i]).stored == Map::<Text, Text>::empty()
-            && all[i].given == q.given && all_declared(all[i])
+            && all[i].given == q.given && all[i].beside is None && all_declared(all[i])
     &&& forall|name: Text| !#[trigger] clashes(columns_in(all), name)
     &&& forall|i: int, m: int|
         0 <= i < all.len() && 0 <= m < all[i].columns.len() ==> !is_typed(
@@ -107,7 +107,7 @@ pub(in crate::kql) open spec fn unites_typed(q: Asked, all: Seq<Tabled>) -> bool
     &&& all.len() > 1
     &&& forall|i: int|
         0 <= i < all.len() ==> (#[trigger] all[i]).stored == Map::<Text, Text>::empty()
-            && all[i].given == q.given && all_declared(all[i])
+            && all[i].given == q.given && all[i].beside is None && all_declared(all[i])
     &&& exists|name: Text| #[trigger] clashes(columns_in(all), name)
     &&& forall|i: int, m: int|
         0 <= i < all.len() && 0 <= m < all[i].columns.len() ==> !is_typed(
@@ -1768,7 +1768,7 @@ proof fn lemma_together(
     if of.len() == 1 {
         assert(gives(of[0].plan.formal(), named, q, all[0]));
         assert forall|w: World, p: means_as::Plan, at: Scope|
-            says_plan(j, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
+            says_plan(j, p) && runs(q, w, named) && stood(u, at) implies #[trigger] gives_so(
             q,
             u,
             w,
@@ -1805,7 +1805,7 @@ proof fn lemma_together(
                 known(r.columns@),
             );
         assert forall|w: World, p: means_as::Plan, at: Scope|
-            says_plan(j, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
+            says_plan(j, p) && runs(q, w, named) && stood(u, at) implies #[trigger] gives_so(
             q,
             u,
             w,
@@ -2345,6 +2345,7 @@ proof fn lemma_typed_leg(
 )
     requires
         0 <= i < all.len(),
+        all[i].beside is None,
         gives(input, named, q, all[i]),
         is_leg(input, columns_in(all), i, part),
         says_plan(part, p),
@@ -2600,7 +2601,7 @@ proof fn lemma_typed_together(
         puts_texts(names, below, known, j) && is_legs(below, of, parts);
     reveal(gives);
     assert forall|w: World, p: means_as::Plan, at: Scope|
-        says_plan(j, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
+        says_plan(j, p) && runs(q, w, named) && stood(u, at) implies #[trigger] gives_so(
         q,
         u,
         w,
@@ -3152,6 +3153,101 @@ pub(in crate::kql) proof fn lemma_union_source(k: Kql, after: Kql, r: Table, of:
     }
 }
 
+/// What a `union` is covered by, each said of its tables.
+#[verifier::spinoff_prover]
+proof fn lemma_covers_union(o: Asked, t: Tabled, u: Union, all: Seq<Tabled>)
+    requires
+        u.legs@.len() == 1,
+        tables_of(o, Some(t), u.legs@, 1) == all,
+        u.inner ==> u.tag is None && shares(all),
+        u.tag is Some ==> names_legs(u.legs@),
+        tag_apart(all, tags_of(true, u)),
+        unites(o, all),
+        covers_source(o, u.legs@[0].of),
+    ensures
+        covers_union(o, Some(t), u),
+{
+    hide(tables_of);
+    hide(shares);
+    hide(names_legs);
+    hide(tag_apart);
+    hide(tags_of);
+    hide(unites);
+    hide(unites_typed);
+}
+
+/// What a table of the workspace has, where it is covered.
+proof fn lemma_workspace_has(o: Asked, name: Text)
+    requires
+        covers_workspace(o, name),
+    ensures
+        ({
+            let one = super::meaning::tables::workspace(o, name);
+            one.stored == Map::<Text, Text>::empty() && one.given == o.given && one.beside is None
+        }),
+{
+}
+
+/// A table and one of the workspace by its name are the two of a `union`.
+#[verifier::spinoff_prover]
+proof fn lemma_of_the_workspace(o: Asked, t: Tabled, u: Union, name: Text)
+    requires
+        u.legs@.len() == 1,
+        u.legs@[0].of.is matches Primary::Named(n) && n.stands is Nothing && n.text@ == name,
+        covers_workspace(o, name),
+        outside(o) == o,
+    ensures
+        tables_of(o, Some(t), u.legs@, 1) == seq![t, super::meaning::tables::workspace(o, name)],
+        covers_source(o, u.legs@[0].of),
+{
+    hide(super::meaning::tables::workspace);
+    hide(covers_workspace);
+    assert(source(o, u.legs@[0].of) == super::meaning::tables::workspace(o, name));
+    assert(tables_of(o, Some(t), u.legs@, 1) =~= seq![
+        t,
+        super::meaning::tables::workspace(o, name),
+    ]);
+}
+
+/// The two tables of [`check_two_tables_are_covered`] are covered as a `union`.
+#[verifier::spinoff_prover]
+proof fn lemma_two_together(o: Asked, t: Tabled, u: Union, name: Text, all: Seq<Tabled>)
+    requires
+        outside(o) == o,
+        !u.inner && u.legs@.len() == 1 && (u.tag matches Some(tag) ==> u.legs@[0].called is Some
+            && tag@.len() > 0 && doubled(tag@) == tag@ && in_none(columns_in(all), tag@)) && (
+        u.legs@[0].of.is matches Primary::Named(n) && n.stands is Nothing && n.text@ == name),
+        covers_workspace(o, name),
+        t.beside is None,
+        t.given == o.given,
+        t.stored == Map::<Text, Text>::empty(),
+        all == seq![t, super::meaning::tables::workspace(o, name)],
+        forall|i: int| 0 <= i < all.len() ==> all_declared(#[trigger] all[i]),
+        forall|c: Text| !#[trigger] clashes(columns_in(all), c),
+        plain_names(union_columns(columns_in(all), false)),
+        forall|i: int, m: int|
+            0 <= i < all.len() && 0 <= m < all[i].columns.len() ==> !is_typed(
+                #[trigger] all[i].columns[m].0,
+            ),
+    ensures
+        covers_union(o, Some(t), u),
+{
+    hide(covers_union);
+    hide(covers_source);
+    hide(covers_workspace);
+    hide(columns_in);
+    hide(union_columns);
+    hide(clashes);
+    hide(source);
+    hide(super::meaning::tables::workspace);
+    lemma_of_the_workspace(o, t, u, name);
+    lemma_workspace_has(o, name);
+    assert(all[0] == t && all[1] == super::meaning::tables::workspace(o, name));
+    assert(unites(o, all));
+    assert(tag_apart(all, tags_of(true, u)));
+    lemma_covers_union(o, t, u, all);
+}
+
 /// Two tables of the workspace are covered together where no name of a column has two types,
 /// also with a column of their names.
 proof fn check_two_tables_are_covered(q: Asked, t: Tabled, s: Stage, name: Text, all: Seq<Tabled>)
@@ -3163,6 +3259,7 @@ proof fn check_two_tables_are_covered(q: Asked, t: Tabled, s: Stage, name: Text,
         )) && (u.legs@[0].of.is matches Primary::Named(n) && n.stands is Nothing && n.text@
             == name),
         covers_workspace(outside(q), name),
+        t.beside is None,
         t.given == q.given,
         t.stored == Map::<Text, Text>::empty(),
         all == seq![t, super::meaning::tables::workspace(outside(q), name)],
@@ -3176,12 +3273,71 @@ proof fn check_two_tables_are_covered(q: Asked, t: Tabled, s: Stage, name: Text,
     ensures
         covers_stage(q, t, s),
 {
+    hide(covers_stage);
+    hide(covers_union);
     if let Does::Union(u) = s.is {
-        let o = outside(q);
-        assert(tables_of(o, Some(t), u.legs@, 1) =~= all);
-        assert(covers_source(o, u.legs@[0].of));
-        assert(covers_union(o, Some(t), u));
+        assert(outside(outside(q)) == outside(q));
+        lemma_two_together(outside(q), t, u, name, all);
+        lemma_union_covered(q, t, s, u);
     }
+}
+
+/// Such a stage is covered where its tables are.
+#[verifier::spinoff_prover]
+proof fn lemma_union_covered(q: Asked, t: Tabled, s: Stage, u: Union)
+    requires
+        s.is matches Does::Union(of) && of == u,
+        t.beside is None,
+        t.given == q.given,
+        covers_union(outside(q), Some(t), u),
+    ensures
+        covers_stage(q, t, s),
+{
+}
+
+/// Those of [`check_two_tables_are_shared`] are.
+#[verifier::spinoff_prover]
+proof fn lemma_two_shared(o: Asked, t: Tabled, u: Union, name: Text, all: Seq<Tabled>)
+    requires
+        outside(o) == o,
+        u.inner && u.tag is None && u.legs@.len() == 1 && (u.legs@[0].of.is matches Primary::Named(
+            n,
+        ) && n.stands is Nothing && n.text@ == name),
+        covers_workspace(o, name),
+        t.beside is None,
+        t.given == o.given,
+        t.stored == Map::<Text, Text>::empty(),
+        all == seq![t, super::meaning::tables::workspace(o, name)],
+        forall|i: int| 0 <= i < all.len() ==> all_declared(#[trigger] all[i]) && !all[i].open,
+        union_columns(columns_in(all), true).len() > 0,
+        forall|c: Text| !#[trigger] clashes(columns_in(all), c),
+        plain_names(union_columns(columns_in(all), false)),
+        forall|i: int, m: int|
+            0 <= i < all.len() && 0 <= m < all[i].columns.len() ==> !is_typed(
+                #[trigger] all[i].columns[m].0,
+            ),
+        forall|m: int|
+            0 <= m < union_columns(columns_in(all), true).len() ==> !(#[trigger] union_columns(
+                columns_in(all),
+                true,
+            )[m]).0.contains('.'),
+    ensures
+        covers_union(o, Some(t), u),
+{
+    hide(covers_union);
+    hide(covers_source);
+    hide(covers_workspace);
+    hide(columns_in);
+    hide(union_columns);
+    hide(clashes);
+    hide(source);
+    hide(super::meaning::tables::workspace);
+    lemma_of_the_workspace(o, t, u, name);
+    lemma_workspace_has(o, name);
+    assert(all[0] == t && all[1] == super::meaning::tables::workspace(o, name));
+    assert(unites(o, all));
+    assert(tag_apart(all, tags_of(true, u)));
+    lemma_covers_union(o, t, u, all);
 }
 
 /// So are they with `kind=inner`, where no column that both have has a `.` in its name.
@@ -3190,6 +3346,7 @@ proof fn check_two_tables_are_shared(q: Asked, t: Tabled, s: Stage, name: Text, 
         s.is matches Does::Union(u) && u.inner && u.tag is None && u.legs@.len() == 1 && (
         u.legs@[0].of.is matches Primary::Named(n) && n.stands is Nothing && n.text@ == name),
         covers_workspace(outside(q), name),
+        t.beside is None,
         t.given == q.given,
         t.stored == Map::<Text, Text>::empty(),
         all == seq![t, super::meaning::tables::workspace(outside(q), name)],
@@ -3209,11 +3366,12 @@ proof fn check_two_tables_are_shared(q: Asked, t: Tabled, s: Stage, name: Text, 
     ensures
         covers_stage(q, t, s),
 {
+    hide(covers_stage);
+    hide(covers_union);
     if let Does::Union(u) = s.is {
-        let o = outside(q);
-        assert(tables_of(o, Some(t), u.legs@, 1) =~= all);
-        assert(covers_source(o, u.legs@[0].of));
-        assert(covers_union(o, Some(t), u));
+        assert(outside(outside(q)) == outside(q));
+        lemma_two_shared(outside(q), t, u, name, all);
+        lemma_union_covered(q, t, s, u);
     }
 }
 
@@ -3230,6 +3388,7 @@ proof fn check_a_name_of_two_types_is_covered(
         s.is matches Does::Union(u) && !u.inner && u.tag is None && u.legs@.len() == 1 && (
         u.legs@[0].of.is matches Primary::Named(n) && n.stands is Nothing && n.text@ == name),
         covers_workspace(outside(q), name),
+        t.beside is None,
         all == seq![t, super::meaning::tables::workspace(outside(q), name)],
         forall|i: int|
             0 <= i < all.len() ==> (#[trigger] all[i]).given == q.given && all[i].stored == Map::<

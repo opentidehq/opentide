@@ -762,6 +762,7 @@ spec fn one_text(name: Text) -> Tabled {
         given: Map::empty(),
         untold: false,
         sorted: false,
+        beside: None,
     }
 }
 

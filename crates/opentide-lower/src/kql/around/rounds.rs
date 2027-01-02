@@ -174,6 +174,7 @@ pub(in crate::kql) open spec fn after_rounds(q: Asked, t: Tabled, g: Rounding) -
         given: t.given,
         untold: t.untold,
         sorted: false,
+        beside: t.beside,
     }
 }
 

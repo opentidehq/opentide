@@ -43,7 +43,7 @@ use super::scalar::Row;
 use super::sorted::{by_ways, lemma_comes_stands, lemma_no_stop, order_is_read, sort_key};
 use super::staged::{
     after_stage, all_fit, at_work, bare, bare_rows, carries, covers_stage, fits_row, gives,
-    gives_so, lemma_fits, runs, sees, stands as holds_here, walks_stage,
+    gives_so, lemma_fits, runs, sees, stands as holds_here, stood, walks_stage,
 };
 use super::tree::{Does, Expr, Says, Sort, Stage};
 use super::types::{Table, Type};
@@ -503,7 +503,7 @@ spec fn gives_keys(
 #[verifier::spinoff_prover]
 proof fn lemma_keys_set(q: Asked, t: Tabled, es: Seq<Expr>, w: World, p: means_as::Plan, at: Scope)
     requires
-        bare(at),
+        stood(t, at),
         p matches means_as::Plan::Map { input, set, keep, drop } && {
             &&& gives_so(q, t, w, *input, at.part(0))
             &&& gives_keys(w, set, q, t, es)
@@ -774,7 +774,7 @@ proof fn lemma_top_here(
         s.is matches Does::Top(c, by) && covers_top(q, t, c, by@),
         is_topped(q, t, keys_of(sorts_of(s)), n, ways_of(sorts_of(s)), w, p),
         gives_so(q, t, w, first_input(p), at.part(0).part(0).part(0)),
-        bare(at),
+        stood(taken(in_keys_order(q, t, s), n as int), at),
     ensures
         gives_so(q, taken(in_keys_order(q, t, s), n as int), w, p, at),
 {
@@ -1140,13 +1140,10 @@ proof fn lemma_top_plan(
     let of = terms_of(made);
     let u = taken(in_keys_order(q, t, s), n as int);
     assert forall|w: World, p: means_as::Plan, at: Scope|
-        says_plan(to.plan.formal(), p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
-        q,
-        u,
-        w,
-        p,
-        at,
-    ) by {
+        says_plan(to.plan.formal(), p) && runs(q, w, named) && stood(
+            u,
+            at,
+        ) implies #[trigger] gives_so(q, u, w, p, at) by {
         super::frame::lemma_fewer_plans(k.s.named(), done.s.named(), w);
         assert forall|j: int, x: means_as::Term|
             0 <= j < of.len() && #[trigger] says_term(of[j].formal(), x) implies gives_key(

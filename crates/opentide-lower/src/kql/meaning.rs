@@ -229,6 +229,9 @@ pub(super) ghost struct Tabled {
     /// unless the source data is sorted". Stages that go row by row keep it: "many tabular
     /// operators serialize output whenever the input is already serialized".
     pub(super) sorted: bool,
+    /// The parameters that a plan giving this table is given; None: any. No part of what KQL
+    /// says: no meaning reads it.
+    pub(super) beside: Option<Map<Text, Value>>,
 }
 
 /// What an expression is asked of where no row is.

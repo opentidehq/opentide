@@ -51,7 +51,7 @@ use opentide_semantics::text::{digits_at, fold, read_number, second};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::truth::{Truth, not};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Text, Value, column, one, value_at};
+use opentide_semantics::value::{Record, Text, Value, column, one, value_at};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::{Case, Fraction, Kind};
 use vstd::prelude::*;
@@ -284,7 +284,7 @@ pub(in crate::kql) open spec fn asks(q: Asked, w: World, at: Scope) -> bool {
     &&& at == (Scope {
         row: q.row,
         of: Map::empty(),
-        params: Map::empty(),
+        params: at.params,
         elements: Map::empty(),
         site: at.site,
     })
@@ -351,12 +351,28 @@ pub(in crate::kql) open spec fn row_outcome(
     }
 }
 
+/// [`filled`] at a place with the row `r`, whatever the asking's own row is.
+pub(in crate::kql) open spec fn filled_at(
+    q: Asked,
+    r: Record,
+    template: formal::Json,
+    absent: Option<Absent>,
+    args: Seq<Comes>,
+    w: World,
+    at: Scope,
+    given: Seq<Given>,
+    j: formal::Json,
+) -> bool {
+    filled(Asked { row: r, ..q }, template, absent, args, w, at, given, j)
+}
+
 /// What the expression of a row gives over any arguments that come to what the
-/// query's do.
+/// query's do. It depends on the arguments alone, so the place that shows an
+/// outcome may have any row, not only the one that is asked about (#5243).
 pub(in crate::kql) open spec fn expressed(q: Asked, row: Rowed, args: Seq<Comes>) -> Comes {
     |f: Fate<Value>|
-        exists|w: World, at: Scope, given: Seq<Given>, j: formal::Json| #[trigger]
-            filled(q, row.template->0, row.absent, args, w, at, given, j) && row_outcome(
+        exists|r: Record, w: World, at: Scope, given: Seq<Given>, j: formal::Json| #[trigger]
+            filled_at(q, r, row.template->0, row.absent, args, w, at, given, j) && row_outcome(
                 row.test,
                 w,
                 at,

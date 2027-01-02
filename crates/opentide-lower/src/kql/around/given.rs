@@ -36,7 +36,7 @@ use super::super::scalar::Row;
 use super::super::sourced::{at_hand, hand, lemma_at_hand};
 use super::super::staged::{
     all_fit, at_work, bare, bare_rows, carries, fits_row, gives, gives_so, lemma_at_work_on,
-    lemma_more_named, runs, sees, stands,
+    lemma_more_named, may_name, runs, sees, stands, stood,
 };
 use super::super::stands::{lemma_stand_names_apart, stand_name, stands_so};
 use super::super::tree::Expr;
@@ -177,7 +177,10 @@ proof fn lemma_rounds_carry(
             assert(to.split@ =~= Seq::empty());
             lemma_at_work_on(mid, after, few, q, u);
             assert(at_work(after, to, q, v));
-            if stands(k, from, q, t) {
+            if stands(k, from, q, t) && may_name(k, after, t) {
+                if t.beside is Some {
+                    assert(mid.s.named() =~= k.s.named());
+                }
                 assert(stands(mid, few, q, u));
                 lemma_rounds_gives(mid, row0, after, row1, few, g, set, gone, made, to, from, q, t);
             }
@@ -723,13 +726,10 @@ proof fn lemma_rounds_gives(
     lemma_more_named(few.plan.formal(), mid.s.named(), named, q, u);
     reveal(gives);
     assert forall|w: World, p: means_as::Plan, at: Scope|
-        says_plan(to.plan.formal(), p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
-        q,
-        v,
-        w,
-        p,
-        at,
-    ) by {
+        says_plan(to.plan.formal(), p) && runs(q, w, named) && stood(
+            v,
+            at,
+        ) implies #[trigger] gives_so(q, v, w, p, at) by {
         lemma_replaces(to.plan.formal(), few.plan.formal(), set, gone, p);
         if let means_as::Plan::Map { input, set: sets, keep, drop } = p {
             assert(gives_so(q, u, w, *input, at.part(0)));

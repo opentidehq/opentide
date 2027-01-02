@@ -470,6 +470,17 @@ impl Session<'_> {
         false
     }
 
+    /// How many plans have names.
+    #[verus_spec(r =>
+        ensures
+            r == self.named().len(),
+    )]
+    pub(crate) fn plans(&self) -> usize {
+        let many = self.plans.len();
+        proof! { assert(self.named().len() == many); }
+        many
+    }
+
     /// The plans that have names so far, once more, with the profile.
     #[must_use]
     #[verus_spec(r =>

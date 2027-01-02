@@ -8,6 +8,10 @@ use crate::session::{is_named, refers};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use super::anew::covered::walks_anew;
+#[cfg(verus_keep_ghost)]
+use super::anew::shaped::lemma_anew_stage;
+#[cfg(verus_keep_ghost)]
 use super::applied_plan::{lemma_beyond_open, lemma_chosen_none, lemma_chosen_stage, walks_chosen};
 #[cfg(verus_keep_ghost)]
 use super::applied_where::is_added;
@@ -61,6 +65,7 @@ use lists::_VERUS_VERIFIED_number_name;
 mod added;
 pub(in crate::kql) mod after;
 mod alone;
+mod anew;
 mod applied;
 mod around;
 pub(in crate::kql) mod asks;
@@ -680,18 +685,33 @@ impl Kql<'_> {
                     proof_with! { Ghost(*of) }
                     self.applied_chosen(table, lists, stages, at, read)
                 };
-                match made {
+                let table = match made {
                     Ok(r) => {
                         proof! {
                             assert(walks_chosen(read, *old(self), was, *self, Ok(r), *of));
                             lemma_chosen_stage(ordered, *old(self), was, *self, Ok(r), r, *of);
+                        }
+                        return r;
+                    }
+                    Err(table) => table,
+                };
+                proof! { assert(walks_chosen(read, *old(self), was, *old(self), Err(was), *of)); }
+                let made = {
+                    proof_with! { Ghost(*of) }
+                    self.applied_anew(table, lists, stages, at, read)
+                };
+                match made {
+                    Ok(r) => {
+                        proof! {
+                            assert(walks_anew(read, *old(self), was, *self, Ok(r), *of));
+                            lemma_anew_stage(ordered, *old(self), was, *self, r, *of);
                         }
                         r
                     }
                     Err(table) => {
                         let r = self.other_stage(of, table);
                         proof! {
-                            assert(walks_chosen(read, *old(self), was, *old(self), Err(was), *of));
+                            assert(walks_anew(read, *old(self), was, *old(self), Err(was), *of));
                             lemma_chosen_none(ordered, *old(self), was, was, *self, r, *of);
                         }
                         r

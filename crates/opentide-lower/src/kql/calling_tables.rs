@@ -27,7 +27,7 @@ use super::sourced::{
     lemma_knows_at_hand, lemma_knows_on, lemma_remembers_alike, makes, piped, remembers,
     same_columns, walks_source, walks_tabular,
 };
-use super::staged::{all_apart, at_work, extends, gives, moves_on, sees, typed_split};
+use super::staged::{all_apart, at_work, extends, gives, moves_on, sees, stood, typed_split};
 use super::tree::{
     Argument, Body, Call, Expr, Function, Name, Of, Primary, Says, Source, Stands, Tabular,
 };
@@ -444,6 +444,27 @@ proof fn lemma_call_asks(q: Asked, e: Expr, c: Call, t: Tabular)
     hide(shape_called);
 }
 
+/// A call as the source of a pipeline is covered where the call is.
+#[verifier::spinoff_prover]
+proof fn lemma_source_call(q: Asked, of: Source, e: Expr)
+    requires
+        of.is matches Primary::Call(x) && *x == e,
+        covers_source(q, of),
+    ensures
+        covers_table_call(q, e),
+{
+}
+
+/// And its rows are those of the call.
+#[verifier::spinoff_prover]
+proof fn lemma_source_called(q: Asked, of: Source, e: Expr)
+    requires
+        of.is matches Primary::Call(x) && *x == e,
+    ensures
+        source(q, of) == tables::called_table(q, e),
+{
+}
+
 /// What the proof asks of a covered call.
 #[verifier::spinoff_prover]
 proof fn lemma_covered_call(q: Asked, of: Source, e: Expr, c: Call, t: Tabular)
@@ -466,8 +487,13 @@ proof fn lemma_covered_call(q: Asked, of: Source, e: Expr, c: Call, t: Tabular)
     hide(fits_call);
     hide(fits_at);
     hide(shape_called);
-    assert(covers_table_call(q, e));
-    assert(source(q, of) == tables::called_table(q, e));
+    hide(covers_source);
+    hide(covers_table_call);
+    hide(source);
+    hide(tables::called_table);
+    hide(own_function);
+    lemma_source_call(q, of, e);
+    lemma_source_called(q, of, e);
     lemma_call_asks(q, e, c, t);
     lemma_call_gives(q, e, c, t);
 }
@@ -672,7 +698,8 @@ proof fn lemma_gives_given(
         plan: opentide_semantics::module::Plan,
         at: opentide_semantics::env::Scope,
     |
-        crate::made::says_plan(j, plan) && super::staged::runs(p, w, named) && super::staged::bare(
+        crate::made::says_plan(j, plan) && super::staged::runs(p, w, named) && stood(
+            u,
             at,
         ) implies #[trigger] super::staged::gives_so(p, u, w, plan, at) by {
         assert(super::staged::runs(q, w, named));

@@ -1462,6 +1462,7 @@ impl Reader<'_> {
             copied: true,
             later: Vec::new(),
             shown: shown_before(of.syntax()),
+            asked: None,
         }
     }
 
@@ -1485,10 +1486,45 @@ impl Reader<'_> {
             copied: true,
             later: Vec::new(),
             shown: shown_before(of.syntax()),
+            asked: self.asked_alone(of.syntax()),
         };
         let names = self.mentioned(inner.syntax());
         let stages = self.stages(inner.tabular_operators());
         Does::Apply(lists, stages, names)
+    }
+
+    /// Every name that an `mv-apply` writes, where neither its lists nor its pipeline can read
+    /// another table: none has a `toscalar` or a set that may be a table, and what its names
+    /// stand for is a written value.
+    // unproved(pending #5243): what of the tree it reads; the walk asks at its end whether a plan
+    // got a name all the same
+    fn asked_alone(&self, of: &SyntaxNode) -> Option<Vec<tree::Name>> {
+        let reads_table = of.descendants().any(|node| {
+            ast::ToscalarExpr::can_cast(node.kind())
+                || ast::InExpr::cast(node).is_some_and(|one| {
+                    one.set().is_some_and(|set| {
+                        let mut each = set.exprs();
+                        let alone = match (each.next(), each.next()) {
+                            (Some(only), None) => matches!(bare(&only), ast::Expr::NameRef(_)),
+                            _ => false,
+                        };
+                        alone || set.tabular_expression().is_some()
+                    })
+                })
+        });
+        if reads_table {
+            return None;
+        }
+        let names = self.mentioned(of);
+        let all_written = names.iter().all(|name| match &name.stands {
+            Stands::Nothing => true,
+            Stands::Let(one) => match &one.of {
+                Of::Value(value) => matches!(value.says, Says::Literal(_) | Says::Dynamic(_)),
+                _ => false,
+            },
+            Stands::Given(_) => false,
+        });
+        all_written.then_some(names)
     }
 
     /// Each name a pipeline writes, once, in the order of the text.

@@ -25,6 +25,8 @@ use opentide_semantics::value::{Record, Text, Value, column, in_order, one};
 use vstd::prelude::*;
 
 use super::Kql;
+use super::anew::base::one_of;
+use super::anew::covered::{covers_apart, expansion, is_passed};
 use super::applied_plan::{covers_applied, covers_applied_in_place, reads_beyond_row};
 use super::around::rounds::covers_around;
 use super::around::taken::takes_around;
@@ -48,7 +50,7 @@ use super::matched::covers_join;
 use super::meaning::tables::by_pattern;
 #[cfg(verus_keep_ghost)]
 use super::meaning::tables::columns_of;
-use super::meaning::tables::expanded::{names_once, placed};
+use super::meaning::tables::expanded::{expanded, names_once, placed};
 use super::meaning::tables::finds::text_alone;
 use super::meaning::tables::rows::has_column;
 use super::meaning::tables::rows::number_text;
@@ -73,7 +75,7 @@ use super::spread::{are_plain_lists, covers_expand, none_cast, some_lists};
 use super::starred::is_told_row;
 use super::tabular::picked::can_pick;
 use super::topped::covers_top;
-use super::tree::{Does, Expand, Expr, Item, Stage};
+use super::tree::{Body, Does, Expand, Expr, Item, Of, Stage, Stands};
 use super::types::{Table, Type};
 use super::united::covers_union;
 use crate::form::{Plan, Predicate, Value as _};
@@ -92,8 +94,13 @@ verus! {
 /// Whether a place gives a term nothing but its row: no parameter and no element.
 pub(in crate::kql) open spec fn bare(at: Scope) -> bool {
     &&& at.of == Map::<_, _>::empty()
-    &&& at.params == Map::<_, _>::empty()
     &&& at.elements == Map::<_, _>::empty()
+}
+
+/// [`bare`], with the parameters that a plan giving this table is given.
+pub(in crate::kql) open spec fn stood(t: Tabled, at: Scope) -> bool {
+    &&& bare(at)
+    &&& t.beside matches Some(m) ==> at.params == m
 }
 
 /// Whether a run is of what a meaning is asked.
@@ -190,7 +197,7 @@ pub(in crate::kql) open spec fn gives(
     t: Tabled,
 ) -> bool {
     forall|w: World, p: means_as::Plan, at: Scope|
-        says_plan(j, p) && runs(q, w, named) && bare(at) ==> #[trigger] gives_so(q, t, w, p, at)
+        says_plan(j, p) && runs(q, w, named) && stood(t, at) ==> #[trigger] gives_so(q, t, w, p, at)
 }
 
 /// What a plan gives, at one place.
@@ -207,7 +214,7 @@ pub(in crate::kql) proof fn lemma_gives(
         gives(j, named, q, t),
         says_plan(j, p),
         runs(q, w, named),
-        bare(at),
+        stood(t, at),
     ensures
         gives_so(q, t, w, p, at),
 {
@@ -230,7 +237,7 @@ pub(in crate::kql) proof fn lemma_placed_plan(
 {
     reveal(gives);
     assert forall|w: World, p: means_as::Plan, at: Scope|
-        says_plan(r, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
+        says_plan(r, p) && runs(q, w, named) && stood(t, at) implies #[trigger] gives_so(
         q,
         t,
         w,
@@ -254,13 +261,14 @@ pub(in crate::kql) proof fn lemma_named_plan(
     requires
         gives(j, named, q, t),
         refers(r, name),
+        t.beside is None,
     ensures
         gives(r, named.push((name, j)), q, t),
 {
     reveal(gives);
     let more = named.push((name, j));
     assert forall|w: World, p: means_as::Plan, at: Scope|
-        says_plan(r, p) && runs(q, w, more) && bare(at) implies #[trigger] gives_so(
+        says_plan(r, p) && runs(q, w, more) && stood(t, at) implies #[trigger] gives_so(
         q,
         t,
         w,
@@ -307,13 +315,14 @@ pub(in crate::kql) proof fn lemma_wider_table(
         gives(j, named, q, t),
         u.columns == t.columns,
         u.stored == t.stored,
+        u.beside == t.beside,
         forall|f: Fate<Seq<Record>>| #[trigger] (t.may)(f) ==> (u.may)(f),
     ensures
         gives(j, named, q, u),
 {
     reveal(gives);
     assert forall|w: World, p: means_as::Plan, at: Scope|
-        says_plan(j, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
+        says_plan(j, p) && runs(q, w, named) && stood(u, at) implies #[trigger] gives_so(
         q,
         u,
         w,
@@ -493,7 +502,7 @@ pub(in crate::kql) proof fn lemma_where(
     let more = with_rows(t, then(t.may, where_rows(q, t, e)));
     let named = after.s.named();
     assert forall|w: World, p: means_as::Plan, at: Scope|
-        says_plan(r, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
+        says_plan(r, p) && runs(q, w, named) && stood(more, at) implies #[trigger] gives_so(
         q,
         more,
         w,
@@ -707,7 +716,7 @@ pub(in crate::kql) proof fn lemma_more_named(
 {
     reveal(gives);
     assert forall|w: World, p: means_as::Plan, at: Scope|
-        says_plan(j, p) && runs(q, w, is) && bare(at) implies #[trigger] gives_so(
+        says_plan(j, p) && runs(q, w, is) && stood(t, at) implies #[trigger] gives_so(
         q,
         t,
         w,
@@ -744,6 +753,12 @@ pub(in crate::kql) open spec fn stands(k: Kql, table: Table, q: Asked, t: Tabled
     gives(table.plan.formal(), k.s.named(), q, t)
 }
 
+/// Whether the plans with a name that a walk made read no parameter: where a table stands in a
+/// place with parameters, a plan that has a name is read outside of them.
+pub(in crate::kql) open spec fn may_name(before: Kql, after: Kql, t: Tabled) -> bool {
+    t.beside is None || after.s.named() == before.s.named()
+}
+
 /// What is said of a step from one table to another: where the meaning is of `t` before it
 /// and of `u` after it. A part that was too large for a module is a box of no known type, so
 /// nothing is said of the columns then; but its mark stays.
@@ -760,7 +775,8 @@ pub(in crate::kql) open spec fn carries(
     &&& after.s.large().len() == before.s.large().len() ==> {
         &&& moves_on(before, after)
         &&& works(after, to, q, u)
-        &&& had_room(before, after) && stands(before, from, q, t) ==> stands(after, to, q, u)
+        &&& had_room(before, after) && stands(before, from, q, t) && may_name(before, after, t)
+            ==> stands(after, to, q, u)
     }
 }
 
@@ -778,9 +794,44 @@ pub(in crate::kql) open spec fn after_stage(q: Asked, t: Tabled, of: Stage) -> T
     }
 }
 
+/// Whether the proof covers an `mv-expand`: of lists each under a name of its own, and of the
+/// expand under the name that its number gets ([`placed`]).
+pub(in crate::kql) open spec fn covers_expansion(q: Asked, t: Tabled, x: Expand) -> bool {
+    names_once(t.columns, x) && !hides_told(q.told, t.open, x) && {
+        let y = placed(t, x, true);
+        (covers_expand(q, t, y) && none_cast(y)) || covers_kept(q, t, y) || covers_computed(q, t, y)
+    }
+}
+
+/// Whether it covers an `mv-apply` whose pipeline makes its rows anew: each stage of it over what
+/// the ones before it make of each row that the table may have.
+pub(in crate::kql) open spec fn covers_applied_anew(q: Asked, t: Tabled, s: Stage) -> bool
+    decreases s, 1nat,
+{
+    covers_apart(q, t, s) && covers_passed(q, t, s)
+}
+
+/// Whether each stage of the pipeline is covered over each row that is passed to it.
+pub(in crate::kql) open spec fn covers_passed(q: Asked, t: Tabled, s: Stage) -> bool
+    decreases s, 0nat,
+{
+    s.is matches Does::Apply(x, of, _) && forall|
+        cols: Seq<(String, Type)>,
+        row: Record,
+        params: Map<Text, Value>,
+        i: int,
+    |
+        #![trigger is_passed(q, t, s, cols, row, params), of@[i]]
+        is_passed(q, t, s, cols, row, params) && 0 <= i < of@.len() ==> covers_stage(
+            q,
+            after_stages(q, expanded(q, one_of(t, cols, row, params), expansion(s)), of@, i as nat),
+            of@[i],
+        )
+}
+
 /// Whether the proof covers a stage, of this table.
 pub(in crate::kql) open spec fn covers_stage(q: Asked, t: Tabled, of: Stage) -> bool
-    decreases of,
+    decreases of, 2nat,
 {
     match of.is {
         Does::Summarize(aggs, keys) => covers_groups(q, t, keys@, aggs@) || covers_picked(
@@ -816,22 +867,18 @@ pub(in crate::kql) open spec fn covers_stage(q: Asked, t: Tabled, of: Stage) -> 
         Does::Serialize | Does::Render => true,
         Does::Reorder(of, _) => super::narrowed::are_there(t.columns, of@),
         Does::As(_, number) => number is None,
-        Does::Union(u) => t.given == q.given && covers_union(outside(q), Some(t), u),
-        Does::Join(j) => t.given == q.given && covers_join(outside(q), t, j),
-        // Of lists each under a name of its own, and of the expand under the name that its
-        // number gets ([`placed`]).
-        Does::Expand(x) => names_once(t.columns, x) && !hides_told(q.told, t.open, x) && {
-            let y = placed(t, x, true);
-            (covers_expand(q, t, y) && none_cast(y)) || covers_kept(q, t, y) || covers_computed(
-                q,
-                t,
-                y,
-            )
-        },
-        Does::Apply(_, stages, _) => covers_applied(q, t, of) && !reads_beyond_row(
-            q.names,
-            stages@,
+        Does::Union(u) => t.given == q.given && t.beside is None && covers_union(
+            outside(q),
+            Some(t),
+            u,
         ),
+        Does::Join(j) => t.given == q.given && t.beside is None && covers_join(outside(q), t, j),
+        Does::Expand(x) => covers_expansion(q, t, x),
+        Does::Apply(_, stages, _) => !reads_beyond_row(q.names, stages@) && (covers_applied(
+            q,
+            t,
+            of,
+        ) || covers_applied_anew(q, t, of)),
         _ => false,
     }
 }
@@ -1318,7 +1365,7 @@ proof fn lemma_told_sorted(j: formal::Json, named: Seq<(Text, formal::Json)>, q:
     }
     if gives(j, named, q, t) {
         assert forall|w: World, p: means_as::Plan, at: Scope|
-            says_plan(j, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
+            says_plan(j, p) && runs(q, w, named) && stood(u, at) implies #[trigger] gives_so(
             q,
             u,
             w,
@@ -1330,7 +1377,7 @@ proof fn lemma_told_sorted(j: formal::Json, named: Seq<(Text, formal::Json)>, q:
     }
     if gives(j, named, q, u) {
         assert forall|w: World, p: means_as::Plan, at: Scope|
-            says_plan(j, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
+            says_plan(j, p) && runs(q, w, named) && stood(t, at) implies #[trigger] gives_so(
             q,
             t,
             w,
@@ -1422,6 +1469,7 @@ pub(in crate::kql) proof fn lemma_eased(
             q.names,
         ) implies carries(k, given, after, to, q, t, after_stage(q, t, of)) by {
         assert(at_work(k, before, q, t));
+        lemma_stage_beside(q, t, of);
         lemma_eased_at(
             k,
             given,
@@ -1459,6 +1507,7 @@ pub(in crate::kql) proof fn lemma_eased_at(
         at_work(k, given, q, t),
         carries(k, before, done, bare, q, t, u),
         dressed(placed.formal(), bare.plan.formal()),
+        u.beside is None || u.beside == t.beside,
         to.columns == bare.columns,
         to.open == bare.open,
         to.copies == bare.copies,
@@ -1507,8 +1556,14 @@ pub(in crate::kql) proof fn lemma_eased_at(
             }
         }
     }
-    if had_room(k, after) && stands(k, given, q, t) {
+    if had_room(k, after) && stands(k, given, q, t) && may_name(k, after, t) {
         assert(had_room(k, done));
+        if t.beside is Some {
+            assert(extends(k.s.named(), done.s.named()));
+            assert(done.s.named().len() == after.s.named().len());
+            assert(done.s.named() =~= k.s.named());
+        }
+        assert(may_name(k, done, t));
         assert(stands(done, bare, q, u));
         lemma_placed_plan(placed.formal(), bare.plan.formal(), done.s.named(), q, u);
         if !(to.plan == placed && after.s.named() == done.s.named()) {
@@ -1571,6 +1626,192 @@ pub(in crate::kql) proof fn lemma_no_stage(ordered: bool, k: Kql, table: Table, 
 {
 }
 
+/// A `summarize` gives its table in the same place as the one before it.
+pub(in crate::kql) proof fn lemma_summary_beside(q: Asked, t: Tabled, s: Stage)
+    requires
+        s.is is Summarize,
+    ensures
+        after_stage(q, t, s).beside == t.beside,
+{
+    hide(shape_step);
+    assert(super::meaning::tables::grouped::summarized(q, t, s).beside == t.beside);
+}
+
+/// What a stage gives is in the place of the table before it, or in any: one kind of stage.
+#[verifier::spinoff_prover]
+proof fn lemma_distinct_beside(q: Asked, t: Tabled, s: Stage)
+    requires
+        s.is is Distinct,
+    ensures
+        step(q, t, s).beside is None || step(q, t, s).beside == t.beside,
+{
+    assert(super::meaning::tables::distinct(q, t, s).beside == t.beside);
+}
+
+/// What a stage gives is in the place of the table before it, or in any: one kind of stage.
+#[verifier::spinoff_prover]
+proof fn lemma_items_beside(q: Asked, t: Tabled, s: Stage)
+    requires
+        s.is is Project || s.is is Extend,
+    ensures
+        step(q, t, s).beside is None || step(q, t, s).beside == t.beside,
+{
+    assert(super::meaning::tables::projected(q, t, s).beside == t.beside);
+    assert(super::meaning::tables::extended(q, t, s).beside == t.beside);
+}
+
+/// What a function's body gives is in any place.
+#[verifier::spinoff_prover]
+proof fn lemma_invoked_beside(q: Asked, t: Tabled, s: Stage)
+    requires
+        s.is is Invoke,
+    ensures
+        super::meaning::tables::invoked(q, t, s).beside is None || super::meaning::tables::invoked(
+            q,
+            t,
+            s,
+        ).beside == t.beside,
+{
+    if let Does::Invoke(c) = s.is {
+        if let Stands::Let(l) = c.stands {
+            if let Of::Function(f) = l.of {
+                if f.takes@.len() > 0 && f.takes@[0].is_table {
+                    if let Body::Table(b) = f.body {
+                        let given = super::meaning::bound_call(
+                            super::meaning::tables::after(q, t),
+                            c,
+                            f.takes@.len(),
+                            1,
+                        ).insert(f.takes@[0].number as nat, super::meaning::Bound::Table(t));
+                        super::sourced::lemma_tabled_beside(Asked { given, ..outside(q) }, b);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// What a stage gives is in the place of the table before it, or in any: one kind of stage.
+#[verifier::spinoff_prover]
+proof fn lemma_invoke_beside(q: Asked, t: Tabled, s: Stage)
+    requires
+        s.is is Invoke,
+    ensures
+        step(q, t, s).beside is None || step(q, t, s).beside == t.beside,
+{
+    lemma_invoked_beside(q, t, s);
+    assert(step(q, t, s) == super::meaning::tables::invoked(q, t, s));
+}
+
+/// What a stage gives is in the place of the table before it, or in any: one kind of stage.
+#[verifier::spinoff_prover]
+proof fn lemma_union_beside(q: Asked, t: Tabled, s: Stage)
+    requires
+        s.is is Union,
+    ensures
+        step(q, t, s).beside is None || step(q, t, s).beside == t.beside,
+{
+    assert(super::meaning::tables::joined::union_stage(q, t, s).beside is None
+        || super::meaning::tables::joined::union_stage(q, t, s).beside == t.beside);
+}
+
+/// What a stage gives is in the place of the table before it, or in any: one kind of stage.
+#[verifier::spinoff_prover]
+proof fn lemma_join_beside(q: Asked, t: Tabled, s: Stage)
+    requires
+        s.is is Join,
+    ensures
+        step(q, t, s).beside is None || step(q, t, s).beside == t.beside,
+{
+    assert(super::meaning::tables::joined::joined(q, t, s).beside == t.beside);
+}
+
+/// What a stage gives is in the place of the table before it, or in any: one kind of stage.
+#[verifier::spinoff_prover]
+proof fn lemma_groups_beside(q: Asked, t: Tabled, s: Stage)
+    requires
+        s.is is Summarize,
+    ensures
+        step(q, t, s).beside is None || step(q, t, s).beside == t.beside,
+{
+    assert(super::meaning::tables::grouped::summarized(q, t, s).beside == t.beside);
+}
+
+/// The same of the stages that no lemma of their own takes.
+#[verifier::spinoff_prover]
+proof fn lemma_other_beside(q: Asked, t: Tabled, s: Stage)
+    requires
+        !(s.is is Distinct) && !(s.is is Project) && !(s.is is Extend) && !(s.is is Invoke),
+        !(s.is is Union) && !(s.is is Join) && !(s.is is Summarize),
+    ensures
+        step(q, t, s).beside is None || step(q, t, s).beside == t.beside,
+{
+}
+
+/// A stage gives its table in the same place as the one before it, or in any.
+pub(in crate::kql) proof fn lemma_stage_beside(q: Asked, t: Tabled, s: Stage)
+    ensures
+        after_stage(q, t, s).beside is None || after_stage(q, t, s).beside == t.beside,
+{
+    hide(shape_step);
+    hide(step);
+    match s.is {
+        Does::Distinct(..) => lemma_distinct_beside(q, t, s),
+        Does::Project(_) | Does::Extend(_) => lemma_items_beside(q, t, s),
+        Does::Invoke(_) => lemma_invoke_beside(q, t, s),
+        Does::Union(_) => lemma_union_beside(q, t, s),
+        Does::Join(_) => lemma_join_beside(q, t, s),
+        Does::Summarize(..) => lemma_groups_beside(q, t, s),
+        _ => lemma_other_beside(q, t, s),
+    }
+}
+
+/// So do some stages.
+pub(in crate::kql) proof fn lemma_beside_on(q: Asked, t: Tabled, of: Seq<Stage>, n: nat)
+    ensures
+        after_stages(q, t, of, n).beside is None || after_stages(q, t, of, n).beside == t.beside,
+    decreases n,
+{
+    hide(after_stage);
+    if 0 < n <= of.len() {
+        lemma_beside_on(q, t, of, (n - 1) as nat);
+        lemma_stage_beside(q, after_stages(q, t, of, (n - 1) as nat), of[n - 1]);
+    }
+}
+
+/// One step after another.
+pub(in crate::kql) proof fn lemma_carries_on(
+    k: Kql,
+    from: Table,
+    k1: Kql,
+    mid: Table,
+    k2: Kql,
+    to: Table,
+    q: Asked,
+    t: Tabled,
+    u: Tabled,
+    v: Tabled,
+)
+    requires
+        carries(k, from, k1, mid, q, t, u),
+        carries(k1, mid, k2, to, q, u, v),
+        k1.s.large().len() == k.s.large().len(),
+        k2.s.large().len() == k1.s.large().len(),
+        u.beside is None || u.beside == t.beside,
+    ensures
+        carries(k, from, k2, to, q, t, v),
+{
+    let (a, b, c) = (k.s.named(), k1.s.named(), k2.s.named());
+    assert(extends(a, c)) by {
+        assert forall|i: int| 0 <= i < a.len() implies #[trigger] c[i] == a[i] by {
+            assert(b[i] == a[i]);
+        }
+    }
+    if t.beside is Some && a == c {
+        assert(b =~= a);
+    }
+}
+
 /// One stage after the first `n`.
 pub(in crate::kql) proof fn lemma_one_stage(
     ordered: bool,
@@ -1592,6 +1833,11 @@ pub(in crate::kql) proof fn lemma_one_stage(
     ensures
         walks_first(ordered, k, from, after, to, of, n + 1),
 {
+    hide(after_stage);
+    hide(covers_stage);
+    hide(stands);
+    hide(knows);
+    hide(given_everywhere);
     reveal(walks_stage_by);
     assert forall|q: Asked, w: World, t: Tabled|
         #![trigger works(k, from, q, t), sees(q, w)]
@@ -1609,9 +1855,14 @@ pub(in crate::kql) proof fn lemma_one_stage(
         let u = after_stages(q, t, of, n);
         assert(carries(k, from, mid, between, q, t, u));
         assert(covers_stage(q, u, of[n as int]));
+        lemma_beside_on(q, t, of, n);
         if mid.s.large().len() == k.s.large().len() {
             assert(at_work(mid, between, q, u));
-            assert(carries(mid, between, after, to, q, u, after_stage(q, u, of[n as int])));
+            let v = after_stage(q, u, of[n as int]);
+            assert(carries(mid, between, after, to, q, u, v));
+            if after.s.large().len() == mid.s.large().len() {
+                lemma_carries_on(k, from, mid, between, after, to, q, t, u, v);
+            }
         }
     }
 }

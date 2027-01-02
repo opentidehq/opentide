@@ -37,7 +37,7 @@ use super::super::scalar::Row;
 use super::super::sorted::lemma_stop_orders;
 use super::super::staged::{
     after_stage, all_fit, at_work, bare, bare_rows, carries, covers_stage, fits_row, gives,
-    gives_so, reads_table, runs, sees, stands, walks_stage,
+    gives_so, reads_table, runs, sees, stands, stood, walks_stage,
 };
 use super::super::tabular::picked::{
     is_keep_of, is_only, is_row_of, makes_picked, order_said, per_of, picked_expr, picked_values,
@@ -1189,7 +1189,7 @@ proof fn lemma_kept_at(
         gives(from.plan.formal(), k.s.named(), q, t),
         says_plan(r, p),
         runs(q, w, after.s.named()),
-        bare(at),
+        stood(t, at),
         crate::kql::frame::extends(k.s.named(), after.s.named()),
     ensures
         match table(w, p, at) {
@@ -1334,7 +1334,7 @@ proof fn lemma_picked_at(
         says_plan(to.plan.formal(), p),
         runs(q, w, after.s.named()),
         crate::kql::frame::extends(k.s.named(), after.s.named()),
-        bare(at),
+        stood(after_stage(q, t, s), at),
     ensures
         gives_so(q, after_stage(q, t, s), w, p, at),
 {
@@ -1397,7 +1397,7 @@ proof fn lemma_named_at(
         says_plan(to.plan.formal(), p),
         runs(q, w, after.s.named()),
         crate::kql::frame::extends(k.s.named(), after.s.named()),
-        bare(at),
+        stood(after_stage(q, t, s), at),
     ensures
         gives_so(q, after_stage(q, t, s), w, p, at),
 {
@@ -1479,7 +1479,8 @@ proof fn lemma_picked_plan(
     reveal(gives);
     let u = after_stage(q, t, s);
     assert forall|w: World, p: means_as::Plan, at: Scope|
-        says_plan(to.plan.formal(), p) && runs(q, w, after.s.named()) && bare(
+        says_plan(to.plan.formal(), p) && runs(q, w, after.s.named()) && stood(
+            u,
             at,
         ) implies #[trigger] gives_so(q, u, w, p, at) by {
         crate::kql::frame::lemma_fewer_plans(k.s.named(), after.s.named(), w);

@@ -31,7 +31,7 @@ use super::meaning::{Asked, Tabled};
 use super::sourced::{lemma_knows_on, lemma_map_read, names_of_query, sets_kept};
 use super::staged::{
     after_stage, all_fit, at_work, bare, bare_rows, carries, covers_stage, gives, gives_so, runs,
-    sees, stands, walks_stage,
+    sees, stands, stood, walks_stage,
 };
 use super::tree::{Does, Stage};
 use super::types::{Table, Type};
@@ -648,6 +648,7 @@ proof fn lemma_keyed_gives(
         puts_texts(set_names, written, u.columns, r),
         q.names == names_of_query(set_names),
         u.columns == set_columns(t.columns, given, given.len()),
+        u.beside == t.beside,
         u.stored == Map::<Text, Text>::empty(),
         u.may == then(
             t.may,
@@ -666,7 +667,7 @@ proof fn lemma_keyed_gives(
     lemma_plain_set(t.columns, given, given.len());
     reveal(gives);
     assert forall|w: World, p: means::Plan, at: Scope|
-        says_plan(r, p) && runs(q, w, k.s.named()) && bare(at) implies #[trigger] gives_so(
+        says_plan(r, p) && runs(q, w, k.s.named()) && stood(u, at) implies #[trigger] gives_so(
         q,
         u,
         w,
@@ -747,7 +748,7 @@ proof fn lemma_box_gives(
         names_of_texts(names) == keys_of(given),
         says_plan(written, p),
         runs(q, w, named),
-        bare(at),
+        stood(t, at),
         kept == texts_among(q.names, u.columns, u.columns.len()),
         u.stored == Map::<Text, Text>::empty(),
         plain_names(u.columns),
@@ -789,7 +790,7 @@ proof fn lemma_box_gives(
     lemma_read_box(of, written, input, names, p);
     if let means::Plan::Opaque { call, inputs, rows, sets } = p {
         let under = at.part(0);
-        assert(bare(under));
+        assert(stood(t, under));
         super::staged::lemma_gives(input.formal(), named, q, t, w, inputs[0], under);
         match table(w, inputs[0], under) {
             Err(stop) => {

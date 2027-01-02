@@ -1809,6 +1809,7 @@ pub(in crate::kql) open spec fn summarized(q: Asked, before: Tabled, s: Stage) -
                     given: before.given,
                     untold: before.untold,
                     sorted: false,
+                    beside: before.beside,
                 }
             }
         },

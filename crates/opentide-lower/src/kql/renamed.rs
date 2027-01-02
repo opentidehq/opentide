@@ -30,7 +30,7 @@ use super::narrowed::{lemma_one_each, read};
 use super::projected::{has_text, lemma_filled};
 use super::staged::{
     after_stage, at_work, bare, bare_rows, carries, fits_row, gives, gives_so, runs, sees, stands,
-    walks_stage,
+    stood, walks_stage,
 };
 use super::tree::{Does, Stage};
 use super::types::{Table, Type};
@@ -759,7 +759,7 @@ proof fn lemma_renamed_plan(
             seq![("input"@, j), ("set"@, each_pair(set)), ("drop"@, each_name(drop))],
         );
     assert forall|w: World, p: means_as::Plan, at: Scope|
-        says_plan(r, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
+        says_plan(r, p) && runs(q, w, named) && stood(more, at) implies #[trigger] gives_so(
         q,
         more,
         w,

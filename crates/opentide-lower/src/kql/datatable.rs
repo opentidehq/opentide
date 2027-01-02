@@ -38,7 +38,7 @@ use super::own::constant_in;
 use super::scalar::Row;
 use super::sourced::{knows, lemma_as_map_last, makes, walks_source};
 use super::staged::{
-    all_apart, all_fit, at_work, bare, bare_rows, fits_row, gives, gives_so, sees,
+    all_apart, all_fit, at_work, bare, bare_rows, fits_row, gives, gives_so, sees, stood,
 };
 use super::tree::{Expr, Primary, Source};
 use super::types::{Table, Type};
@@ -497,7 +497,12 @@ pub(in crate::kql) proof fn lemma_found_among(columns: Seq<(Text, Type)>, name: 
 }
 
 /// A row of such cells has the texts that its `string` columns say.
-proof fn lemma_row_fits(q: Asked, t: Tabled, columns: Seq<(String, Type)>, values: Seq<Value>)
+pub(in crate::kql) proof fn lemma_row_fits(
+    q: Asked,
+    t: Tabled,
+    columns: Seq<(String, Type)>,
+    values: Seq<Value>,
+)
     requires
         named_apart(columns),
         all_own(columns),
@@ -1108,7 +1113,7 @@ proof fn lemma_written_gives(
         reads_rows(p, columns, rows),
         super::frame::plans_said(after.s.named(), w),
         sees(q, w),
-        bare(at),
+        stood(written_table(q, s), at),
     ensures
         gives_so(q, written_table(q, s), w, p, at),
 {
@@ -1214,9 +1219,8 @@ pub(in crate::kql) proof fn lemma_written(
         if had_room(k, after) {
             reveal(gives);
             assert forall|v: World, p: means_as::Plan, at: Scope|
-                says_plan(r.plan.formal(), p) && super::staged::runs(q, v, after.s.named()) && bare(
-                    at,
-                ) implies #[trigger] gives_so(q, t, v, p, at) by {
+                says_plan(r.plan.formal(), p) && super::staged::runs(q, v, after.s.named())
+                    && stood(t, at) implies #[trigger] gives_so(q, t, v, p, at) by {
                 lemma_reads_rows(r.plan.formal(), p, names, columns, rows);
                 lemma_written_gives(
                     k,

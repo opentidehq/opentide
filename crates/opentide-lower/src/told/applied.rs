@@ -198,7 +198,7 @@ proof fn lemma_apply_node(
 }
 
 /// What the terms of an `apply` pass in for a row.
-proof fn lemma_passed(
+pub(crate) proof fn lemma_passed(
     w: World,
     params: Seq<(Text, means::Term)>,
     at: Scope,

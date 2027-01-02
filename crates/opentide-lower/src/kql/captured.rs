@@ -66,7 +66,7 @@ use super::scanned::{
 use super::sourced::lemma_map_read;
 use super::staged::{
     after_stage, all_fit, at_work, bare, bare_rows, carries, covers_stage, fits_row, gives,
-    gives_so, lemma_fits, reads_table, runs, sees, stands, walks_stage,
+    gives_so, lemma_fits, reads_table, runs, sees, stands, stood, walks_stage,
 };
 use super::sure::{
     all_covered, all_fated, all_given, given, is_sure, lemma_fated_alike, lemma_name_column,
@@ -1450,7 +1450,7 @@ proof fn lemma_first_table(
     at: Scope,
 )
     requires
-        bare(at),
+        stood(t, at),
         sees(q, w),
         t.stored == Map::<Text, Text>::empty(),
         covers_rows(q, t, p),
@@ -1740,7 +1740,7 @@ proof fn lemma_tables(
     at: Scope,
 ) -> (r: ((means_as::Plan, Scope), Seq<Record>, spec_fn(int) -> Seq<Fate<Value>>))
     requires
-        bare(at),
+        stood(t, at),
         sees(q, w),
         t.stored == Map::<Text, Text>::empty(),
         covers_rows(q, t, p),
@@ -1749,7 +1749,7 @@ proof fn lemma_tables(
     ensures
         ({
             let (first, made, fates) = r;
-            &&& bare(first.1)
+            &&& stood(t, first.1)
             &&& tells_first(q, t, e, p, w, first.0, first.1)
             &&& match table(w, first.0, first.1) {
                 Err(stop) => bared(table(w, last, at)) == Err::<Seq<Record>, Stop>(stop),
@@ -2082,7 +2082,7 @@ proof fn lemma_parse_here(
     at: Scope,
 )
     requires
-        bare(at),
+        stood(parse_made(q, t, p, e), at),
         sees(q, w),
         t.stored == Map::<Text, Text>::empty(),
         is_taken(p),
@@ -2600,7 +2600,7 @@ proof fn lemma_steps_told(
     at: Scope,
 )
     requires
-        bare(at),
+        stood(t, at),
         runs(q, w, named_plans),
         t.stored == Map::<Text, Text>::empty(),
         is_taken(p),
@@ -3028,7 +3028,7 @@ proof fn lemma_parsed_for(
             super::staged::lemma_more_named(from.plan.formal(), k.s.named(), plans, q, t);
             let (j, r) = (from.plan.formal(), to.plan.formal());
             assert forall|w: World, last: means_as::Plan, at: Scope|
-                says_plan(r, last) && runs(q, w, plans) && bare(at) implies #[trigger] gives_so(
+                says_plan(r, last) && runs(q, w, plans) && stood(u, at) implies #[trigger] gives_so(
                 q,
                 u,
                 w,

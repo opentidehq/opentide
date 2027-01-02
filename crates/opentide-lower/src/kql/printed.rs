@@ -30,7 +30,7 @@ use super::meaning::{Asked, Tabled, found, outside, type_of, value};
 use super::scalar::Row;
 use super::sourced::{covers_source, knows, makes, same_columns, walks_source};
 use super::staged::{
-    all_apart, all_fit, at_work, bare, bare_rows, fits_row, gives, gives_so, sees,
+    all_apart, all_fit, at_work, bare, bare_rows, fits_row, gives, gives_so, sees, stood,
 };
 use super::tree::{Expr, Gives, Item, Primary, Says, Source, Stands};
 use super::types::{Table, Type};
@@ -179,6 +179,7 @@ spec fn start(q: Asked) -> Tabled {
         given: q.given,
         untold: false,
         sorted: false,
+        beside: None,
     }
 }
 
@@ -334,7 +335,7 @@ proof fn lemma_printed_gives(
         says_plan(j, p),
         super::frame::plans_said(after.s.named(), w),
         sees(q, w),
-        bare(at),
+        stood(t, at),
         t == printed(q, s),
     ensures
         gives_so(q, t, w, p, at),
@@ -522,9 +523,8 @@ proof fn lemma_printed(
             assert(at_work(after, r, q, t));
             reveal(gives);
             assert forall|v: World, p: means_as::Plan, at: Scope|
-                says_plan(r.plan.formal(), p) && super::staged::runs(q, v, after.s.named()) && bare(
-                    at,
-                ) implies #[trigger] gives_so(q, t, v, p, at) by {
+                says_plan(r.plan.formal(), p) && super::staged::runs(q, v, after.s.named())
+                    && stood(t, at) implies #[trigger] gives_so(q, t, v, p, at) by {
                 lemma_printed_gives(
                     k,
                     after,

@@ -423,6 +423,7 @@ fn over_columns(of: &Expand) -> Expand {
         copied: false,
         later: Vec::new(),
         shown: same_names(&of.shown),
+        asked: None,
     }
 }
 
@@ -482,7 +483,7 @@ impl Kql<'_> {
             meant_computed(known(table.columns@), *of),
         ensures
             forall|s: Stage| (s.is matches Does::Expand(x) && x == *of) ==> #[trigger] walks_stage(*old(self), table, *final(self), r, s),
-        decreases *of,
+        decreases *of, 0nat,
     )]
     pub(super) fn computed(&mut self, table: Table, of: &Expand) -> Table {
         proof_decl! {
@@ -614,6 +615,7 @@ mod tests {
             copied: false,
             later: Vec::new(),
             shown: BTreeSet::new(),
+            asked: None,
         }
     }
 

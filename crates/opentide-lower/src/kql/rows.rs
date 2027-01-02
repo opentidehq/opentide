@@ -22,8 +22,8 @@ use super::convert::numbered;
 use super::meaning::Asked;
 #[cfg(verus_keep_ghost)]
 use super::meaning::values::{
-    Rowed, asks, by_box, by_row, either, expressed, filled, given_as, own_constant, row_for,
-    row_of as kql_row, row_outcome, rowed,
+    Rowed, asks, by_box, by_row, either, expressed, filled, filled_at, given_as, own_constant,
+    row_for, row_of as kql_row, row_outcome, rowed,
 };
 use super::own::is_kept;
 #[cfg(verus_keep_ghost)]
@@ -648,7 +648,18 @@ proof fn lemma_filled_term(r: Term, row: Row, name: Text, given: Seq<Given>)
         ) by {
             lemma_elsewhere(q, w, at, here, given, args);
             lemma_all_own(w, here, given, args);
-            assert(filled(q, of.template->0, of.absent, args, w, here, given, r.formal()));
+            assert(Asked { row: q.row, ..q } == q);
+            assert(filled_at(
+                q,
+                q.row,
+                of.template->0,
+                of.absent,
+                args,
+                w,
+                here,
+                given,
+                r.formal(),
+            ));
             assert(row_outcome(of.test, w, here, r.formal(), term(w, x, here)));
         }
     }
@@ -683,7 +694,18 @@ proof fn lemma_filled_test(r: Term, test: Predicate, row: Row, name: Text, given
         ) by {
             lemma_elsewhere(q, w, at, here, given, args);
             lemma_all_own(w, here, given, args);
-            assert(filled(q, of.template->0, of.absent, args, w, here, given, test.formal()));
+            assert(Asked { row: q.row, ..q } == q);
+            assert(filled_at(
+                q,
+                q.row,
+                of.template->0,
+                of.absent,
+                args,
+                w,
+                here,
+                given,
+                test.formal(),
+            ));
             let p = x->Bool_0;
             lemma_bool(w, p, here);
             assert(term(w, x, here) == as_value(pred(w, *p, here)));
@@ -724,7 +746,8 @@ proof fn lemma_filled_asked(
     ) by {
         lemma_elsewhere(q, w, at, here, given, args);
         lemma_all_own(w, here, given, args);
-        assert(filled(q, of.template->0, of.absent, args, w, here, given, test.formal()));
+        assert(Asked { row: q.row, ..q } == q);
+        assert(filled_at(q, q.row, of.template->0, of.absent, args, w, here, given, test.formal()));
         let f = as_value(pred(w, p, here));
         assert(row_outcome(of.test, w, here, test.formal(), f));
         assert(expressed(q, of, args)(f));

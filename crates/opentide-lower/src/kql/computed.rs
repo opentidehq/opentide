@@ -28,7 +28,7 @@ use super::meaning::tables::expanded::{
 use super::meaning::tables::rows::{has_column, picks, row_by_row, set_column, then};
 use super::meaning::tables::{after, count_of, on_row};
 use super::meaning::values::{
-    Rowed, by_box, by_row, converted, either, expressed, filled, row_outcome,
+    Rowed, by_box, by_row, converted, either, expressed, filled, filled_at, row_outcome,
 };
 use super::meaning::{self, Asked, Tabled, found, kept_as, type_of};
 use super::spread::{
@@ -625,20 +625,21 @@ proof fn lemma_expressed_alike(a: Asked, b: Asked, row: Rowed, args: Seq<Comes>,
     ensures
         expressed(b, row, args)(f),
 {
-    let (w, at, given, j) = choose|
+    let (r, w, at, given, j) = choose|
+        r: Record,
         w: opentide_semantics::meaning::World,
         at: opentide_semantics::env::Scope,
         given: Seq<crate::fill::Given>,
         j: opentide_semantics::json::Json,
     | #[trigger]
-        filled(a, row.template->0, row.absent, args, w, at, given, j) && row_outcome(
+        filled_at(a, r, row.template->0, row.absent, args, w, at, given, j) && row_outcome(
             row.test,
             w,
             at,
             j,
             f,
         );
-    assert(filled(b, row.template->0, row.absent, args, w, at, given, j));
+    assert(filled_at(b, r, row.template->0, row.absent, args, w, at, given, j));
 }
 
 /// What a string may be grows with what it is made of.

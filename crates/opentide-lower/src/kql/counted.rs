@@ -24,7 +24,7 @@ use super::meaning::tables::rows::set_value;
 use super::meaning::{Asked, Tabled, found, kept_as};
 use super::staged::{
     after_stage, at_work, bare, bare_rows, carries, fits_row, gives, gives_so, runs, sees, stands,
-    walks_stage,
+    stood, walks_stage,
 };
 use super::tree::{Does, Stage};
 use super::types::{Table, Type};
@@ -146,13 +146,10 @@ proof fn lemma_counted_plan(
     let (j, r) = (from.plan.formal(), to.plan.formal());
     let aggs = seq![aggregate_json(name, Agg::Rows)];
     assert forall|w: World, p: means_as::Plan, at: Scope|
-        says_plan(r, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
-        q,
-        counted(t, name),
-        w,
-        p,
-        at,
-    ) by {
+        says_plan(r, p) && runs(q, w, named) && stood(
+            counted(t, name),
+            at,
+        ) implies #[trigger] gives_so(q, counted(t, name), w, p, at) by {
         lemma_group_node(r, j, aggs, OnEmpty::Row.formal(), p);
         if let means_as::Plan::Group { input, on_empty, aggs: of, .. } = p {
             crate::made::nodes::lemma_set(OnEmpty::Row, on_empty->0);
