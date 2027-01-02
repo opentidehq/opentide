@@ -178,6 +178,16 @@ pub open spec fn other_space(c: char) -> bool {
 }
 
 // ---- parseCsv()
+/// A plain space.
+pub open spec fn space() -> spec_fn(char) -> bool {
+    |c: char| c == ' '
+}
+
+/// Any character but the delimiter.
+pub open spec fn other_than(delimiter: char) -> spec_fn(char) -> bool {
+    |c: char| c != delimiter
+}
+
 /// A value of a CSV text, from its start to a delimiter or the end: its text, whether it
 /// stood in quotes, and how much of the text it takes. "Quotes are optional"; with
 /// `trim`, "spaces around the separation character ... are ignored, but retained within
@@ -188,7 +198,7 @@ pub open spec fn other_space(c: char) -> bool {
 /// twice.
 pub open spec fn csv_value(s: Text, delimiter: char, trim: bool) -> Option<((Text, bool), nat)> {
     let lead = if trim {
-        run(s, |c: char| c == ' ')
+        run(s, space())
     } else {
         0
     };
@@ -199,7 +209,7 @@ pub open spec fn csv_value(s: Text, delimiter: char, trim: bool) -> Option<((Tex
             None
         } else {
             let tail = if trim {
-                run(t.skip((close + 1) as int), |c: char| c == ' ')
+                run(t.skip((close + 1) as int), space())
             } else {
                 0
             };
@@ -211,13 +221,13 @@ pub open spec fn csv_value(s: Text, delimiter: char, trim: bool) -> Option<((Tex
             }
         }
     } else {
-        let v = run(t, |c: char| c != delimiter);
+        let v = run(t, other_than(delimiter));
         let raw = t.take(v as int);
         Some(
             (
                 (
                     if trim {
-                        opentide_semantics::function::trimmed_end(raw, |c: char| c == ' ')
+                        opentide_semantics::function::trimmed_end(raw, space())
                     } else {
                         raw
                     },
