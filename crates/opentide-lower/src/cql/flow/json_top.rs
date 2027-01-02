@@ -25,7 +25,7 @@ use crate::told::plans::Ground;
 #[cfg(verus_keep_ghost)]
 use super::super::stages::parsed::{
     element_path, element_runs, json_event, json_gives, json_leaves, json_put, json_written,
-    leaves_written, member_leaves, member_path, member_runs, unsaid_leaf,
+    leaves_written, member_leaves, member_path, member_runs, said_number, unsaid_leaf,
 };
 #[cfg(verus_keep_ghost)]
 use super::super::stages::rows::{Nulls, assign_all, json_value};
@@ -79,11 +79,11 @@ pub open spec fn top_field(
     name: Text,
     nulls: Nulls,
     exclude_empty: bool,
-    written: spec_fn(Json) -> Value,
+    written: spec_fn((Text, Json)) -> Value,
 ) -> Value {
     if exists|i: int| #[trigger] is_member(members, name, i) {
         let leaf = members[choose|i: int| #[trigger] is_member(members, name, i)].1;
-        let v = top_put(leaf, written(leaf), nulls, exclude_empty);
+        let v = top_put(leaf, written((name, leaf)), nulls, exclude_empty);
         if !nests(leaf) && there(v) {
             v
         } else {
@@ -296,7 +296,7 @@ pub proof fn lemma_json_top(
     exclude_empty: bool,
     replaces: bool,
     members: Seq<(Text, Json)>,
-    written: spec_fn(Json) -> Value,
+    written: spec_fn((Text, Json)) -> Value,
 )
     requires
         there(x(field)),
@@ -308,8 +308,14 @@ pub proof fn lemma_json_top(
             #![trigger member_leaves(members, Seq::empty())[m]]
             0 <= m < member_leaves(members, Seq::empty()).len() ==> json_written(
                 member_leaves(members, Seq::empty())[m].1,
-                written(member_leaves(members, Seq::empty())[m].1),
+                written(member_leaves(members, Seq::empty())[m]),
                 g.env,
+                said_number(
+                    g.env,
+                    x(field),
+                    Seq::empty(),
+                    Seq::<char>::empty() + member_leaves(members, Seq::empty())[m].0,
+                ),
             ),
     ensures
         exists|y: Event|
@@ -333,7 +339,7 @@ pub proof fn lemma_json_top(
     reveal(parses);
     let j = Json::Object(members);
     let leaves = json_leaves(j, Seq::empty());
-    let values = Seq::new(leaves.len(), |m: int| written(leaves[m].1));
+    let values = Seq::new(leaves.len(), |m: int| written(leaves[m]));
     let prefix = Seq::<char>::empty();
     let y = json_event(x, leaves, values, prefix, nulls, exclude_empty, replaces);
     let to = Seq::new(
@@ -359,8 +365,9 @@ pub proof fn lemma_json_top(
         (#[trigger] leaves[m]).1,
         values[m],
         g.env,
+        said_number(g.env, x(field), prefix, prefix + leaves[m].0),
     ) by {}
-    assert(leaves_written(g.env, y, x, j, values, prefix, nulls, exclude_empty, replaces));
+    assert(leaves_written(g.env, y, x, x(field), j, values, prefix, nulls, exclude_empty, replaces));
     assert(Some(y)->Some_0 == y);
     assert(read_json(text_of(x(field)))->Some_0 == j);
     assert(json_gives(field, prefix, nulls, exclude_empty, replaces)(g, x, Some(y)));
@@ -384,7 +391,7 @@ proof fn lemma_top_name(
     exclude_empty: bool,
     replaces: bool,
     members: Seq<(Text, Json)>,
-    written: spec_fn(Json) -> Value,
+    written: spec_fn((Text, Json)) -> Value,
     name: Text,
 )
     requires
@@ -396,7 +403,7 @@ proof fn lemma_top_name(
         ({
             let leaves = json_leaves(Json::Object(members), Seq::empty());
             let prefix = Seq::<char>::empty();
-            let values = Seq::new(leaves.len(), |m: int| written(leaves[m].1));
+            let values = Seq::new(leaves.len(), |m: int| written(leaves[m]));
             json_event(x, leaves, values, prefix, nulls, exclude_empty, replaces)(name)
                 == top_field(x, members, name, nulls, exclude_empty, written)
         }),
@@ -405,7 +412,7 @@ proof fn lemma_top_name(
     let j = Json::Object(members);
     let leaves = json_leaves(j, Seq::empty());
     let prefix = Seq::<char>::empty();
-    let values = Seq::new(leaves.len(), |m: int| written(leaves[m].1));
+    let values = Seq::new(leaves.len(), |m: int| written(leaves[m]));
     let to = Seq::new(
         leaves.len(),
         |m: int|
@@ -431,7 +438,7 @@ proof fn lemma_top_name(
     let leaf = members[at].1;
     lemma_leaf_named(members, name);
     let v = if there_is && !nests(leaf) {
-        top_put(leaf, written(leaf), nulls, exclude_empty)
+        top_put(leaf, written((name, leaf)), nulls, exclude_empty)
     } else {
         Value::Missing
     };

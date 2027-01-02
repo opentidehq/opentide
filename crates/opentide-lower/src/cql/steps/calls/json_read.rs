@@ -33,7 +33,7 @@ use super::super::super::flow::json_terms::{
     lemma_blank_test, lemma_bracket_test, lemma_choose_else, lemma_choose_term,
     lemma_coalesce_term, lemma_element_worth, lemma_entries_term, lemma_get_term, lemma_key_there,
     lemma_kind_test, lemma_list_bracketed, lemma_made_worth, lemma_real_meets, lemma_type_term,
-    lemma_unsaid_worth, lemma_written_worth, written_value,
+    lemma_written_worth, written_value,
 };
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::layouts::sets_in;
@@ -46,7 +46,7 @@ use super::super::super::flow::{self, behind, worth_there};
 #[cfg(verus_keep_ghost)]
 use super::super::super::meaning::Layout;
 #[cfg(verus_keep_ghost)]
-use super::super::super::meaning::{Asked, column_of, field, open_name, read};
+use super::super::super::meaning::{Asked, column_of, field, read};
 #[cfg(verus_keep_ghost)]
 use super::super::super::seen::one_string;
 #[cfg(verus_keep_ghost)]
@@ -55,7 +55,8 @@ use super::super::super::stages::named::{lists_read, read_behind};
 use super::super::super::stages::parsed::huge;
 #[cfg(verus_keep_ghost)]
 use super::super::super::stages::parsed::{
-    each_zero_or_one, json_args, json_gives, json_means, read_or_outside, under,
+    each_zero_or_one, json_args, json_gives, json_means, read_or_outside, said_number, said_value,
+    under,
 };
 #[cfg(verus_keep_ghost)]
 use super::super::super::stages::rows::Nulls;
@@ -72,10 +73,11 @@ use crate::cql::json::KEYS;
 use crate::esql::value::stored;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{Choice, Constant, Op, Plan, Predicate, Term};
+use crate::form::{Argument, Boxed, Choice, Constant, Op, Plan, Predicate, Term, Why};
 #[cfg(verus_keep_ghost)]
 use crate::made::{
-    Reads, call_json, cases_say, each, says as says_predicate, says_plan, says_term,
+    Reads, argument_says, box_says, call_json, cases_say, each, says as says_predicate, says_plan,
+    says_term,
 };
 use crate::placed::{self, put, term};
 #[cfg(verus_keep_ghost)]
@@ -85,7 +87,11 @@ use crate::told::{
     child, gives, lemma_any_tells, lemma_constant_worth, lemma_present_tells, lemma_tests_tell,
     lemma_text_worth, tells, true_when, type_said, worth,
 };
-use crate::words::Case;
+#[cfg(verus_keep_ghost)]
+use crate::told::{answer, argument_gives, lemma_box_gives};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::one;
+use crate::words::{Case, Depends, OnFailure, Repeats};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::taken;
 #[cfg(verus_keep_ghost)]
@@ -113,15 +119,26 @@ verus! {
 /// The names that a stage answers for.
 type Named = spec_fn(Text) -> bool;
 
+/// What LogScale answers from values alone, of one event, is one string.
+proof fn lemma_flat_answer(e: Env, name: Text, values: Seq<Value>)
+    requires
+        super::super::super::seen::vendors(e),
+    ensures
+        one_string(answer(e, name, values)),
+        one(answer(e, name, values)) == answer(e, name, values),
+{
+}
+
 /// What the module's column holds, as a term of the row reads it.
 pub(super) open spec fn held(q: Asked) -> Value {
     read(q, object())
 }
 
-/// What the case of a `real` gives: one of a size of 2^63 or more is asked for.
-pub(super) open spec fn real_said(e: Env, u: Value) -> Value {
+/// What the case of a `real` gives: for one of a size of 2^63 or more, the answer `long`
+/// for its member.
+pub(super) open spec fn real_said(u: Value, long: Value) -> Value {
     if huge(u) {
-        (e.opened)(open_name("json_text"@)).value
+        long
     } else {
         written_value(u)
     }
@@ -133,10 +150,10 @@ pub(super) open spec fn of_kind(u: Value, kinds: Seq<Text>) -> bool {
 }
 
 /// The first case that holds reads the value of the object.
-proof fn lemma_cases_read(w: World, u: Value, off: bool)
+proof fn lemma_cases_read(w: World, u: Value, off: bool, v: Value)
     requires
         !off ==> !bracketed(u),
-        one_string((w.env.opened)(open_name("json_text"@)).value),
+        one_string(v),
     ensures
         !off ==> chosen_of(
             seq![
@@ -149,11 +166,11 @@ proof fn lemma_cases_read(w: World, u: Value, off: bool)
             seq![
                 Value::Missing,
                 cast(u, Kind::Str, None, Fraction::Cut),
-                real_said(w.env, u),
-                (w.env.opened)(open_name("json_text"@)).value,
+                real_said(u, v),
+                said_value(w.env, u),
                 Value::Missing,
             ],
-        ) == read_value(w.env, u),
+        ) == read_value(w.env, u, v),
         off ==> chosen_of(
             seq![
                 off,
@@ -165,8 +182,8 @@ proof fn lemma_cases_read(w: World, u: Value, off: bool)
             seq![
                 Value::Missing,
                 cast(u, Kind::Str, None, Fraction::Cut),
-                real_said(w.env, u),
-                (w.env.opened)(open_name("json_text"@)).value,
+                real_said(u, v),
+                said_value(w.env, u),
                 Value::Missing,
             ],
         ) == Value::Missing,
@@ -193,8 +210,8 @@ proof fn lemma_cases_read(w: World, u: Value, off: bool)
     let values = seq![
         Value::Missing,
         cast(u, Kind::Str, None, Fraction::Cut),
-        real_said(w.env, u),
-        (w.env.opened)(open_name("json_text"@)).value,
+        real_said(u, v),
+        said_value(w.env, u),
         Value::Missing,
     ];
     let (h1, v1) = (holds.drop_first(), values.drop_first());
@@ -295,11 +312,12 @@ pub(super) open spec fn said_of(
     paths: Seq<Seq<Text>>,
     ex: bool,
     nulls: Nulls,
+    long: Value,
 ) -> Seq<Value> {
     if paths.len() == 1 {
-        seq![first_of(found_of(e, of, paths, ex, nulls))]
+        seq![first_of(found_of(e, of, paths, ex, nulls, long))]
     } else {
-        found_of(e, of, paths, ex, nulls)
+        found_of(e, of, paths, ex, nulls, long)
     }
 }
 
@@ -363,16 +381,28 @@ spec fn cut_at(head: Text, rest: Seq<Seq<Text>>, i: int) -> Seq<Text> {
 spec fn is_case(
     of: (Predicate, Term),
     holds: spec_fn(Value) -> bool,
-    value: spec_fn(Env, Value) -> Value,
+    value: spec_fn(Env, Value, Value) -> Value,
+    names: crate::told::plans::Names,
+    long: Term,
 ) -> bool {
-    forall|w: World, s: Scope, q: Asked|
-        #![trigger true_when(w, of.0, s, holds(held(q)))]
-        q.row == s.row ==> true_when(w, of.0, s, holds(held(q))) && (holds(held(q)) ==> worth(
+    forall|w: World, s: Scope, q: Asked, v: Value|
+        #![trigger true_when(w, of.0, s, holds(held(q))), worth(w, long, s, v)]
+        q.row == s.row && has_plans(w, names) && worth(w, long, s, v) ==> true_when(
             w,
-            of.1,
+            of.0,
             s,
-            value(w.env, held(q)),
-        ))
+            holds(held(q)),
+        ) && (holds(held(q)) ==> worth(w, of.1, s, value(w.env, held(q), v)))
+}
+
+/// The same, whichever term asks for the long numbers.
+spec fn any_case(
+    of: (Predicate, Term),
+    holds: spec_fn(Value) -> bool,
+    value: spec_fn(Env, Value, Value) -> Value,
+    names: crate::told::plans::Names,
+) -> bool {
+    forall|long: Term| #[trigger] is_case(of, holds, value, names, long)
 }
 
 proof fn lemma_case(
@@ -381,14 +411,19 @@ proof fn lemma_case(
     q: Asked,
     of: (Predicate, Term),
     holds: spec_fn(Value) -> bool,
-    value: spec_fn(Env, Value) -> Value,
+    value: spec_fn(Env, Value, Value) -> Value,
+    names: crate::told::plans::Names,
+    long: Term,
+    v: Value,
 )
     requires
-        is_case(of, holds, value),
+        is_case(of, holds, value, names, long),
         q.row == s.row,
+        has_plans(w, names),
+        worth(w, long, s, v),
     ensures
         true_when(w, of.0, s, holds(held(q))),
-        holds(held(q)) ==> worth(w, of.1, s, value(w.env, held(q))),
+        holds(held(q)) ==> worth(w, of.1, s, value(w.env, held(q), v)),
 {
     reveal(is_case);
     assert(true_when(w, of.0, s, holds(held(q))));
@@ -408,13 +443,13 @@ spec fn case_holds(of: Value, keys: Seq<Text>) -> Seq<bool> {
 }
 
 /// What the five cases give.
-spec fn case_values(e: Env, of: Value, keys: Seq<Text>) -> Seq<Value> {
+spec fn case_values(e: Env, of: Value, keys: Seq<Text>, v: Value) -> Seq<Value> {
     let u = got(of, keys);
     seq![
         Value::Missing,
         cast(u, Kind::Str, None, Fraction::Cut),
-        real_said(e, u),
-        (e.opened)(open_name("json_text"@)).value,
+        real_said(u, v),
+        said_value(e, u),
         Value::Missing,
     ]
 }
@@ -425,30 +460,35 @@ proof fn lemma_rest_cases(
     q: Asked,
     keys: Seq<Text>,
     rest: Seq<(Predicate, Term)>,
+    names: crate::told::plans::Names,
+    long: Term,
+    v: Value,
 )
     requires
         q.row == s.row,
+        has_plans(w, names),
+        worth(w, long, s, v),
         rest.len() == 5,
-        is_case(rest[0], |o: Value| off_the_way(o, keys), |e: Env, o: Value| Value::Missing),
+        is_case(rest[0], |o: Value| off_the_way(o, keys), |e: Env, o: Value, v: Value| Value::Missing, names, long),
         is_case(
             rest[1],
             |o: Value| of_kind(got(o, keys), seq!["string"@, "int"@]),
-            |e: Env, o: Value| cast(got(o, keys), Kind::Str, None, Fraction::Cut),
+            |e: Env, o: Value, v: Value| cast(got(o, keys), Kind::Str, None, Fraction::Cut), names, long
         ),
         is_case(
             rest[2],
             |o: Value| of_kind(got(o, keys), seq!["real"@]),
-            |e: Env, o: Value| real_said(e, got(o, keys)),
+            |e: Env, o: Value, v: Value| real_said(got(o, keys), v), names, long
         ),
         is_case(
             rest[3],
             |o: Value| of_kind(got(o, keys), seq!["bool"@]),
-            |e: Env, o: Value| (e.opened)(open_name("json_text"@)).value,
+            |e: Env, o: Value, v: Value| said_value(e, got(o, keys)), names, long
         ),
         is_case(
             rest[4],
             |o: Value| of_kind(got(o, keys), seq!["map"@, "list"@]),
-            |e: Env, o: Value| Value::Missing,
+            |e: Env, o: Value, v: Value| Value::Missing, names, long
         ),
     ensures
         forall|i: int|
@@ -458,7 +498,7 @@ proof fn lemma_rest_cases(
                 w,
                 (#[trigger] rest[i]).1,
                 s,
-                case_values(w.env, held(q), keys)[i],
+                case_values(w.env, held(q), keys, v)[i],
             ),
 {
     hide(got);
@@ -469,7 +509,7 @@ proof fn lemma_rest_cases(
         q,
         rest[0],
         |o: Value| off_the_way(o, keys),
-        |e: Env, o: Value| Value::Missing,
+        |e: Env, o: Value, v: Value| Value::Missing, names, long, v,
     );
     lemma_case(
         w,
@@ -477,7 +517,7 @@ proof fn lemma_rest_cases(
         q,
         rest[1],
         |o: Value| of_kind(got(o, keys), seq!["string"@, "int"@]),
-        |e: Env, o: Value| cast(got(o, keys), Kind::Str, None, Fraction::Cut),
+        |e: Env, o: Value, v: Value| cast(got(o, keys), Kind::Str, None, Fraction::Cut), names, long, v,
     );
     lemma_case(
         w,
@@ -485,7 +525,7 @@ proof fn lemma_rest_cases(
         q,
         rest[2],
         |o: Value| of_kind(got(o, keys), seq!["real"@]),
-        |e: Env, o: Value| real_said(e, got(o, keys)),
+        |e: Env, o: Value, v: Value| real_said(got(o, keys), v), names, long, v,
     );
     lemma_case(
         w,
@@ -493,7 +533,7 @@ proof fn lemma_rest_cases(
         q,
         rest[3],
         |o: Value| of_kind(got(o, keys), seq!["bool"@]),
-        |e: Env, o: Value| (e.opened)(open_name("json_text"@)).value,
+        |e: Env, o: Value, v: Value| said_value(e, got(o, keys)), names, long, v,
     );
     lemma_case(
         w,
@@ -501,7 +541,7 @@ proof fn lemma_rest_cases(
         q,
         rest[4],
         |o: Value| of_kind(got(o, keys), seq!["map"@, "list"@]),
-        |e: Env, o: Value| Value::Missing,
+        |e: Env, o: Value, v: Value| Value::Missing, names, long, v,
     );
 }
 
@@ -651,10 +691,11 @@ pub(super) open spec fn along(
     keys: Seq<Text>,
     ex: bool,
     mark: Option<Text>,
+    long: Value,
 ) -> Value {
     match mark {
-        None => read_along(e, of, keys, ex),
-        Some(m) => first_of(seq![read_along(e, of, keys, ex), null_along(of, keys, m, true)]),
+        None => read_along(e, of, keys, ex, long),
+        Some(m) => first_of(seq![read_along(e, of, keys, ex, long), null_along(of, keys, m, true)]),
     }
 }
 
@@ -670,6 +711,7 @@ proof fn lemma_value_there(
     blank: (Predicate, Term),
     marked: Seq<(Predicate, Term)>,
     mark: Option<Text>,
+    long: Term,
 )
     requires
         forall|g: crate::told::plans::Ground| #[trigger] (names.given)(g) ==> flow::vendors(g),
@@ -687,26 +729,26 @@ proof fn lemma_value_there(
                 s,
                 Value::Missing,
             ),
-        is_case(rest[0], |o: Value| off_the_way(o, keys), |e: Env, o: Value| Value::Missing),
+        is_case(rest[0], |o: Value| off_the_way(o, keys), |e: Env, o: Value, v: Value| Value::Missing, names, long),
         is_case(
             rest[1],
             |o: Value| of_kind(got(o, keys), seq!["string"@, "int"@]),
-            |e: Env, o: Value| cast(got(o, keys), Kind::Str, None, Fraction::Cut),
+            |e: Env, o: Value, v: Value| cast(got(o, keys), Kind::Str, None, Fraction::Cut), names, long
         ),
         is_case(
             rest[2],
             |o: Value| of_kind(got(o, keys), seq!["real"@]),
-            |e: Env, o: Value| real_said(e, got(o, keys)),
+            |e: Env, o: Value, v: Value| real_said(got(o, keys), v), names, long
         ),
         is_case(
             rest[3],
             |o: Value| of_kind(got(o, keys), seq!["bool"@]),
-            |e: Env, o: Value| (e.opened)(open_name("json_text"@)).value,
+            |e: Env, o: Value, v: Value| said_value(e, got(o, keys)), names, long
         ),
         is_case(
             rest[4],
             |o: Value| of_kind(got(o, keys), seq!["map"@, "list"@]),
-            |e: Env, o: Value| Value::Missing,
+            |e: Env, o: Value, v: Value| Value::Missing, names, long
         ),
         keys.len() > 0,
         forall|x: means::Term| #[trigger]
@@ -728,14 +770,10 @@ proof fn lemma_value_there(
                 key_found(got(held(q), keys.drop_last()), keys.last()),
             ) && worth(w, marked[0].1, s, Value::Str(mark->0)),
     ensures
-        forall|w: World, s: Scope, q: Asked|
-            #![trigger worth(w, r, s, along(w.env, held(q), keys, ex, mark))]
-            has_plans(w, names) && q.row == s.row && q.env == w.env ==> worth(
-                w,
-                r,
-                s,
-                along(w.env, held(q), keys, ex, mark),
-            ),
+        forall|w: World, s: Scope, q: Asked, v: Value|
+            #![trigger worth(w, r, s, along(w.env, held(q), keys, ex, mark, v))]
+            has_plans(w, names) && q.row == s.row && q.env == w.env && worth(w, long, s, v)
+                && one_string(v) ==> worth(w, r, s, along(w.env, held(q), keys, ex, mark, v)),
 {
     hide(along);
     hide(key_found);
@@ -743,14 +781,10 @@ proof fn lemma_value_there(
     hide(blank_said);
     hide(got);
     hide(off_the_way);
-    assert forall|w: World, s: Scope, q: Asked|
-        #![trigger worth(w, r, s, along(w.env, held(q), keys, ex, mark))]
-        has_plans(w, names) && q.row == s.row && q.env == w.env implies worth(
-        w,
-        r,
-        s,
-        along(w.env, held(q), keys, ex, mark),
-    ) by {
+    assert forall|w: World, s: Scope, q: Asked, v: Value|
+        #![trigger worth(w, r, s, along(w.env, held(q), keys, ex, mark, v))]
+        has_plans(w, names) && q.row == s.row && q.env == w.env && worth(w, long, s, v)
+            && one_string(v) implies worth(w, r, s, along(w.env, held(q), keys, ex, mark, v)) by {
         assert((names.given)(ground(w)));
         assert(crate::cql::seen::vendors(w.env));
         if ex {
@@ -764,7 +798,7 @@ proof fn lemma_value_there(
                 key_found(got(held(q), keys.drop_last()), keys.last()),
             ));
         }
-        lemma_member_value(w, s, q, keys, r, choice, all, ex, rest, blank, marked, mark);
+        lemma_member_value(w, s, q, keys, r, choice, all, ex, rest, blank, marked, mark, names, long, v);
     }
 }
 
@@ -800,9 +834,14 @@ proof fn lemma_member_value(
     blank: (Predicate, Term),
     marked: Seq<(Predicate, Term)>,
     mark: Option<Text>,
+    names: crate::told::plans::Names,
+    long: Term,
+    v: Value,
 )
     requires
-        one_string((w.env.opened)(open_name("json_text"@)).value),
+        has_plans(w, names),
+        worth(w, long, s, v),
+        one_string(v),
         q.row == s.row,
         rest.len() == 5,
         all == if ex {
@@ -812,26 +851,26 @@ proof fn lemma_member_value(
         },
         ex ==> true_when(w, blank.0, s, blank_said(w, got(held(q), keys))),
         ex ==> worth(w, blank.1, s, Value::Missing),
-        is_case(rest[0], |o: Value| off_the_way(o, keys), |e: Env, o: Value| Value::Missing),
+        is_case(rest[0], |o: Value| off_the_way(o, keys), |e: Env, o: Value, v: Value| Value::Missing, names, long),
         is_case(
             rest[1],
             |o: Value| of_kind(got(o, keys), seq!["string"@, "int"@]),
-            |e: Env, o: Value| cast(got(o, keys), Kind::Str, None, Fraction::Cut),
+            |e: Env, o: Value, v: Value| cast(got(o, keys), Kind::Str, None, Fraction::Cut), names, long
         ),
         is_case(
             rest[2],
             |o: Value| of_kind(got(o, keys), seq!["real"@]),
-            |e: Env, o: Value| real_said(e, got(o, keys)),
+            |e: Env, o: Value, v: Value| real_said(got(o, keys), v), names, long
         ),
         is_case(
             rest[3],
             |o: Value| of_kind(got(o, keys), seq!["bool"@]),
-            |e: Env, o: Value| (e.opened)(open_name("json_text"@)).value,
+            |e: Env, o: Value, v: Value| said_value(e, got(o, keys)), names, long
         ),
         is_case(
             rest[4],
             |o: Value| of_kind(got(o, keys), seq!["map"@, "list"@]),
-            |e: Env, o: Value| Value::Missing,
+            |e: Env, o: Value, v: Value| Value::Missing, names, long
         ),
         keys.len() > 0,
         forall|x: means::Term| #[trigger]
@@ -852,7 +891,7 @@ proof fn lemma_member_value(
         ),
         mark is Some ==> worth(w, marked[0].1, s, Value::Str(mark->0)),
     ensures
-        worth(w, r, s, along(w.env, held(q), keys, ex, mark)),
+        worth(w, r, s, along(w.env, held(q), keys, ex, mark, v)),
 {
     hide(key_found);
     hide(read_value);
@@ -865,8 +904,8 @@ proof fn lemma_member_value(
     let u = got(held(q), keys);
     let off = off_the_way(held(q), keys);
     let holds = case_holds(held(q), keys);
-    let values = case_values(w.env, held(q), keys);
-    lemma_rest_cases(w, s, q, keys, rest);
+    let values = case_values(w.env, held(q), keys, v);
+    lemma_rest_cases(w, s, q, keys, rest, names, long, v);
     reveal(case_holds);
     reveal(case_values);
     let all_holds = with_blank(holds, ex, blank_said(w, u));
@@ -922,10 +961,10 @@ proof fn lemma_member_value(
     assert(!off ==> !bracketed(u)) by {
         lemma_off_at(held(q), keys);
     }
-    lemma_choice_read(w, u, off, ex);
-    lemma_read_along_is(w.env, held(q), keys, ex);
-    let read_it = read_along(w.env, held(q), keys, ex);
-    let said = along(w.env, held(q), keys, ex, mark);
+    lemma_choice_read(w, u, off, ex, v);
+    lemma_read_along_is(w.env, held(q), keys, ex, v);
+    let read_it = read_along(w.env, held(q), keys, ex, v);
+    let said = along(w.env, held(q), keys, ex, mark, v);
     assert(chosen_of(more_holds, more_values) == said) by {
         if mark is Some {
             let found = key_found(got(held(q), keys.drop_last()), keys.last());
@@ -968,9 +1007,9 @@ spec fn with_blank_value(values: Seq<Value>, ex: bool) -> Seq<Value> {
 }
 
 /// The first case that holds reads the value, with or without the case of an empty text.
-proof fn lemma_choice_read(w: World, u: Value, off: bool, ex: bool)
+proof fn lemma_choice_read(w: World, u: Value, off: bool, ex: bool, v: Value)
     requires
-        one_string((w.env.opened)(open_name("json_text"@)).value),
+        one_string(v),
         !off ==> !bracketed(u),
     ensures
         chosen_of(
@@ -989,8 +1028,8 @@ proof fn lemma_choice_read(w: World, u: Value, off: bool, ex: bool)
                 seq![
                     Value::Missing,
                     cast(u, Kind::Str, None, Fraction::Cut),
-                    real_said(w.env, u),
-                    (w.env.opened)(open_name("json_text"@)).value,
+                    real_said(u, v),
+                    said_value(w.env, u),
                     Value::Missing,
                 ],
                 ex,
@@ -998,7 +1037,7 @@ proof fn lemma_choice_read(w: World, u: Value, off: bool, ex: bool)
         ) == if off {
             Value::Missing
         } else {
-            read_value(w.env, blanked(u, ex))
+            read_value(w.env, blanked(u, ex), v)
         },
 {
     hide(read_value);
@@ -1017,8 +1056,8 @@ proof fn lemma_choice_read(w: World, u: Value, off: bool, ex: bool)
     let values = seq![
         Value::Missing,
         cast(u, Kind::Str, None, Fraction::Cut),
-        real_said(w.env, u),
-        (w.env.opened)(open_name("json_text"@)).value,
+        real_said(u, v),
+        said_value(w.env, u),
         Value::Missing,
     ];
     let empty = ex && blank_said(w, u);
@@ -1042,7 +1081,7 @@ proof fn lemma_choice_read(w: World, u: Value, off: bool, ex: bool)
         }
     }
     assert(!either ==> !bracketed(u));
-    lemma_cases_read(w, u, either);
+    lemma_cases_read(w, u, either, v);
     assert(joined =~= seq![
         either,
         of_kind(u, seq!["string"@, "int"@]),
@@ -1050,11 +1089,11 @@ proof fn lemma_choice_read(w: World, u: Value, off: bool, ex: bool)
         of_kind(u, seq!["bool"@]),
         of_kind(u, seq!["map"@, "list"@]),
     ]);
-    assert(!either ==> chosen_of(joined, values) == read_value(w.env, u));
+    assert(!either ==> chosen_of(joined, values) == read_value(w.env, u, v));
     assert(either ==> chosen_of(joined, values) == Value::Missing);
     assert(!either ==> blanked(u, ex) == u);
     assert(either && !off ==> blanked(u, ex) == Value::Missing);
-    assert(read_value(w.env, Value::Missing) == Value::Missing) by {
+    assert(read_value(w.env, Value::Missing, v) == Value::Missing) by {
         reveal(read_value);
     }
 }
@@ -1069,14 +1108,14 @@ proof fn lemma_off_at(of: Value, keys: Seq<Text>)
     assert(keys.take(keys.len() as int) =~= keys);
 }
 
-proof fn lemma_read_along_is(e: Env, of: Value, keys: Seq<Text>, ex: bool)
+proof fn lemma_read_along_is(e: Env, of: Value, keys: Seq<Text>, ex: bool, v: Value)
     requires
         keys.len() > 0,
     ensures
-        read_along(e, of, keys, ex) == if off_the_way(of, keys) {
+        read_along(e, of, keys, ex, v) == if off_the_way(of, keys) {
             Value::Missing
         } else {
-            read_value(e, blanked(got(of, keys), ex))
+            read_value(e, blanked(got(of, keys), ex), v)
         },
 {
 }
@@ -1153,21 +1192,34 @@ proof fn lemma_field_there(
     old: Term,
     args: Seq<Term>,
     nulls: Nulls,
+    from: Text,
+    prefix: Text,
+    long: Term,
 )
     requires
         paths == cuts(parts),
         parts.len() > 0,
-        forall|e: Env, of: Value|
-            (#[trigger] said_of(e, of, paths, ex, nulls)).len() == before.len(),
+        forall|e: Env, of: Value, v: Value|
+            (#[trigger] said_of(e, of, paths, ex, nulls, v)).len() == before.len(),
         args == before.push(old),
         made.formal() == call_json("coalesce"@, each(args)),
         forall|y: means::Term| #[trigger] says_term(r.formal(), y) ==> says_term(made.formal(), y),
-        forall|i: int, w: World, s: Scope, q: Asked|
+        forall|i: int, w: World, s: Scope, q: Asked, v: Value|
             0 <= i < before.len() && has_plans(w, names) && q.row == s.row && q.env == w.env
-                ==> #[trigger] worth(w, before[i], s, said_of(w.env, held(q), paths, ex, nulls)[i]),
+                && worth(w, long, s, v) && one_string(v) ==> #[trigger] worth(
+                w,
+                before[i],
+                s,
+                said_of(w.env, held(q), paths, ex, nulls, v)[i],
+            ),
+        forall|q: Asked, w: World, s: Scope|
+            (super::super::super::seen::Place { query, cols: layout }).sees(q, w, s) && has_plans(
+                w,
+                names,
+            ) ==> #[trigger] worth(w, long, s, said_number(w.env, field(q, from), prefix, name)),
         had_there(names, query, layout, name, old),
     ensures
-        worth_there(names, query, layout, r, column_says(Seq::empty(), parts, name, ex, nulls)),
+        worth_there(names, query, layout, r, column_says(from, parts, name, ex, nulls, prefix)),
 {
     hide(read_value);
     hide(got);
@@ -1175,7 +1227,7 @@ proof fn lemma_field_there(
     hide(said_of);
     hide(column_says);
     reveal(had_there);
-    let says = column_says(Seq::empty(), parts, name, ex, nulls);
+    let says = column_says(from, parts, name, ex, nulls, prefix);
     assert forall|w: World, here: Scope|
         has_plans(w, names) && #[trigger] flow::sound(
             ground(w),
@@ -1189,7 +1241,20 @@ proof fn lemma_field_there(
         says(flow::asked(ground(w), query, layout, here.row)),
     ) by {
         let q = flow::asked(ground(w), query, layout, here.row);
-        lemma_field_here(ex, w, here, q, parts, name, r, made, before, old, args, nulls);
+        assert((super::super::super::seen::Place { query, cols: layout }).sees(q, w, here)) by {
+            assert((names.given)(ground(w)));
+            assert(q.env == w.env);
+            assert(q.row == here.row);
+        }
+        let v = said_number(w.env, field(q, from), prefix, name);
+        assert(worth(w, long, here, v));
+        assert forall|i: int| 0 <= i < before.len() implies worth(
+            w,
+            #[trigger] before[i],
+            here,
+            said_of(w.env, held(q), paths, ex, nulls, v)[i],
+        ) by {}
+        lemma_field_here(ex, w, here, q, parts, name, r, made, before, old, args, nulls, from, prefix);
     }
 }
 
@@ -1208,17 +1273,19 @@ proof fn lemma_field_here(
     old: Term,
     args: Seq<Term>,
     nulls: Nulls,
+    from: Text,
+    prefix: Text,
 )
     requires
         parts.len() > 0,
-        said_of(w.env, held(q), cuts(parts), ex, nulls).len() == before.len(),
+        said_of(w.env, held(q), cuts(parts), ex, nulls, said_number(w.env, field(q, from), prefix, name)).len() == before.len(),
         args == before.push(old),
         forall|i: int|
             0 <= i < before.len() ==> worth(
                 w,
                 #[trigger] before[i],
                 here,
-                said_of(w.env, held(q), cuts(parts), ex, nulls)[i],
+                said_of(w.env, held(q), cuts(parts), ex, nulls, said_number(w.env, field(q, from), prefix, name))[i],
             ),
         worth(w, old, here, field(q, name)),
         made.formal() == call_json("coalesce"@, each(args)),
@@ -1226,13 +1293,13 @@ proof fn lemma_field_here(
         one_string(field(q, name)),
         q.env == w.env,
     ensures
-        worth(w, r, here, column_says(Seq::empty(), parts, name, ex, nulls)(q)),
+        worth(w, r, here, column_says(from, parts, name, ex, nulls, prefix)(q)),
 {
     hide(said_of);
     hide(column_says);
     hide(cuts);
     hide(got);
-    let said = said_of(w.env, held(q), cuts(parts), ex, nulls);
+    let said = said_of(w.env, held(q), cuts(parts), ex, nulls, said_number(w.env, field(q, from), prefix, name));
     assert(args[said.len() as int] == old);
     assert forall|i: int| 0 <= i < said.len() implies worth(
         w,
@@ -1242,7 +1309,7 @@ proof fn lemma_field_here(
     ) by {
         assert(args[i] == before[i]);
     }
-    lemma_member_field(ex, w, here, q, parts, name, r, made, args, nulls);
+    lemma_member_field(ex, w, here, q, parts, name, r, made, args, nulls, from, prefix);
 }
 
 /// Whether the text of `handleNull` is the one that the query asks for.
@@ -1261,28 +1328,29 @@ proof fn lemma_found_of_one(
     ex: bool,
     nulls: Nulls,
     mark: Option<Text>,
+    long: Value,
 )
     requires
         paths.len() == 1,
         mark matches Some(m) ==> !(nulls is Discard) && m == mark_text(nulls),
         mark is None ==> nulls is Discard,
     ensures
-        first_of(found_of(e, of, paths, ex, nulls)) == along(e, of, paths[0], ex, mark),
+        first_of(found_of(e, of, paths, ex, nulls, long)) == along(e, of, paths[0], ex, mark, long),
 {
     hide(read_value);
     hide(got);
     hide(null_along);
-    let read_it = read_along(e, of, paths[0], ex);
-    assert(reads_of(e, of, paths, ex) =~= seq![read_it]);
+    let read_it = read_along(e, of, paths[0], ex, long);
+    assert(reads_of(e, of, paths, ex, long) =~= seq![read_it]);
     reveal_with_fuel(first_of, 3);
     match mark {
         None => {
-            assert(found_of(e, of, paths, ex, nulls) =~= seq![read_it]);
+            assert(found_of(e, of, paths, ex, nulls, long) =~= seq![read_it]);
             assert(seq![read_it].drop_first() =~= Seq::<Value>::empty());
         },
         Some(m) => {
             let none = null_along(of, paths[0], m, true);
-            assert(found_of(e, of, paths, ex, nulls) =~= seq![read_it, none]);
+            assert(found_of(e, of, paths, ex, nulls, long) =~= seq![read_it, none]);
         },
     }
 }
@@ -1299,20 +1367,22 @@ proof fn lemma_member_field(
     made: Term,
     args: Seq<Term>,
     nulls: Nulls,
+    from: Text,
+    prefix: Text,
 )
     requires
         parts.len() > 0,
-        args.len() == said_of(w.env, held(q), cuts(parts), ex, nulls).len() + 1,
+        args.len() == said_of(w.env, held(q), cuts(parts), ex, nulls, said_number(w.env, field(q, from), prefix, name)).len() + 1,
         forall|i: int|
-            0 <= i < said_of(w.env, held(q), cuts(parts), ex, nulls).len() ==> worth(
+            0 <= i < said_of(w.env, held(q), cuts(parts), ex, nulls, said_number(w.env, field(q, from), prefix, name)).len() ==> worth(
                 w,
                 #[trigger] args[i],
                 here,
-                said_of(w.env, held(q), cuts(parts), ex, nulls)[i],
+                said_of(w.env, held(q), cuts(parts), ex, nulls, said_number(w.env, field(q, from), prefix, name))[i],
             ),
         worth(
             w,
-            args[said_of(w.env, held(q), cuts(parts), ex, nulls).len() as int],
+            args[said_of(w.env, held(q), cuts(parts), ex, nulls, said_number(w.env, field(q, from), prefix, name)).len() as int],
             here,
             field(q, name),
         ),
@@ -1321,14 +1391,14 @@ proof fn lemma_member_field(
         one_string(field(q, name)),
         q.env == w.env,
     ensures
-        worth(w, r, here, column_says(Seq::empty(), parts, name, ex, nulls)(q)),
+        worth(w, r, here, column_says(from, parts, name, ex, nulls, prefix)(q)),
 {
     hide(read_value);
     hide(got);
     hide(cuts);
     hide(found_of);
     let paths = cuts(parts);
-    let said = said_of(w.env, held(q), paths, ex, nulls);
+    let said = said_of(w.env, held(q), paths, ex, nulls, said_number(w.env, field(q, from), prefix, name));
     let had = field(q, name);
     let texts = said.push(had);
     assert forall|i: int| 0 <= i < args.len() implies worth(
@@ -1341,7 +1411,7 @@ proof fn lemma_member_field(
             assert(texts[i] == said[i]);
         }
     }
-    lemma_said_flat(w.env, held(q), paths, ex, nulls);
+    lemma_said_flat(w.env, held(q), paths, ex, nulls, said_number(w.env, field(q, from), prefix, name));
     assert forall|i: int| 0 <= i < texts.len() implies !((#[trigger] texts[i]) is List) by {
         if i < said.len() {
             assert(texts[i] == said[i]);
@@ -1349,7 +1419,7 @@ proof fn lemma_member_field(
     }
     lemma_coalesce_term(w, made, args, here, texts);
     lemma_first_push(said, had);
-    assert(first_of(said) == first_of(found_of(w.env, held(q), paths, ex, nulls))) by {
+    assert(first_of(said) == first_of(found_of(w.env, held(q), paths, ex, nulls, said_number(w.env, field(q, from), prefix, name)))) by {
         if paths.len() == 1 {
             reveal_with_fuel(first_of, 3);
             assert(said.drop_first() =~= Seq::<Value>::empty());
@@ -1359,31 +1429,33 @@ proof fn lemma_member_field(
 }
 
 /// None of what the terms of a column are worth is a list.
-proof fn lemma_said_flat(e: Env, of: Value, paths: Seq<Seq<Text>>, ex: bool, nulls: Nulls)
+proof fn lemma_said_flat(e: Env, of: Value, paths: Seq<Seq<Text>>, ex: bool, nulls: Nulls, long: Value)
+    requires
+        one_string(long),
     ensures
         forall|i: int|
-            0 <= i < said_of(e, of, paths, ex, nulls).len() ==> !((#[trigger] said_of(
+            0 <= i < said_of(e, of, paths, ex, nulls, long).len() ==> !((#[trigger] said_of(
                 e,
                 of,
                 paths,
                 ex,
-                nulls,
+                nulls, long,
             )[i]) is List),
 {
     hide(read_value);
     hide(got);
     hide(null_along);
-    let said = said_of(e, of, paths, ex, nulls);
+    let said = said_of(e, of, paths, ex, nulls, long);
     assert forall|i: int| 0 <= i < said.len() implies !((#[trigger] said[i]) is List) by {
         if paths.len() == 1 {
-            lemma_reads_flat(e, of, paths, ex, nulls);
+            lemma_reads_flat(e, of, paths, ex, nulls, long);
         } else {
-            let reads = reads_of(e, of, paths, ex);
+            let reads = reads_of(e, of, paths, ex, long);
             let marks = marks_of(of, paths, nulls);
             assert(said =~= reads + marks);
             if i < reads.len() {
                 assert(said[i] == reads[i]);
-                lemma_read_flat(e, blanked(got(of, paths[i]), ex));
+                lemma_read_flat(e, blanked(got(of, paths[i]), ex), long);
             } else {
                 let k = i - reads.len();
                 assert(said[i] == marks[k]);
@@ -1682,7 +1754,7 @@ impl Lowerer<'_> {
             assert(marks_as(mark, nulls) && excluded == exclude);
         }
         proof_with! { Ghost(named), Ghost(prefix@), Ghost(nulls) }
-        self.json_read_nodes(flow, from.as_str(), &members, stage, exclude, mark, at);
+        self.json_read_nodes(flow, from.as_str(), &members, stage, exclude, mark, prefix.as_str(), at);
         proof! {
             let meant = crate::cql::stages::named::on_named(
                 each_zero_or_one(json_gives(from@, prefix@, nulls, exclude, false)),
@@ -1713,6 +1785,7 @@ impl Lowerer<'_> {
             staged(*old(flow)),
             old(flow).cols.kept().1.len() == 0,
             from@.len() > 0,
+            under_text@ == prefix,
             forall|k: int| 0 <= k < members@.len() ==> {
                 &&& plain_under(prefix, (#[trigger] members@[k]).0@)
                 &&& read_as(prefix, members@[k].0@, members@[k].1@)
@@ -1740,6 +1813,7 @@ impl Lowerer<'_> {
         stage: usize,
         no_empty: bool,
         mark: Option<&str>,
+        under_text: &str,
         at: ByteSpan,
     ) {
         proof_decl! {
@@ -1757,7 +1831,7 @@ impl Lowerer<'_> {
         let passed = self.object_pass(put, at);
         proof_decl! { let ghost passed_formal = passed.formal(); }
         proof_with! { Ghost(prefix), Ghost(nulls) }
-        let set = self.members_set(members, &flow.cols, no_empty, mark, at);
+        let set = self.members_set(members, &flow.cols, no_empty, mark, from, under_text, at);
         proof_decl! { let ghost of_set = set@; }
         let node = passed.map(set);
         let mapped = placed::plan(&self.s, node, at);
@@ -1821,7 +1895,7 @@ impl Lowerer<'_> {
                 assert(read_as(prefix, members@[k].0@, members@[k].1@));
             }
             assert forall|k: int| 0 <= k < to.len() implies (#[trigger] of_set[k]).0@ == column_of(to[k].0)
-                && worth_there(names, s.query, s.cols, of_set[k].1, column_says(from@, parts[k], to[k].0, no_empty, nulls)) by {
+                && worth_there(names, s.query, s.cols, of_set[k].1, column_says(from@, parts[k], to[k].0, no_empty, nulls, prefix)) by {
                 assert(to[k] == (members@[k].0@, false));
                 assert(parts[k] == split_by(prefix, members@[k].0@, members@[k].1@));
             }
@@ -1852,6 +1926,8 @@ impl Lowerer<'_> {
             Ghost(nulls): Ghost<Nulls>,
         requires
             marks_as(mark, nulls),
+            from@.len() > 0,
+            under_text@ == prefix,
             forall|k: int| 0 <= k < members@.len() ==> {
                 &&& (#[trigger] members@[k]).0@.len() > 0
                 &&& read_as(prefix, members@[k].0@, members@[k].1@)
@@ -1861,7 +1937,7 @@ impl Lowerer<'_> {
             forall|k: int| 0 <= k < members@.len() ==> (#[trigger] r@[k]).0@ == column_of(members@[k].0@),
             forall|k: int| #![trigger r@[k]] 0 <= k < members@.len() ==> worth_there(
                 self.plans(), self.query@, cols.layout(), r@[k].1,
-                column_says(Seq::empty(), split_by(prefix, members@[k].0@, members@[k].1@), members@[k].0@, no_empty, nulls),
+                column_says(from@, split_by(prefix, members@[k].0@, members@[k].1@), members@[k].0@, no_empty, nulls, prefix),
             ),
     )]
     fn members_set(
@@ -1870,6 +1946,8 @@ impl Lowerer<'_> {
         cols: &Columns,
         no_empty: bool,
         mark: Option<&str>,
+        from: &str,
+        under_text: &str,
         at: ByteSpan,
     ) -> Vec<(String, Term)> {
         let mut set: Vec<(String, Term)> = Vec::new();
@@ -1879,6 +1957,8 @@ impl Lowerer<'_> {
                 next <= members@.len(),
                 set@.len() == next,
                 marks_as(mark, nulls),
+                from@.len() > 0,
+                under_text@ == prefix,
                 forall|k: int| 0 <= k < members@.len() ==> {
                     &&& (#[trigger] members@[k]).0@.len() > 0
                     &&& read_as(prefix, members@[k].0@, members@[k].1@)
@@ -1886,7 +1966,7 @@ impl Lowerer<'_> {
                 forall|k: int| 0 <= k < next ==> (#[trigger] set@[k]).0@ == column_of(members@[k].0@),
                 forall|k: int| #![trigger set@[k]] 0 <= k < next ==> worth_there(
                     self.plans(), self.query@, cols.layout(), set@[k].1,
-                    column_says(Seq::empty(), split_by(prefix, members@[k].0@, members@[k].1@), members@[k].0@, no_empty, nulls),
+                    column_says(from@, split_by(prefix, members@[k].0@, members@[k].1@), members@[k].0@, no_empty, nulls, prefix),
                 ),
             decreases members@.len() - next,
         ))]
@@ -1894,13 +1974,13 @@ impl Lowerer<'_> {
             let name = members[next].0.as_str();
             proof_with! { Ghost(prefix), Ghost(nulls) }
             let value =
-                self.member_field(name, members[next].1.as_slice(), cols, no_empty, mark, at);
+                self.member_field(name, members[next].1.as_slice(), cols, no_empty, mark, from, under_text, at);
             proof_decl! { let ghost was = set@; }
             set.push((stored(name), value));
             proof! {
                 assert forall|k: int| #![trigger set@[k]] 0 <= k < next + 1 implies worth_there(
                     self.plans(), self.query@, cols.layout(), set@[k].1,
-                    column_says(Seq::empty(), split_by(prefix, members@[k].0@, members@[k].1@), members@[k].0@, no_empty, nulls),
+                    column_says(from@, split_by(prefix, members@[k].0@, members@[k].1@), members@[k].0@, no_empty, nulls, prefix),
                 ) by {
                     if k < next {
                         assert(set@[k] == was[k]);
@@ -1918,12 +1998,17 @@ impl Lowerer<'_> {
             forall|i: int| 0 <= i < paths@.len() ==> (#[trigger] paths@[i])@.len() > 0,
         ensures
             r@.len() == paths@.len(),
-            forall|i: int, w: World, s: Scope, q: Asked|
+            forall|i: int, w: World, s: Scope, q: Asked, v: Value|
                 0 <= i < paths@.len() && has_plans(w, self.plans()) && q.row == s.row && q.env == w.env
-                    ==> #[trigger] worth(w, r@[i], s, read_along(w.env, held(q), paths_of(paths@)[i], no_empty)),
+                    && worth(w, *long, s, v) && one_string(v) ==> #[trigger] worth(
+                    w,
+                    r@[i],
+                    s,
+                    read_along(w.env, held(q), paths_of(paths@)[i], no_empty, v),
+                ),
     )]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
-    fn member_values(&self, paths: &[Vec<String>], no_empty: bool, at: ByteSpan) -> Vec<Term> {
+    fn member_values(&self, paths: &[Vec<String>], no_empty: bool, long: &Term, at: ByteSpan) -> Vec<Term> {
         let mut values: Vec<Term> = Vec::new();
         let mut next = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -1931,26 +2016,27 @@ impl Lowerer<'_> {
                 next <= paths@.len(),
                 values@.len() == next,
                                 forall|i: int| 0 <= i < paths@.len() ==> (#[trigger] paths@[i])@.len() > 0,
-                forall|i: int, w: World, s: Scope, q: Asked|
+                forall|i: int, w: World, s: Scope, q: Asked, v: Value|
                     0 <= i < next && has_plans(w, self.plans()) && q.row == s.row && q.env == w.env
-                        ==> #[trigger] worth(w, values@[i], s, read_along(w.env, held(q), paths_of(paths@)[i], no_empty)),
+                        && worth(w, *long, s, v) && one_string(v) ==> #[trigger] worth(w, values@[i], s, read_along(w.env, held(q), paths_of(paths@)[i], no_empty, v)),
             decreases paths@.len() - next,
         ))]
         while next < paths.len() {
-            let value = self.member_value(paths[next].as_slice(), no_empty, None, at);
+            let value = self.member_value(paths[next].as_slice(), no_empty, None, long.again(), at);
             proof_decl! { let ghost was = values@; let ghost made_value = value; }
             values.push(value);
             proof! {
-                assert forall|i: int, w: World, s: Scope, q: Asked|
+                assert forall|i: int, w: World, s: Scope, q: Asked, v: Value|
                     0 <= i < next + 1 && has_plans(w, self.plans()) && q.row == s.row && q.env == w.env
-                    implies #[trigger] worth(w, values@[i], s, read_along(w.env, held(q), paths_of(paths@)[i], no_empty)) by {
+                        && worth(w, *long, s, v) && one_string(v)
+                    implies #[trigger] worth(w, values@[i], s, read_along(w.env, held(q), paths_of(paths@)[i], no_empty, v)) by {
                     assert(paths_of(paths@)[i] == views(paths@[i]@));
                     if i < next {
                         assert(values@[i] == was[i]);
                     } else {
                         assert(values@[i] == made_value);
-                        assert(worth(w, made_value, s, along(w.env, held(q), views(paths@[i]@), no_empty, None)));
-                        assert(worth(w, made_value, s, read_along(w.env, held(q), views(paths@[i]@), no_empty)));
+                        assert(worth(w, made_value, s, along(w.env, held(q), views(paths@[i]@), no_empty, None, v)));
+                        assert(worth(w, made_value, s, read_along(w.env, held(q), views(paths@[i]@), no_empty, v)));
                     }
                 }
             }
@@ -1968,11 +2054,16 @@ impl Lowerer<'_> {
             forall|i: int| 0 <= i < paths@.len() ==> (#[trigger] paths@[i])@.len() > 0,
             marks_as(mark, nulls),
         ensures
-            forall|e: Env, of: Value|
-                (#[trigger] said_of(e, of, paths_of(paths@), no_empty, nulls)).len() == r@.len(),
-            forall|i: int, w: World, s: Scope, q: Asked|
+            forall|e: Env, of: Value, v: Value|
+                (#[trigger] said_of(e, of, paths_of(paths@), no_empty, nulls, v)).len() == r@.len(),
+            forall|i: int, w: World, s: Scope, q: Asked, v: Value|
                 0 <= i < r@.len() && has_plans(w, self.plans()) && q.row == s.row && q.env == w.env
-                    ==> #[trigger] worth(w, r@[i], s, said_of(w.env, held(q), paths_of(paths@), no_empty, nulls)[i]),
+                    && worth(w, long, s, v) && one_string(v) ==> #[trigger] worth(
+                    w,
+                    r@[i],
+                    s,
+                    said_of(w.env, held(q), paths_of(paths@), no_empty, nulls, v)[i],
+                ),
     )]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
     fn column_terms(
@@ -1980,35 +2071,39 @@ impl Lowerer<'_> {
         paths: &[Vec<String>],
         no_empty: bool,
         mark: Option<&str>,
+        long: Term,
         at: ByteSpan,
     ) -> Vec<Term> {
+        proof_decl! { let ghost given = long; }
         proof_decl! { let ghost all = paths_of(paths@); }
         if paths.len() == 1 {
-            let only = self.member_value(paths[0].as_slice(), no_empty, mark, at);
+            let only = self.member_value(paths[0].as_slice(), no_empty, mark, long, at);
             proof_decl! { let ghost made = only; }
             let r = vec![only];
             proof! {
-                assert forall|i: int, w: World, s: Scope, q: Asked|
+                assert forall|i: int, w: World, s: Scope, q: Asked, v: Value|
                     0 <= i < r@.len() && has_plans(w, self.plans()) && q.row == s.row && q.env == w.env
-                    implies #[trigger] worth(w, r@[i], s, said_of(w.env, held(q), all, no_empty, nulls)[i]) by {
+                        && worth(w, given, s, v) && one_string(v)
+                    implies #[trigger] worth(w, r@[i], s, said_of(w.env, held(q), all, no_empty, nulls, v)[i]) by {
                     let keys = views(paths@[0]@);
                     assert(all[0] == keys);
-                    lemma_found_of_one(w.env, held(q), all, no_empty, nulls, mark_view(mark));
-                    assert(worth(w, made, s, along(w.env, held(q), keys, no_empty, mark_view(mark))));
+                    lemma_found_of_one(w.env, held(q), all, no_empty, nulls, mark_view(mark), v);
+                    assert(worth(w, made, s, along(w.env, held(q), keys, no_empty, mark_view(mark), v)));
                 }
             }
             return r;
         }
-        let mut values = self.member_values(paths, no_empty, at);
+        let mut values = self.member_values(paths, no_empty, &long, at);
         proof_decl! { let ghost reads = values@; }
         let Some(text) = mark else {
             proof! {
-                assert forall|e: Env, of: Value|
-                    (#[trigger] said_of(e, of, all, no_empty, nulls)) =~= reads_of(e, of, all, no_empty) by {}
-                assert forall|i: int, w: World, s: Scope, q: Asked|
+                assert forall|e: Env, of: Value, v: Value|
+                    (#[trigger] said_of(e, of, all, no_empty, nulls, v)) =~= reads_of(e, of, all, no_empty, v) by {}
+                assert forall|i: int, w: World, s: Scope, q: Asked, v: Value|
                     0 <= i < values@.len() && has_plans(w, self.plans()) && q.row == s.row && q.env == w.env
-                    implies #[trigger] worth(w, values@[i], s, said_of(w.env, held(q), all, no_empty, nulls)[i]) by {
-                    assert(worth(w, reads[i], s, read_along(w.env, held(q), all[i], no_empty)));
+                        && worth(w, given, s, v) && one_string(v)
+                    implies #[trigger] worth(w, values@[i], s, said_of(w.env, held(q), all, no_empty, nulls, v)[i]) by {
+                    assert(worth(w, reads[i], s, read_along(w.env, held(q), all[i], no_empty, v)));
                 }
             }
             return values;
@@ -2047,12 +2142,12 @@ impl Lowerer<'_> {
             next += 1;
         }
         proof! {
-            assert forall|i: int, w: World, s: Scope, q: Asked|
+            assert forall|i: int, w: World, s: Scope, q: Asked, v: Value|
                 0 <= i < values@.len() && has_plans(w, self.plans()) && q.row == s.row && q.env == w.env
-                implies #[trigger] worth(w, values@[i], s, said_of(w.env, held(q), all, no_empty, nulls)[i]) by {
+                implies #[trigger] worth(w, values@[i], s, said_of(w.env, held(q), all, no_empty, nulls, v)[i]) by {
                 if i < paths@.len() {
                     assert(values@[i] == reads[i]);
-                    assert(worth(w, reads[i], s, read_along(w.env, held(q), all[i], no_empty)));
+                    assert(worth(w, reads[i], s, read_along(w.env, held(q), all[i], no_empty, v)));
                 } else {
                     let k = i - paths@.len();
                     assert(worth(w, values@[paths@.len() + k], s, null_along(held(q), all[k], text@, false)));
@@ -2071,8 +2166,10 @@ impl Lowerer<'_> {
             name@.len() > 0,
             marks_as(mark, nulls),
             read_as(prefix, name@, paths@),
+            from@.len() > 0,
+            under_text@ == prefix,
         ensures
-            worth_there(self.plans(), self.query@, cols.layout(), r, column_says(Seq::empty(), split_by(prefix, name@, paths@), name@, no_empty, nulls)),
+            worth_there(self.plans(), self.query@, cols.layout(), r, column_says(from@, split_by(prefix, name@, paths@), name@, no_empty, nulls, prefix)),
     )]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
     fn member_field(
@@ -2082,6 +2179,8 @@ impl Lowerer<'_> {
         cols: &Columns,
         no_empty: bool,
         mark: Option<&str>,
+        from: &str,
+        under_text: &str,
         at: ByteSpan,
     ) -> Term {
         let old = self.read(name, cols, at).0;
@@ -2098,8 +2197,10 @@ impl Lowerer<'_> {
                 assert(cuts(parts)[i].len() > 0);
             }
         }
+        let long = self.number_box(from, under_text, name, cols, at);
+        proof_decl! { let ghost long_term = long; }
         proof_with! { Ghost(nulls) }
-        let mut values = self.column_terms(paths, no_empty, mark, at);
+        let mut values = self.column_terms(paths, no_empty, mark, long, at);
         proof_decl! { let ghost before = values@; }
         values.push(old);
         proof_decl! { let ghost args = values@; }
@@ -2109,7 +2210,142 @@ impl Lowerer<'_> {
         proof! {
             super::super::super::lemma_plans_vendors(*self);
             lemma_had(self.plans(), self.query@, cols.layout(), name@, old_term);
-            lemma_field_there(no_empty, self.plans(), self.query@, cols.layout(), parts, paths_of(paths@), name@, r, made_call, before, old_term, args, nulls);
+            lemma_field_there(no_empty, self.plans(), self.query@, cols.layout(), parts, paths_of(paths@), name@, r, made_call, before, old_term, args, nulls, from@, prefix, long_term);
+        }
+        r
+    }
+
+    /// A call that LogScale answers from the values of its arguments and from nothing else.
+    #[verus_spec(r =>
+        ensures
+            forall|w: World, s: Scope, values: Seq<Value>|
+                #![trigger worth(w, r, s, one(answer(w.env, name@, values)))]
+                has_plans(w, self.plans()) && values.len() == args@.len() && args@.len() > 0 && (forall|i: int|
+                    #![trigger args@[i]]
+                    0 <= i < args@.len() ==> (args@[i] matches Argument::Named(_, t) && worth(
+                        w,
+                        t,
+                        s,
+                        values[i],
+                    ))) ==> worth(w, r, s, one(answer(w.env, name@, values))) && one_string(
+                    one(answer(w.env, name@, values)),
+                ),
+    )]
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+    fn asked_box(&self, name: &str, args: Vec<Argument>, at: ByteSpan) -> Term {
+        proof_decl! { let ghost given = args@; }
+        let mut of = Boxed::new(name, Why::Unsupported, args);
+        of.reads = Some(Depends::Args);
+        of.same_answer = Some(Repeats::Always);
+        of.on_failure = Some(OnFailure::Missing);
+        proof_decl! { let ghost asked = of; }
+        let made = Term::boxed(of);
+        let r = term(&self.s, made, at);
+        proof! {
+            super::super::super::lemma_plans_vendors(*self);
+            assert forall|w: World, s: Scope, values: Seq<Value>|
+                #![trigger worth(w, r, s, one(answer(w.env, name@, values)))]
+                has_plans(w, self.plans()) && values.len() == given.len() && given.len() > 0 && (forall|i: int|
+                    #![trigger given[i]]
+                    0 <= i < given.len() ==> (given[i] matches Argument::Named(_, t) && worth(
+                        w,
+                        t,
+                        s,
+                        values[i],
+                    ))) implies worth(w, r, s, one(answer(w.env, name@, values))) && one_string(
+                one(answer(w.env, name@, values)),
+            ) by {
+                assert((self.plans().given)(ground(w)));
+                assert(flow::vendors(ground(w)));
+                let v = answer(w.env, name@, values);
+                lemma_flat_answer(w.env, name@, values);
+                assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(w, x, s, v) by {
+                    assert(says_term(made.formal(), x));
+                    let call = x->Opaque_0;
+                    assert(box_says(asked, call));
+                    assert forall|i: int| 0 <= i < values.len() implies argument_gives(w, #[trigger] call.args[i], s, values[i]) by {
+                        assert(argument_says(asked.args@[i], call.args[i]));
+                        assert(asked.args@[i] == given[i]);
+                    }
+                    lemma_box_gives(w, call, s, values);
+                }
+            }
+        }
+        r
+    }
+
+    /// What `parseJson()` writes for `true` or `false`, asked for the value.
+    #[verus_spec(r =>
+        ensures
+            forall|w: World, s: Scope, u: Value|
+                #![trigger worth(w, r, s, said_value(w.env, u))]
+                has_plans(w, self.plans()) && worth(w, value, s, u) ==> worth(w, r, s, said_value(w.env, u)),
+    )]
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+    pub(in crate::cql) fn value_box(&self, value: Term, at: ByteSpan) -> Term {
+        proof_decl! { let ghost value_term = value; }
+        let args = vec![Argument::Named("value".to_owned(), value)];
+        proof_decl! { let ghost given = args@; }
+        let r = self.asked_box("parseJson() value", args, at);
+        proof! {
+            assert forall|w: World, s: Scope, u: Value|
+                #![trigger worth(w, r, s, said_value(w.env, u))]
+                has_plans(w, self.plans()) && worth(w, value_term, s, u) implies worth(w, r, s, said_value(w.env, u)) by {
+                let values = seq![u];
+                assert forall|i: int| #![trigger given[i]] 0 <= i < given.len() implies (given[i] matches Argument::Named(_, t) && worth(w, t, s, values[i])) by {}
+                assert(worth(w, r, s, one(answer(w.env, "parseJson() value"@, values))));
+            }
+        }
+        r
+    }
+
+    /// What `parseJson()` writes for a number whose digits `parse_json` does not keep,
+    /// asked for the text of the field and the member that the prefix and the name tell.
+    #[verus_spec(r =>
+        ensures
+            forall|q: Asked, w: World, s: Scope|
+                self.place(*cols).sees(q, w, s) && has_plans(w, self.plans()) ==> #[trigger] worth(
+                    w,
+                    r,
+                    s,
+                    said_number(w.env, field(q, from@), prefix@, name@),
+                ),
+    )]
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+    pub(in crate::cql) fn number_box(
+        &self,
+        from: &str,
+        prefix: &str,
+        name: &str,
+        cols: &Columns,
+        at: ByteSpan,
+    ) -> Term {
+        let read = self.read(from, cols, at).0;
+        let under_text = term(&self.s, Term::text(prefix), at);
+        let member = term(&self.s, Term::text(name), at);
+        proof_decl! { let ghost (read_term, prefix_term, member_term) = (read, under_text, member); }
+        let args = vec![
+            Argument::Named("text".to_owned(), read),
+            Argument::Named("prefix".to_owned(), under_text),
+            Argument::Named("name".to_owned(), member),
+        ];
+        proof_decl! { let ghost given = args@; }
+        let r = self.asked_box("parseJson() number", args, at);
+        proof! {
+            assert forall|q: Asked, w: World, s: Scope|
+                self.place(*cols).sees(q, w, s) && has_plans(w, self.plans()) implies #[trigger] worth(
+                    w,
+                    r,
+                    s,
+                    said_number(w.env, field(q, from@), prefix@, name@),
+                ) by {
+                let values = seq![field(q, from@), Value::Str(prefix@), Value::Str(name@)];
+                assert(worth(w, read_term, s, field(q, from@)));
+                lemma_text_worth(w, prefix_term, s, prefix@);
+                lemma_text_worth(w, member_term, s, name@);
+                assert forall|i: int| #![trigger given[i]] 0 <= i < given.len() implies (given[i] matches Argument::Named(_, t) && worth(w, t, s, values[i])) by {}
+                assert(worth(w, r, s, one(answer(w.env, "parseJson() number"@, values))));
+            }
         }
         r
     }
@@ -2119,23 +2355,25 @@ impl Lowerer<'_> {
         requires
             path@.len() > 0,
         ensures
-            is_case(r, |o: Value| off_the_way(o, views(path@)), |e: Env, o: Value| Value::Missing),
+            any_case(r, |o: Value| off_the_way(o, views(path@)), |e: Env, o: Value, v: Value| Value::Missing, self.plans()),
     )]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
     fn case_listed(&self, path: &[String], at: ByteSpan) -> (Predicate, Term) {
         let test = self.member_off(path, at);
         let r = (test, self.missing_value(at));
         proof! {
-            reveal(is_case);
             let keys = views(path@);
             let holds = |o: Value| off_the_way(o, keys);
-            let gives = |e: Env, o: Value| Value::Missing;
-            assert forall|w: World, s: Scope, q: Asked|
-                #![trigger true_when(w, r.0, s, holds(held(q)))]
-                q.row == s.row implies true_when(w, r.0, s, holds(held(q)))
-                    && worth(w, r.1, s, gives(w.env, held(q))) by {
-                assert(true_when(w, r.0, s, off_the_way(held(q), keys)));
-                assert(worth(w, r.1, s, Value::Missing));
+            let gives = |e: Env, o: Value, v: Value| Value::Missing;
+            assert forall|long: Term| #[trigger] is_case(r, holds, gives, self.plans(), long) by {
+                reveal(is_case);
+                assert forall|w: World, s: Scope, q: Asked, v: Value|
+                    #![trigger true_when(w, r.0, s, holds(held(q))), worth(w, long, s, v)]
+                    q.row == s.row && has_plans(w, self.plans()) && worth(w, long, s, v) implies true_when(w, r.0, s, holds(held(q)))
+                        && worth(w, r.1, s, gives(w.env, held(q), v)) by {
+                    assert(true_when(w, r.0, s, off_the_way(held(q), keys)));
+                    assert(worth(w, r.1, s, Value::Missing));
+                }
             }
         }
         r
@@ -2144,7 +2382,7 @@ impl Lowerer<'_> {
     /// A text or a whole number is its text.
     #[verus_spec(r =>
         ensures
-            is_case(r, |o: Value| of_kind(got(o, views(path@)), seq!["string"@, "int"@]), |e: Env, o: Value| cast(got(o, views(path@)), Kind::Str, None, Fraction::Cut)),
+            any_case(r, |o: Value| of_kind(got(o, views(path@)), seq!["string"@, "int"@]), |e: Env, o: Value, v: Value| cast(got(o, views(path@)), Kind::Str, None, Fraction::Cut), self.plans()),
     )]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
     fn case_text(&self, path: &[String], at: ByteSpan) -> (Predicate, Term) {
@@ -2157,32 +2395,36 @@ impl Lowerer<'_> {
         let value = self.text_of(got_value, at);
         let r = (test, value);
         proof! {
-            reveal(is_case);
             let keys = views(path@);
             let holds = |o: Value| of_kind(got(o, keys), seq!["string"@, "int"@]);
-            let gives = |e: Env, o: Value| cast(got(o, keys), Kind::Str, None, Fraction::Cut);
+            let gives = |e: Env, o: Value, v: Value| cast(got(o, keys), Kind::Str, None, Fraction::Cut);
             assert(keys.take(path@.len() as int) =~= keys);
-            assert forall|w: World, s: Scope, q: Asked|
-                #![trigger true_when(w, r.0, s, holds(held(q)))]
-                q.row == s.row implies true_when(w, r.0, s, holds(held(q)))
-                    && worth(w, r.1, s, gives(w.env, held(q))) by {
-                let u = got(held(q), keys);
-                assert(worth(w, got_term, s, got(held(q), keys.take(path@.len() as int))));
-                assert(worth(w, r.1, s, cast(u, Kind::Str, None, Fraction::Cut)));
-                assert(true_when(w, r.0, s, of_kind(u, seq!["string"@, "int"@])));
+            assert forall|long: Term| #[trigger] is_case(r, holds, gives, self.plans(), long) by {
+                reveal(is_case);
+                assert forall|w: World, s: Scope, q: Asked, v: Value|
+                    #![trigger true_when(w, r.0, s, holds(held(q))), worth(w, long, s, v)]
+                    q.row == s.row && has_plans(w, self.plans()) && worth(w, long, s, v) implies true_when(w, r.0, s, holds(held(q)))
+                        && worth(w, r.1, s, gives(w.env, held(q), v)) by {
+                    let u = got(held(q), keys);
+                    assert(worth(w, got_term, s, got(held(q), keys.take(path@.len() as int))));
+                    assert(worth(w, r.1, s, cast(u, Kind::Str, None, Fraction::Cut)));
+                    assert(true_when(w, r.0, s, of_kind(u, seq!["string"@, "int"@])));
+                }
             }
         }
         r
     }
 
     /// A number with a fraction is what JSON writes. One of a size of 2^63 or more may be a
-    /// whole number whose digits `parse_json` did not keep: that is asked.
+    /// whole number whose digits `parse_json` did not keep: it is `long`, the answer that is
+    /// asked for the member.
     #[verus_spec(r =>
         ensures
-            is_case(r, |o: Value| of_kind(got(o, views(path@)), seq!["real"@]), |e: Env, o: Value| real_said(e, got(o, views(path@)))),
+            is_case(r, |o: Value| of_kind(got(o, views(path@)), seq!["real"@]), |e: Env, o: Value, v: Value| real_said(got(o, views(path@)), v), self.plans(), long),
     )]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
-    fn case_real(&self, path: &[String], at: ByteSpan) -> (Predicate, Term) {
+    fn case_real(&self, path: &[String], long: Term, at: ByteSpan) -> (Predicate, Term) {
+        proof_decl! { let ghost given = long; }
         let texts = vec![self.kind_name("real", at)];
         proof_decl! { let ghost kinds = seq!["real"@]; }
         proof_with! { Ghost(kinds) }
@@ -2191,10 +2433,7 @@ impl Lowerer<'_> {
         proof_decl! { let ghost written_term = written; }
         let big = self.member_huge(path, at);
         proof_decl! { let ghost big_made = big; }
-        let why = self.unknown("json_text");
-        let unsaid = Term::any(&why);
-        proof_decl! { let ghost unsaid_made = unsaid; }
-        let unsaid = term(&self.s, unsaid, at);
+        let unsaid = term(&self.s, long, at);
         proof_decl! { let ghost unsaid_term = unsaid; }
         let made = Term::choose(vec![(big, unsaid)], Some(written));
         proof_decl! { let ghost choice = made; }
@@ -2204,25 +2443,20 @@ impl Lowerer<'_> {
             reveal(is_case);
             let keys = views(path@);
             let holds = |o: Value| of_kind(got(o, keys), seq!["real"@]);
-            let gives = |e: Env, o: Value| real_said(e, got(o, keys));
-            assert forall|w: World, s: Scope, q: Asked|
-                #![trigger true_when(w, r.0, s, holds(held(q)))]
-                q.row == s.row implies true_when(w, r.0, s, holds(held(q)))
-                    && (holds(held(q)) ==> worth(w, r.1, s, gives(w.env, held(q)))) by {
+            let gives = |e: Env, o: Value, v: Value| real_said(got(o, keys), v);
+            assert forall|w: World, s: Scope, q: Asked, v: Value|
+                #![trigger true_when(w, r.0, s, holds(held(q))), worth(w, given, s, v)]
+                q.row == s.row && has_plans(w, self.plans()) && worth(w, given, s, v) implies true_when(w, r.0, s, holds(held(q)))
+                    && (holds(held(q)) ==> worth(w, r.1, s, gives(w.env, held(q), v))) by {
                 let u = got(held(q), keys);
                 assert(true_when(w, r.0, s, of_kind(u, seq!["real"@])));
                 if of_kind(u, seq!["real"@]) {
                     lemma_kinds(u);
                     assert(true_when(w, big_made, s, huge(u)));
                     assert(worth(w, written_term, s, written_value(got(held(q), keys))));
-                    assert forall|x: means::Term| #[trigger] says_term(unsaid_term.formal(), x) implies (
-                        x matches means::Term::Open(of) && of.id == why.name() && of.candidates is None) by {
-                        assert(says_term(unsaid_made.formal(), x));
-                    }
-                    lemma_unsaid_worth(w, unsaid_term, why, s);
-                    let said = (w.env.opened)(open_name("json_text"@)).value;
-                    lemma_choose_else(w, choice, big_made, unsaid_term, written_term, s, huge(u), said, written_value(u));
-                    lemma_made_worth(w, r.1, choice, s, real_said(w.env, u));
+                    crate::cql::numbers::made::lemma_placed_worth(w, unsaid_term, given, s, v);
+                    lemma_choose_else(w, choice, big_made, unsaid_term, written_term, s, huge(u), v, written_value(u));
+                    lemma_made_worth(w, r.1, choice, s, real_said(u, v));
                 }
             }
         }
@@ -2322,7 +2556,7 @@ impl Lowerer<'_> {
     /// Of an object or an array nothing is read.
     #[verus_spec(r =>
         ensures
-            is_case(r, |o: Value| of_kind(got(o, views(path@)), seq!["map"@, "list"@]), |e: Env, o: Value| Value::Missing),
+            any_case(r, |o: Value| of_kind(got(o, views(path@)), seq!["map"@, "list"@]), |e: Env, o: Value, v: Value| Value::Missing, self.plans()),
     )]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
     fn case_parts(&self, path: &[String], at: ByteSpan) -> (Predicate, Term) {
@@ -2333,25 +2567,27 @@ impl Lowerer<'_> {
         let value = self.missing_value(at);
         let r = (test, value);
         proof! {
-            reveal(is_case);
             let keys = views(path@);
             let holds = |o: Value| of_kind(got(o, keys), seq!["map"@, "list"@]);
-            let gives = |e: Env, o: Value| Value::Missing;
-            assert forall|w: World, s: Scope, q: Asked|
-                #![trigger true_when(w, r.0, s, holds(held(q)))]
-                q.row == s.row implies true_when(w, r.0, s, holds(held(q)))
-                    && worth(w, r.1, s, gives(w.env, held(q))) by {
-                assert(true_when(w, r.0, s, of_kind(got(held(q), keys), seq!["map"@, "list"@])));
-                assert(worth(w, r.1, s, Value::Missing));
+            let gives = |e: Env, o: Value, v: Value| Value::Missing;
+            assert forall|long: Term| #[trigger] is_case(r, holds, gives, self.plans(), long) by {
+                reveal(is_case);
+                assert forall|w: World, s: Scope, q: Asked, v: Value|
+                    #![trigger true_when(w, r.0, s, holds(held(q))), worth(w, long, s, v)]
+                    q.row == s.row && has_plans(w, self.plans()) && worth(w, long, s, v) implies true_when(w, r.0, s, holds(held(q)))
+                        && worth(w, r.1, s, gives(w.env, held(q), v)) by {
+                    assert(true_when(w, r.0, s, of_kind(got(held(q), keys), seq!["map"@, "list"@])));
+                    assert(worth(w, r.1, s, Value::Missing));
+                }
             }
         }
         r
     }
 
-    /// Nobody states how `true` and `false` are written.
+    /// Nobody states how `true` and `false` are written: each value is asked for.
     #[verus_spec(r =>
         ensures
-            is_case(r, |o: Value| of_kind(got(o, views(path@)), seq!["bool"@]), |e: Env, o: Value| (e.opened)(open_name("json_text"@)).value),
+            any_case(r, |o: Value| of_kind(got(o, views(path@)), seq!["bool"@]), |e: Env, o: Value, v: Value| said_value(e, got(o, views(path@))), self.plans()),
     )]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
     fn case_bool(&self, path: &[String], at: ByteSpan) -> (Predicate, Term) {
@@ -2359,26 +2595,26 @@ impl Lowerer<'_> {
         proof_decl! { let ghost kinds = seq!["bool"@]; }
         proof_with! { Ghost(kinds) }
         let test = self.member_kind(path, texts, at);
-        let why = self.unknown("json_text");
-        let unsaid = Term::any(&why);
-        proof_decl! { let ghost unsaid_made = unsaid; }
-        let value = term(&self.s, unsaid, at);
+        let got_value = self.member_get(path, path.len(), at);
+        proof_decl! { let ghost got_term = got_value; }
+        let value = self.value_box(got_value, at);
         let r = (test, value);
         proof! {
-            reveal(is_case);
             let keys = views(path@);
+            assert(keys.take(path@.len() as int) =~= keys);
             let holds = |o: Value| of_kind(got(o, keys), seq!["bool"@]);
-            let gives = |e: Env, o: Value| (e.opened)(open_name("json_text"@)).value;
-            assert forall|w: World, s: Scope, q: Asked|
-                #![trigger true_when(w, r.0, s, holds(held(q)))]
-                q.row == s.row implies true_when(w, r.0, s, holds(held(q)))
-                    && worth(w, r.1, s, gives(w.env, held(q))) by {
-                assert forall|x: means::Term| #[trigger] says_term(value.formal(), x) implies (
-                    x matches means::Term::Open(of) && of.id == why.name() && of.candidates is None) by {
-                    assert(says_term(unsaid_made.formal(), x));
+            let gives = |e: Env, o: Value, v: Value| said_value(e, got(o, keys));
+            assert forall|long: Term| #[trigger] is_case(r, holds, gives, self.plans(), long) by {
+                reveal(is_case);
+                assert forall|w: World, s: Scope, q: Asked, v: Value|
+                    #![trigger true_when(w, r.0, s, holds(held(q))), worth(w, long, s, v)]
+                    q.row == s.row && has_plans(w, self.plans()) && worth(w, long, s, v) implies true_when(w, r.0, s, holds(held(q)))
+                        && worth(w, r.1, s, gives(w.env, held(q), v)) by {
+                    let u = got(held(q), keys);
+                    assert(worth(w, got_term, s, got(held(q), keys.take(path@.len() as int))));
+                    assert(worth(w, r.1, s, said_value(w.env, u)));
+                    assert(true_when(w, r.0, s, of_kind(u, seq!["bool"@])));
                 }
-                lemma_unsaid_worth(w, value, why, s);
-                assert(true_when(w, r.0, s, of_kind(got(held(q), keys), seq!["bool"@])));
             }
         }
         r
@@ -2391,10 +2627,15 @@ impl Lowerer<'_> {
         requires
             path@.len() > 0,
         ensures
-            forall|w: World, s: Scope, q: Asked|
-                #![trigger worth(w, r, s, along(w.env, held(q), views(path@), no_empty, mark_view(mark)))]
-                has_plans(w, self.plans()) && q.row == s.row && q.env == w.env
-                    ==> worth(w, r, s, along(w.env, held(q), views(path@), no_empty, mark_view(mark))),
+            forall|w: World, s: Scope, q: Asked, v: Value|
+                #![trigger worth(w, r, s, along(w.env, held(q), views(path@), no_empty, mark_view(mark), v))]
+                has_plans(w, self.plans()) && q.row == s.row && q.env == w.env && worth(w, long, s, v)
+                    && one_string(v) ==> worth(
+                    w,
+                    r,
+                    s,
+                    along(w.env, held(q), views(path@), no_empty, mark_view(mark), v),
+                ),
     )]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
     fn member_value(
@@ -2402,11 +2643,13 @@ impl Lowerer<'_> {
         path: &[String],
         no_empty: bool,
         mark: Option<&str>,
+        long: Term,
         at: ByteSpan,
     ) -> Term {
+        proof_decl! { let ghost given = long; }
         let first = self.case_listed(path, at);
         let second = self.case_text(path, at);
-        let third = self.case_real(path, at);
+        let third = self.case_real(path, long.again(), at);
         let fourth = self.case_bool(path, at);
         let fifth = self.case_parts(path, at);
         proof_decl! {
@@ -2453,7 +2696,11 @@ impl Lowerer<'_> {
             }
             assert(cased =~= all + marked);
             super::super::super::lemma_plans_vendors(*self);
-            lemma_value_there(self.plans(), keys, r, choice, all, no_empty, rest, blank, marked, mark_view(mark));
+            assert(is_case(rest[0], |o: Value| off_the_way(o, keys), |e: Env, o: Value, v: Value| Value::Missing, self.plans(), given));
+            assert(is_case(rest[4], |o: Value| of_kind(got(o, keys), seq!["map"@, "list"@]), |e: Env, o: Value, v: Value| Value::Missing, self.plans(), given));
+            assert(is_case(rest[1], |o: Value| of_kind(got(o, keys), seq!["string"@, "int"@]), |e: Env, o: Value, v: Value| cast(got(o, keys), Kind::Str, None, Fraction::Cut), self.plans(), given));
+            assert(is_case(rest[3], |o: Value| of_kind(got(o, keys), seq!["bool"@]), |e: Env, o: Value, v: Value| said_value(e, got(o, keys)), self.plans(), given));
+            lemma_value_there(self.plans(), keys, r, choice, all, no_empty, rest, blank, marked, mark_view(mark), given);
         }
         r
     }

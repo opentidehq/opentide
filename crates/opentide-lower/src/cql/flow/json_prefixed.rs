@@ -31,7 +31,7 @@ spec fn assigns(
     nulls: Nulls,
     exclude_empty: bool,
     replaces: bool,
-    written: spec_fn(Json) -> Value,
+    written: spec_fn((Text, Json)) -> Value,
 ) -> Seq<(Text, Value)> {
     let leaves = json_leaves(j, Seq::empty());
     Seq::new(
@@ -43,7 +43,7 @@ spec fn assigns(
                     x,
                     prefix + leaves[m].0,
                     leaves[m].1,
-                    written(leaves[m].1),
+                    written(leaves[m]),
                     nulls,
                     exclude_empty,
                     replaces,
@@ -60,7 +60,7 @@ proof fn lemma_outside(
     nulls: Nulls,
     exclude_empty: bool,
     replaces: bool,
-    written: spec_fn(Json) -> Value,
+    written: spec_fn((Text, Json)) -> Value,
     name: Text,
 )
     requires
@@ -258,7 +258,7 @@ pub proof fn lemma_json_outside(
     nulls: Nulls,
     exclude_empty: bool,
     replaces: bool,
-    written: spec_fn(Json) -> Value,
+    written: spec_fn((Text, Json)) -> Value,
     name: Text,
 )
     requires
@@ -266,12 +266,12 @@ pub proof fn lemma_json_outside(
     ensures
         ({
             let leaves = json_leaves(j, Seq::empty());
-            let values = Seq::new(leaves.len(), |m: int| written(leaves[m].1));
+            let values = Seq::new(leaves.len(), |m: int| written(leaves[m]));
             json_event(x, leaves, values, prefix, nulls, exclude_empty, replaces)(name) == x(name)
         }),
 {
     let leaves = json_leaves(j, Seq::empty());
-    let values = Seq::new(leaves.len(), |m: int| written(leaves[m].1));
+    let values = Seq::new(leaves.len(), |m: int| written(leaves[m]));
     let to = assigns(x, j, prefix, nulls, exclude_empty, replaces, written);
     assert(json_event(x, leaves, values, prefix, nulls, exclude_empty, replaces) == assign_all(
         x,

@@ -35,7 +35,11 @@ use opentide_semantics::value::{scaled, two_to};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use crate::told::answer;
+#[cfg(verus_keep_ghost)]
 use crate::told::plans::Ground;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::one;
 
 #[cfg(verus_keep_ghost)]
 use super::super::flow::{Stage, is_row};
@@ -687,14 +691,34 @@ pub open spec fn whole_text(n: int) -> Text {
     }
 }
 
-/// What the run has for the question `json_text`: one text or number, or nothing.
-pub open spec fn unsaid_text(e: Env) -> Value {
-    let v = (e.opened)(open_name("json_text"@)).value;
+/// A value where it is one text or number, and else none.
+pub open spec fn one_text(v: Value) -> Value {
     if one_string(v) {
         v
     } else {
         Value::Missing
     }
+}
+
+/// What `parseJson` writes for `true` or `false`, which no page says: LogScale's answer for
+/// that value alone, so one answer for `true` and one for `false`.
+pub open spec fn said_value(e: Env, u: Value) -> Value {
+    one_text(one(answer(e, "parseJson() value"@, seq![u])))
+}
+
+/// What `parseJson` writes under a prefix in the field `name` for a number whose digits
+/// `parse_json` does not keep: LogScale's answer for the text of the field `src` that it
+/// reads, and the member, which the prefix and the name tell.
+pub open spec fn said_number(e: Env, src: Value, prefix: Text, name: Text) -> Value {
+    one_text(
+        one(
+            answer(
+                e,
+                "parseJson() number"@,
+                seq![src, Value::Str(prefix), Value::Str(name)],
+            ),
+        ),
+    )
 }
 
 /// Whether a value is a `real` of a size of 2^63 or more: so large that `parse_json`
@@ -716,7 +740,7 @@ pub open spec fn unless_array(u: Value, v: Value) -> Value {
 }
 
 /// Whether what `parseJson` writes for a leaf is asked of the vendor or not read back:
-/// `true` and `false` (the profile's `json_text`), and a number whose digits `parse_json`
+/// `true` and `false` ([`said_value`]), and a number whose digits `parse_json`
 /// does not keep: a whole one beyond 64 bits, a fraction of a size of 2^63 or more, and
 /// one that no JSON text is taken to give back ([`reads_back`], which the text of every
 /// double meets and nothing here proves).
@@ -731,24 +755,25 @@ pub open spec fn unsaid_leaf(leaf: Json) -> bool {
 
 /// Whether a value is what `parseJson` may write for a leaf, before `handleNull` and
 /// `excludeEmpty`. A string is its text and `null` no value, which `handleNull` reads
-/// ([`rows::json_value`]). "No page says how parseJson() writes a number with a fraction
-/// or an exponent, or true and false" (the profile's `json_text`), save that the sample of
-/// functions-parsejson shows `7.0` and `4.2` as written: so `true` and `false` are what
-/// the run answers to that question, and a fraction is a JSON text of the same number. A
-/// whole number is its digits; beyond 64 bits, where `parse_json` does not keep them, the
-/// run may be asked for them. A fraction of a size of 2^63 or more is asked for too
-/// ([`huge`]). An empty object or array is the vendor's.
-pub open spec fn json_written(leaf: Json, v: Value, e: Env) -> bool {
+/// ([`rows::json_value`]). No page says how parseJson() writes true and false, save that a
+/// value is written one way in a run: each is what LogScale answers for it ([`said_value`]).
+/// The sample of functions-parsejson shows `7.0` and `4.2` as written, so a fraction is a
+/// JSON text of the same number. A whole number is its digits. Beyond 64 bits, where
+/// `parse_json` does not keep them, and for a fraction of a size of 2^63 or more, which
+/// is not told from such a number ([`huge`]), it is `long`: what LogScale answers for this
+/// member of this text ([`said_number`]). An empty object or array is the vendor's.
+pub open spec fn json_written(leaf: Json, v: Value, e: Env, long: Value) -> bool {
     match leaf {
         Json::Null => v == Value::Missing,
         Json::Str(s) => v == Value::Str(s),
-        Json::Bool(_) => v == unsaid_text(e),
-        Json::Int(n) => v == Value::Str(whole_text(n)) || !fits(n) && v == unless_array(
-            whole_value(n),
-            unsaid_text(e),
-        ),
+        Json::Bool(b) => v == said_value(e, Value::Bool(b)),
+        Json::Int(n) => if fits(n) {
+            v == Value::Str(whole_text(n))
+        } else {
+            v == unless_array(whole_value(n), long)
+        },
         Json::Real(r) => if huge(Value::Real(r)) {
-            v == unless_array(Value::Real(r), unsaid_text(e))
+            v == unless_array(Value::Real(r), long)
         } else if is_finite(r) && reads_back(r) {
             exists|t: Text|
                 #![trigger json_number(t)]
@@ -968,6 +993,7 @@ pub open spec fn leaves_written(
     run: Env,
     e: Event,
     x: Event,
+    src: Value,
     j: Json,
     values: Seq<Value>,
     prefix: Text,
@@ -978,7 +1004,12 @@ pub open spec fn leaves_written(
     let leaves = json_leaves(j, Seq::empty());
     &&& values.len() == leaves.len()
     &&& forall|i: int|
-        0 <= i < leaves.len() ==> json_written((#[trigger] leaves[i]).1, values[i], run)
+        0 <= i < leaves.len() ==> json_written(
+            (#[trigger] leaves[i]).1,
+            values[i],
+            run,
+            said_number(run, src, prefix, prefix + leaves[i].0),
+        )
     &&& but_open(e, x, j, values, prefix, nulls, exclude_empty, replaces)
 }
 
@@ -1026,6 +1057,7 @@ pub open spec fn json_gives(
                                 g.env,
                                 e,
                                 x,
+                                x(field),
                                 j,
                                 values,
                                 prefix,

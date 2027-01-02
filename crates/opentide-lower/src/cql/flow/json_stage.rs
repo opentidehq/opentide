@@ -30,7 +30,7 @@ use super::super::meaning::{Asked, Layout, field};
 #[cfg(verus_keep_ghost)]
 use super::super::stages::named::on_named;
 #[cfg(verus_keep_ghost)]
-use super::super::stages::parsed::{
+use super::super::stages::parsed::{said_number, 
     each_zero_or_one, json_event, json_gives, json_leaves, nameless, under,
 };
 #[cfg(verus_keep_ghost)]
@@ -450,14 +450,16 @@ proof fn lemma_event_allowed(
         match read_json(s) {
             Some(j) => if parses(j) && (j is Object || j is List) && !nameless(j) {
                 let leaves = json_leaves(j, Seq::empty());
-                let written = |leaf: Json| written_of(leaf, g.env);
-                let values = Seq::new(leaves.len(), |m: int| written(leaves[m].1));
+                let written = |one: (Text, Json)|
+                    written_of(one.1, g.env, said_number(g.env, v, prefix, prefix + one.0));
+                let values = Seq::new(leaves.len(), |m: int| written(leaves[m]));
                 let y = json_event(x, leaves, values, prefix, nulls, exclude_empty, false);
                 lemma_made_open(x, j, values, prefix, nulls, exclude_empty, false);
                 assert(super::super::stages::parsed::leaves_written(
                     g.env,
                     y,
                     x,
+                    v,
                     j,
                     values,
                     prefix,
