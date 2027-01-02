@@ -129,6 +129,17 @@ proof fn lemma_flat_answer(e: Env, name: Text, values: Seq<Value>)
 {
 }
 
+/// What the box of a long number answers is one string.
+proof fn lemma_number_flat(e: Env, src: Value, prefix: Text, name: Text)
+    requires
+        super::super::super::seen::vendors(e),
+    ensures
+        one_string(said_number(e, src, prefix, name)),
+{
+    let values = seq![src, Value::Str(prefix), Value::Str(name)];
+    lemma_flat_answer(e, "parseJson() number"@, values);
+}
+
 /// What the module's column holds, as a term of the row reads it.
 pub(super) open spec fn held(q: Asked) -> Value {
     read(q, object())
@@ -393,6 +404,36 @@ spec fn is_case(
             s,
             holds(held(q)),
         ) && (holds(held(q)) ==> worth(w, of.1, s, value(w.env, held(q), v)))
+}
+
+/// A copy of the term that asks for the long numbers says the same of a case.
+proof fn lemma_case_copied(
+    of: (Predicate, Term),
+    holds: spec_fn(Value) -> bool,
+    value: spec_fn(Env, Value, Value) -> Value,
+    names: crate::told::plans::Names,
+    copy: Term,
+    long: Term,
+)
+    requires
+        copy.formal() == long.formal(),
+        is_case(of, holds, value, names, copy),
+    ensures
+        is_case(of, holds, value, names, long),
+{
+    reveal(is_case);
+    assert forall|w: World, s: Scope, q: Asked, v: Value|
+        #![trigger true_when(w, of.0, s, holds(held(q))), worth(w, long, s, v)]
+        q.row == s.row && has_plans(w, names) && worth(w, long, s, v) implies true_when(
+        w,
+        of.0,
+        s,
+        holds(held(q)),
+    ) && (holds(held(q)) ==> worth(w, of.1, s, value(w.env, held(q), v))) by {
+        assert(worth(w, copy, s, v));
+        let seen = true_when(w, of.0, s, holds(held(q)));
+        assert(seen);
+    }
 }
 
 /// The same, whichever term asks for the long numbers.
@@ -729,26 +770,29 @@ proof fn lemma_value_there(
                 s,
                 Value::Missing,
             ),
-        is_case(rest[0], |o: Value| off_the_way(o, keys), |e: Env, o: Value, v: Value| Value::Missing, names, long),
-        is_case(
+        any_case(rest[0], |o: Value| off_the_way(o, keys), |e: Env, o: Value, v: Value| Value::Missing, names),
+        any_case(
             rest[1],
             |o: Value| of_kind(got(o, keys), seq!["string"@, "int"@]),
-            |e: Env, o: Value, v: Value| cast(got(o, keys), Kind::Str, None, Fraction::Cut), names, long
+            |e: Env, o: Value, v: Value| cast(got(o, keys), Kind::Str, None, Fraction::Cut),
+            names,
         ),
         is_case(
             rest[2],
             |o: Value| of_kind(got(o, keys), seq!["real"@]),
             |e: Env, o: Value, v: Value| real_said(got(o, keys), v), names, long
         ),
-        is_case(
+        any_case(
             rest[3],
             |o: Value| of_kind(got(o, keys), seq!["bool"@]),
-            |e: Env, o: Value, v: Value| said_value(e, got(o, keys)), names, long
+            |e: Env, o: Value, v: Value| said_value(e, got(o, keys)),
+            names,
         ),
-        is_case(
+        any_case(
             rest[4],
             |o: Value| of_kind(got(o, keys), seq!["map"@, "list"@]),
-            |e: Env, o: Value, v: Value| Value::Missing, names, long
+            |e: Env, o: Value, v: Value| Value::Missing,
+            names,
         ),
         keys.len() > 0,
         forall|x: means::Term| #[trigger]
@@ -781,6 +825,29 @@ proof fn lemma_value_there(
     hide(blank_said);
     hide(got);
     hide(off_the_way);
+    reveal(any_case);
+    assert(is_case(rest[0], |o: Value| off_the_way(o, keys), |e: Env, o: Value, v: Value| Value::Missing, names, long));
+    assert(is_case(
+        rest[1],
+        |o: Value| of_kind(got(o, keys), seq!["string"@, "int"@]),
+        |e: Env, o: Value, v: Value| cast(got(o, keys), Kind::Str, None, Fraction::Cut),
+        names,
+        long,
+    ));
+    assert(is_case(
+        rest[3],
+        |o: Value| of_kind(got(o, keys), seq!["bool"@]),
+        |e: Env, o: Value, v: Value| said_value(e, got(o, keys)),
+        names,
+        long,
+    ));
+    assert(is_case(
+        rest[4],
+        |o: Value| of_kind(got(o, keys), seq!["map"@, "list"@]),
+        |e: Env, o: Value, v: Value| Value::Missing,
+        names,
+        long,
+    ));
     assert forall|w: World, s: Scope, q: Asked, v: Value|
         #![trigger worth(w, r, s, along(w.env, held(q), keys, ex, mark, v))]
         has_plans(w, names) && q.row == s.row && q.env == w.env && worth(w, long, s, v)
@@ -1198,6 +1265,7 @@ proof fn lemma_field_there(
 )
     requires
         paths == cuts(parts),
+        forall|g: crate::told::plans::Ground| #[trigger] (names.given)(g) ==> flow::vendors(g),
         parts.len() > 0,
         forall|e: Env, of: Value, v: Value|
             (#[trigger] said_of(e, of, paths, ex, nulls, v)).len() == before.len(),
@@ -1226,6 +1294,8 @@ proof fn lemma_field_there(
     hide(cuts);
     hide(said_of);
     hide(column_says);
+    hide(worth);
+    hide(said_number);
     reveal(had_there);
     let says = column_says(from, parts, name, ex, nulls, prefix);
     assert forall|w: World, here: Scope|
@@ -1248,6 +1318,11 @@ proof fn lemma_field_there(
         }
         let v = said_number(w.env, field(q, from), prefix, name);
         assert(worth(w, long, here, v));
+        assert(one_string(v)) by {
+            assert((names.given)(ground(w)));
+            assert(super::super::super::seen::vendors(w.env));
+            lemma_number_flat(w.env, field(q, from), prefix, name);
+        }
         assert forall|i: int| 0 <= i < before.len() implies worth(
             w,
             #[trigger] before[i],
@@ -1317,6 +1392,120 @@ pub(super) open spec fn marks_as(mark: Option<&str>, nulls: Nulls) -> bool {
     match mark {
         Some(m) => !(nulls is Discard) && m@ == mark_text(nulls),
         None => nulls is Discard,
+    }
+}
+
+/// The term of the one path of a column is what is found along it.
+proof fn lemma_one_column(
+    names: crate::told::plans::Names,
+    made: Term,
+    all: Seq<Seq<Text>>,
+    ex: bool,
+    mark: Option<Text>,
+    nulls: Nulls,
+    long: Term,
+)
+    requires
+        all.len() == 1,
+        mark matches Some(m) ==> !(nulls is Discard) && m == mark_text(nulls),
+        mark is None ==> nulls is Discard,
+        forall|w: World, s: Scope, q: Asked, v: Value|
+            #![trigger worth(w, made, s, along(w.env, held(q), all[0], ex, mark, v))]
+            has_plans(w, names) && q.row == s.row && q.env == w.env && worth(w, long, s, v)
+                && one_string(v) ==> worth(w, made, s, along(w.env, held(q), all[0], ex, mark, v)),
+    ensures
+        forall|i: int, w: World, s: Scope, q: Asked, v: Value|
+            0 <= i < 1 && has_plans(w, names) && q.row == s.row && q.env == w.env && worth(w, long, s, v)
+                && one_string(v) ==> #[trigger] worth(
+                w,
+                seq![made][i],
+                s,
+                said_of(w.env, held(q), all, ex, nulls, v)[i],
+            ),
+{
+    hide(worth);
+    hide(along);
+    hide(found_of);
+    assert forall|i: int, w: World, s: Scope, q: Asked, v: Value|
+        0 <= i < 1 && has_plans(w, names) && q.row == s.row && q.env == w.env && worth(w, long, s, v)
+            && one_string(v) implies #[trigger] worth(
+        w,
+        seq![made][i],
+        s,
+        said_of(w.env, held(q), all, ex, nulls, v)[i],
+    ) by {
+        lemma_found_of_one(w.env, held(q), all, ex, nulls, mark, v);
+        assert(worth(w, made, s, along(w.env, held(q), all[0], ex, mark, v)));
+    }
+}
+
+/// The terms of the paths of a column, and of their `null` cases, are what is found.
+proof fn lemma_many_columns(
+    names: crate::told::plans::Names,
+    reads: Seq<Term>,
+    made: Seq<Term>,
+    all: Seq<Seq<Text>>,
+    ex: bool,
+    mark: Option<Text>,
+    nulls: Nulls,
+    long: Term,
+)
+    requires
+        all.len() != 1,
+        reads.len() == all.len(),
+        made.len() == if mark is Some {
+            all.len() as int
+        } else {
+            0int
+        },
+        mark matches Some(m) ==> !(nulls is Discard) && m == mark_text(nulls),
+        mark is None ==> nulls is Discard,
+        forall|i: int, w: World, s: Scope, q: Asked, v: Value|
+            0 <= i < all.len() && has_plans(w, names) && q.row == s.row && q.env == w.env
+                && worth(w, long, s, v) && one_string(v) ==> #[trigger] worth(
+                w,
+                reads[i],
+                s,
+                read_along(w.env, held(q), all[i], ex, v),
+            ),
+        mark is Some ==> forall|i: int, w: World, s: Scope, q: Asked|
+            0 <= i < made.len() && q.row == s.row ==> #[trigger] worth(
+                w,
+                made[i],
+                s,
+                null_along(held(q), all[i], mark->0, false),
+            ),
+    ensures
+        forall|e: Env, of: Value, v: Value|
+            (#[trigger] said_of(e, of, all, ex, nulls, v)).len() == (reads + made).len(),
+        forall|i: int, w: World, s: Scope, q: Asked, v: Value|
+            0 <= i < (reads + made).len() && has_plans(w, names) && q.row == s.row && q.env == w.env
+                && worth(w, long, s, v) && one_string(v) ==> #[trigger] worth(
+                w,
+                (reads + made)[i],
+                s,
+                said_of(w.env, held(q), all, ex, nulls, v)[i],
+            ),
+{
+    hide(worth);
+    hide(read_along);
+    hide(null_along);
+    assert forall|i: int, w: World, s: Scope, q: Asked, v: Value|
+        0 <= i < (reads + made).len() && has_plans(w, names) && q.row == s.row && q.env == w.env
+            && worth(w, long, s, v) && one_string(v) implies #[trigger] worth(
+        w,
+        (reads + made)[i],
+        s,
+        said_of(w.env, held(q), all, ex, nulls, v)[i],
+    ) by {
+        if i < reads.len() {
+            assert((reads + made)[i] == reads[i]);
+            assert(worth(w, reads[i], s, read_along(w.env, held(q), all[i], ex, v)));
+        } else {
+            let k = i - reads.len();
+            assert((reads + made)[i] == made[k]);
+            assert(worth(w, made[k], s, null_along(held(q), all[k], mark->0, false)));
+        }
     }
 }
 
@@ -2074,52 +2263,63 @@ impl Lowerer<'_> {
         long: Term,
         at: ByteSpan,
     ) -> Vec<Term> {
-        proof_decl! { let ghost given = long; }
-        proof_decl! { let ghost all = paths_of(paths@); }
+        proof_decl! {
+            let ghost given = long;
+            let ghost all = paths_of(paths@);
+        }
+        proof! {
+            assert(all.len() == paths@.len());
+        }
         if paths.len() == 1 {
             let only = self.member_value(paths[0].as_slice(), no_empty, mark, long, at);
             proof_decl! { let ghost made = only; }
             let r = vec![only];
             proof! {
-                assert forall|i: int, w: World, s: Scope, q: Asked, v: Value|
-                    0 <= i < r@.len() && has_plans(w, self.plans()) && q.row == s.row && q.env == w.env
-                        && worth(w, given, s, v) && one_string(v)
-                    implies #[trigger] worth(w, r@[i], s, said_of(w.env, held(q), all, no_empty, nulls, v)[i]) by {
-                    let keys = views(paths@[0]@);
-                    assert(all[0] == keys);
-                    lemma_found_of_one(w.env, held(q), all, no_empty, nulls, mark_view(mark), v);
-                    assert(worth(w, made, s, along(w.env, held(q), keys, no_empty, mark_view(mark), v)));
-                }
+                assert(all[0] == views(paths@[0]@));
+                assert(r@ =~= seq![made]);
+                lemma_one_column(self.plans(), made, all, no_empty, mark_view(mark), nulls, given);
             }
             return r;
         }
         let mut values = self.member_values(paths, no_empty, &long, at);
         proof_decl! { let ghost reads = values@; }
-        let Some(text) = mark else {
-            proof! {
-                assert forall|e: Env, of: Value, v: Value|
-                    (#[trigger] said_of(e, of, all, no_empty, nulls, v)) =~= reads_of(e, of, all, no_empty, v) by {}
-                assert forall|i: int, w: World, s: Scope, q: Asked, v: Value|
-                    0 <= i < values@.len() && has_plans(w, self.plans()) && q.row == s.row && q.env == w.env
-                        && worth(w, given, s, v) && one_string(v)
-                    implies #[trigger] worth(w, values@[i], s, said_of(w.env, held(q), all, no_empty, nulls, v)[i]) by {
-                    assert(worth(w, reads[i], s, read_along(w.env, held(q), all[i], no_empty, v)));
-                }
-            }
-            return values;
+        let mut marks = match mark {
+            Some(text) => self.null_terms(paths, text, at),
+            None => Vec::new(),
         };
+        proof_decl! { let ghost made = marks@; }
+        values.append(&mut marks);
+        proof! {
+            assert(values@ =~= reads + made);
+            lemma_many_columns(self.plans(), reads, made, all, no_empty, mark_view(mark), nulls, given);
+        }
+        values
+    }
+
+    /// For each path, whether the object has a `null` there, which `text` marks.
+    #[verus_spec(r =>
+        requires
+            forall|i: int| 0 <= i < paths@.len() ==> (#[trigger] paths@[i])@.len() > 0,
+        ensures
+            r@.len() == paths@.len(),
+            forall|i: int, w: World, s: Scope, q: Asked|
+                0 <= i < r@.len() && q.row == s.row
+                    ==> #[trigger] worth(w, r@[i], s, null_along(held(q), paths_of(paths@)[i], text@, false)),
+    )]
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+    fn null_terms(&self, paths: &[Vec<String>], text: &str, at: ByteSpan) -> Vec<Term> {
+        proof_decl! { let ghost all = paths_of(paths@); }
+        let mut values: Vec<Term> = Vec::new();
         let mut next = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 next <= paths@.len(),
                 all == paths_of(paths@),
-                reads.len() == paths@.len(),
-                values@.len() == paths@.len() + next,
-                forall|i: int| 0 <= i < paths@.len() ==> #[trigger] values@[i] == reads[i],
+                values@.len() == next,
                 forall|i: int| 0 <= i < paths@.len() ==> (#[trigger] paths@[i])@.len() > 0,
                 forall|i: int, w: World, s: Scope, q: Asked|
                     0 <= i < next && q.row == s.row
-                        ==> #[trigger] worth(w, values@[paths@.len() + i], s, null_along(held(q), all[i], text@, false)),
+                        ==> #[trigger] worth(w, values@[i], s, null_along(held(q), all[i], text@, false)),
             decreases paths@.len() - next,
         ))]
         while next < paths.len() {
@@ -2129,30 +2329,17 @@ impl Lowerer<'_> {
             proof! {
                 assert forall|i: int, w: World, s: Scope, q: Asked|
                     0 <= i < next + 1 && q.row == s.row
-                    implies #[trigger] worth(w, values@[paths@.len() + i], s, null_along(held(q), all[i], text@, false)) by {
+                    implies #[trigger] worth(w, values@[i], s, null_along(held(q), all[i], text@, false)) by {
                     assert(all[i] == views(paths@[i]@));
                     if i < next {
-                        assert(values@[paths@.len() + i] == was[paths@.len() + i]);
+                        assert(values@[i] == was[i]);
                     } else {
-                        assert(values@[paths@.len() + i] == made);
+                        assert(values@[i] == made);
                         assert(worth(w, made, s, null_along(held(q), views(paths@[i]@), text@, false)));
                     }
                 }
             }
             next += 1;
-        }
-        proof! {
-            assert forall|i: int, w: World, s: Scope, q: Asked, v: Value|
-                0 <= i < values@.len() && has_plans(w, self.plans()) && q.row == s.row && q.env == w.env
-                implies #[trigger] worth(w, values@[i], s, said_of(w.env, held(q), all, no_empty, nulls, v)[i]) by {
-                if i < paths@.len() {
-                    assert(values@[i] == reads[i]);
-                    assert(worth(w, reads[i], s, read_along(w.env, held(q), all[i], no_empty, v)));
-                } else {
-                    let k = i - paths@.len();
-                    assert(worth(w, values@[paths@.len() + k], s, null_along(held(q), all[k], text@, false)));
-                }
-            }
         }
         values
     }
@@ -2620,6 +2807,32 @@ impl Lowerer<'_> {
         r
     }
 
+    /// The case that writes the mark of a `null`: the object has the key.
+    #[verus_spec(r =>
+        requires
+            path@.len() > 0,
+        ensures
+            forall|w: World, s: Scope, q: Asked|
+                #![trigger true_when(w, r.0, s, key_found(got(held(q), views(path@).drop_last()), views(path@).last()))]
+                q.row == s.row ==> true_when(w, r.0, s, key_found(got(held(q), views(path@).drop_last()), views(path@).last()))
+                    && worth(w, r.1, s, Value::Str(text@)),
+    )]
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+    fn case_marked(&self, path: &[String], text: &str, at: ByteSpan) -> (Predicate, Term) {
+        let there = self.member_key_there(path, at);
+        let value = term(&self.s, Term::text(text), at);
+        proof_decl! { let ghost (there_made, value_term) = (there, value); }
+        proof! {
+            assert forall|w: World, s: Scope, q: Asked|
+                #![trigger true_when(w, there_made, s, key_found(got(held(q), views(path@).drop_last()), views(path@).last()))]
+                q.row == s.row implies true_when(w, there_made, s, key_found(got(held(q), views(path@).drop_last()), views(path@).last()))
+                    && worth(w, value_term, s, Value::Str(text@)) by {
+                lemma_text_worth(w, value_term, s, text@);
+            }
+        }
+        (there, value)
+    }
+
     /// What is read of the value at a path of the object: its text, and nothing of an
     /// object or an array, or behind one. With a `mark`, the one path of a name, and the
     /// mark where there is a `null`.
@@ -2649,7 +2862,20 @@ impl Lowerer<'_> {
         proof_decl! { let ghost given = long; }
         let first = self.case_listed(path, at);
         let second = self.case_text(path, at);
-        let third = self.case_real(path, long.again(), at);
+        let copy = long.again();
+        proof_decl! { let ghost copied = copy; }
+        let third = self.case_real(path, copy, at);
+        proof! {
+            let keys = views(path@);
+            lemma_case_copied(
+                third,
+                |o: Value| of_kind(got(o, keys), seq!["real"@]),
+                |e: Env, o: Value, v: Value| real_said(got(o, keys), v),
+                self.plans(),
+                copied,
+                given,
+            );
+        }
         let fourth = self.case_bool(path, at);
         let fifth = self.case_parts(path, at);
         proof_decl! {
@@ -2668,19 +2894,11 @@ impl Lowerer<'_> {
             let ghost mut marked: Seq<(Predicate, Term)> = Seq::empty();
         }
         if let Some(text) = mark {
-            let there = self.member_key_there(path, at);
-            let value = term(&self.s, Term::text(text), at);
-            proof_decl! { let ghost (there_made, value_term) = (there, value); }
-            cases.push((there, value));
+            let case = self.case_marked(path, text, at);
+            proof_decl! { let ghost case_made = case; }
+            cases.push(case);
             proof! {
-                marked = seq![(there_made, value_term)];
-                assert forall|w: World, s: Scope, q: Asked|
-                    #![trigger true_when(w, marked[0].0, s, key_found(got(held(q), views(path@).drop_last()), views(path@).last()))]
-                    q.row == s.row implies true_when(w, marked[0].0, s, key_found(got(held(q), views(path@).drop_last()), views(path@).last()))
-                        && worth(w, marked[0].1, s, Value::Str(text@)) by {
-                    assert(true_when(w, there_made, s, key_found(got(held(q), views(path@).drop_last()), views(path@).last())));
-                    lemma_text_worth(w, value_term, s, text@);
-                }
+                marked = seq![case_made];
             }
         }
         proof_decl! { let ghost cased = cases@; }
@@ -2696,10 +2914,6 @@ impl Lowerer<'_> {
             }
             assert(cased =~= all + marked);
             super::super::super::lemma_plans_vendors(*self);
-            assert(is_case(rest[0], |o: Value| off_the_way(o, keys), |e: Env, o: Value, v: Value| Value::Missing, self.plans(), given));
-            assert(is_case(rest[4], |o: Value| of_kind(got(o, keys), seq!["map"@, "list"@]), |e: Env, o: Value, v: Value| Value::Missing, self.plans(), given));
-            assert(is_case(rest[1], |o: Value| of_kind(got(o, keys), seq!["string"@, "int"@]), |e: Env, o: Value, v: Value| cast(got(o, keys), Kind::Str, None, Fraction::Cut), self.plans(), given));
-            assert(is_case(rest[3], |o: Value| of_kind(got(o, keys), seq!["bool"@]), |e: Env, o: Value, v: Value| said_value(e, got(o, keys)), self.plans(), given));
             lemma_value_there(self.plans(), keys, r, choice, all, no_empty, rest, blank, marked, mark_view(mark), given);
         }
         r
