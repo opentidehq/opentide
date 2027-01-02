@@ -1699,7 +1699,14 @@ pub(in crate::kql) open spec fn in_keys_order(q: Asked, before: Tabled, s: Stage
                 |rows: Seq<Record>|
                     |f: Fate<Seq<Record>>|
                         exists|fates: Seq<Seq<Fate<Value>>>, order: Seq<int>| #[trigger]
-                            sorted_of(sorts_of(s), keyed(q, before, s, rows), rows, fates, order, f),
+                            sorted_of(
+                                sorts_of(s),
+                                keyed(q, before, s, rows),
+                                rows,
+                                fates,
+                                order,
+                                f,
+                            ),
             ),
         )
     }
