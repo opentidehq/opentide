@@ -729,6 +729,17 @@ pub open spec fn sent(q: Asked) -> Option<Seq<Value>> {
     }
 }
 
+/// What the event is read as where it is still there, and of the
+/// row itself where it is not: every value of the row, or
+/// what the column that keeps them holds.
+pub open spec fn event_value(q: Asked) -> Value {
+    if q.cols.event is Kept {
+        read(q, "$event"@)
+    } else {
+        Value::List(leaves(Value::Map(q.row.filter(|c: (Text, Value)| !own(c.0)))))
+    }
+}
+
 /// Whether the text of one of some values matches a pattern.
 pub open spec fn some_matches(values: Seq<Value>, p: Text, case: Case) -> bool {
     exists|i: int| 0 <= i < values.len() && text_matches(#[trigger] values[i], p, case)

@@ -403,7 +403,8 @@ impl Lowerer<'_> {
     fn match_rows(&self, call: &Call) -> Option<(String, Limit<u32>, u32)> {
         let mode = match call.get("mode") {
             None => "string".to_owned(),
-            Some(mode) => mode.literal()?.to_ascii_lowercase(),
+            // The page has three values, in small letters: any other is the box's.
+            Some(mode) => mode.literal()?,
         };
         let (rows, most) = match call.get("nrows") {
             None => (Limit::by(From::Default, 1), 1),

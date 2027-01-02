@@ -26,9 +26,9 @@ use crate::told::answer;
 use super::super::stages::read::filters::Captures;
 #[cfg(verus_keep_ghost)]
 use super::{
-    Asked, DEPTH, Event, all_flags, args_of, argument, column_of, dialect, field, form_args, found,
-    known_flags, module_flags, name_length, open_name, quote_ends, read_pattern, regex_case, room,
-    starts_insensitive,
+    Asked, DEPTH, Event, all_flags, args_of, argument, column_of, dialect, event_value, field,
+    form_args, found, known_flags, module_flags, name_length, open_name, quote_ends, read_pattern,
+    regex_case, room, starts_insensitive,
 };
 
 verus! {
@@ -136,7 +136,8 @@ pub open spec fn first_group(q: Asked, v: Value, pattern: Text, flags: Text, n: 
 }
 
 /// What a group has where no page says from which field it is taken: LogScale's answer
-/// for the `@rawstring` of the row, the expression and the group.
+/// for the `@rawstring` of the row, the expression, the group and every value
+/// that free text reads, so two events that differ in any of them are each asked for.
 pub open spec fn said_group(q: Asked, pattern: Text, flags: Text, n: nat) -> Value {
     one(
         answer(
@@ -147,6 +148,7 @@ pub open spec fn said_group(q: Asked, pattern: Text, flags: Text, n: nat) -> Val
                 Value::Str(read_pattern(pattern)->0),
                 Value::Bool(all_flags(pattern, flags).contains('i')),
                 Value::Int(n as int),
+                event_value(q),
             ],
         ),
     )
