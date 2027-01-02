@@ -486,7 +486,8 @@ proof fn lemma_over_speaks(t: Told, cols: Columns, of: Stats, x: Expr)
         of.gives@[0].only is None,
         of.gives@[0].value.says matches Says::Minus(y) && *y == x,
         is_aggregate_call(x),
-        x.says matches Says::Call(c) && super::stats_proof::counts_rows(c),
+        x.says matches Says::Call(c) && c.name@ == "count"@ && c.args@.len() == 1
+            && c.args@[0].says is Star,
     ensures
         over_ready(t, cols, of),
 {

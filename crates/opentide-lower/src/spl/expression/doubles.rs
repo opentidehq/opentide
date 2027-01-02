@@ -17,7 +17,7 @@ use vstd::prelude::*;
 verus! {
 
 /// The bits of a zero with a sign.
-pub(in crate::spl) spec const SIGN: u64 = 0x8000_0000_0000_0000u64;
+pub(crate) spec const SIGN: u64 = 0x8000_0000_0000_0000u64;
 
 /// What the doublings of a number come to: it is below 2^53 of the last, and not below 2^52
 /// of it where there is one.
@@ -166,7 +166,7 @@ proof fn lemma_size_again(p: nat, digits: nat)
 
 /// The double nearest to a double; none to an infinity.
 #[verifier::spinoff_prover]
-pub(super) proof fn lemma_same_double(bits: u64)
+pub(crate) proof fn lemma_same_double(bits: u64)
     ensures
         nearest(scaled(bits), two_to(1074) as int) == (if !is_finite(bits) {
             None
@@ -223,7 +223,7 @@ pub(super) proof fn lemma_same_double(bits: u64)
 
 /// Two fractions that are equal have one nearest double.
 #[verifier::spinoff_prover]
-pub(in crate::spl) proof fn lemma_same_nearest(n: int, d: int, k: int)
+pub(crate) proof fn lemma_same_nearest(n: int, d: int, k: int)
     requires
         d > 0,
         k > 0,

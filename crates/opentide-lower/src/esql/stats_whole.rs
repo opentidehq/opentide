@@ -63,8 +63,8 @@ use super::stats_proof::tidied::lemma_stats_tidy;
 #[cfg(verus_keep_ghost)]
 use super::stats_proof::{
     agg_proved, call_in, counts_rows, estimates_ok, field_ready, flags, given_type, has_keys,
-    is_stats_node, key_ready, lemma_stats_table, name_of, only_stands, plain_gives, reads_one,
-    rows_cols, stats_cols, stats_ready, stats_row_ok, stats_step,
+    is_stats_node, key_ready, lemma_stats_table, name_of, only_stands, plain_gives, presence,
+    reads_one, rows_cols, stats_cols, stats_ready, stats_row_ok, stats_step,
 };
 #[cfg(verus_keep_ghost)]
 use super::value::doubled;
@@ -167,7 +167,7 @@ pub(super) open spec fn made_ready(l: Lower<'_>, f: Field) -> bool {
     &&& agg_proved(f.value)
     &&& l.aggs matches Some(a) && (is_ready(*a, call_in(f.value)) || is_open(*a, call_in(f.value)))
     &&& f.only matches Some(c) ==> proved(c)
-    &&& l.aggs matches Some(a) && (stamped(call_in(f.value)) || flags(call_in(f.value))
+    &&& l.aggs matches Some(a) && (stamped(call_in(f.value)) || presence(call_in(f.value))
         && !a.is_grouped ==> f.only is None)
 }
 

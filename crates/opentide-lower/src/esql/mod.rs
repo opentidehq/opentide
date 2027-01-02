@@ -125,6 +125,7 @@ mod staged;
 #[cfg(verus_keep_ghost)]
 mod stages;
 mod stats;
+mod stats_fixed;
 mod stats_made;
 mod stats_named;
 mod stats_over;

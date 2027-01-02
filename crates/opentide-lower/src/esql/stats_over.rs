@@ -30,6 +30,9 @@ use super::stages::{
     Flow, Told, all_read, is_aggregate_call, piece_texts, projected_columns, title,
     within as part_of,
 };
+use super::stats_fixed::{fixed_of, is_fixed};
+#[cfg(verus_keep_ghost)]
+use super::stats_fixed::{fixes, is_there};
 #[cfg(verus_keep_ghost)]
 use super::stats_over_proof::helpers::{
     lemma_gives_left, lemma_named_left, named_fields, names_helpers,
@@ -761,8 +764,8 @@ impl Found<'_> {
     }
 }
 
-/// Whether each aggregate reads rows, or counts them. One of a constant is worked out before
-/// a row is read, and is not lowered as a column.
+/// Whether each aggregate reads rows, or counts them. One of a constant that is not written out,
+/// as `1 + 1`, is worked out before a row is read, and is not lowered as a column.
 #[expect(clippy::collapsible_if, reason = "Verus takes no chain of `let`")]
 #[verus_verify]
 #[verus_spec(r =>
@@ -781,8 +784,17 @@ fn all_read_rows(of: &[Field]) -> bool {
             if !call.args.is_empty()
                 && !matches!(call.args[0].says, Says::Star)
                 && !call.args[0].has_name
+                && fixed_of(&call.name, &call.args).is_none()
+                && !(call.name.as_str() == "count"
+                    && call.args.len() == 1
+                    && is_fixed(&call.args[0]))
             {
-                proof! { assert(!agg_proved(of@[i as int].value)); }
+                proof! {
+                    assert(!fixes(*call) && !is_there(call.args@[0]) || call.args@.len() != 1
+                        || call.name@ != "count"@);
+                    assert(!fixes(*call));
+                    assert(!agg_proved(of@[i as int].value));
+                }
                 return false;
             }
         }
