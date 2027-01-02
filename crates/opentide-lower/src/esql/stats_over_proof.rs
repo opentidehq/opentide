@@ -25,6 +25,7 @@ use super::columns_proof::{
 use super::evaluated_proof::{
     chained, cols_at, eval_static, field_cols, field_row, field_static, named_by, rows_at,
 };
+use super::fits::typed;
 use super::flags_proof::{any_asks, any_static, flags_fit, well};
 use super::meaning::{
     self, Asked, Columns, call_single, called, chain_type, chain_value, is_value_argument, read,
@@ -39,9 +40,10 @@ use super::stages::{
 };
 use super::stats_proof::tidied::{lemma_named_apart, lemma_stats_apart, named_apart};
 use super::stats_proof::{
-    agg_proved, alike_rows, bared, call_in, field_ready, is_key, key_ready, names_differ,
-    names_once, rendered, stats_cols, stats_ready, stats_step,
+    agg_proved, alike_rows, arg_proved, bared, call_in, field_ready, is_key, key_ready,
+    names_differ, names_once, rendered, rows_cols, stats_cols, stats_ready, stats_step,
 };
+use super::stats_weighed_proof::{above_in, below_in, quotient_of};
 use super::stats_whole::{covers_stats, own_column, quiet_keys, scan_finds};
 use super::value::{Ty, doubled};
 use crate::made::says_plan;
@@ -51,7 +53,7 @@ pub(super) mod spine;
 
 use spine::{
     Leaf, has_spine, is_worth, lemma_leaf_more, lemma_spine, lemma_spine_parts, spine_ok, spined,
-    times,
+    step_told, times, times_upto,
 };
 
 verus! {
@@ -486,7 +488,8 @@ proof fn lemma_over_speaks(t: Told, cols: Columns, of: Stats, x: Expr)
         of.gives@[0].only is None,
         of.gives@[0].value.says matches Says::Minus(y) && *y == x,
         is_aggregate_call(x),
-        x.says matches Says::Call(c) && super::stats_proof::counts_rows(c),
+        x.says matches Says::Call(c) && c.name@ == "count"@ && c.args@.len() == 1
+            && c.args@[0].says is Star,
     ensures
         over_ready(t, cols, of),
 {
@@ -509,6 +512,76 @@ proof fn lemma_over_speaks(t: Told, cols: Columns, of: Stats, x: Expr)
     }
     assert(parts_ready(t, cols, of));
     assert(!is_aggregate_call(of.gives@[0].value));
+}
+
+/// Nor does the quotient that is written for a `WEIGHTED_AVG` of two columns of whole numbers
+/// miss what is asked: `STATS r = TO_DOUBLE(SUM(x * w)) / SUM(w)`.
+proof fn lemma_over_weighs(t: Told, cols: Columns, of: Stats, a: Expr)
+    requires
+        of.by@.len() == 0,
+        of.gives@.len() == 1,
+        title(t, of.gives@[0]) is Some,
+        of.gives@[0].only is None,
+        quotient_of(a, of.gives@[0].value),
+        sums_whole(cols, above_in(of.gives@[0].value)),
+        sums_whole(cols, below_in(of.gives@[0].value)),
+    ensures
+        over_ready(t, cols, of),
+{
+    let e = of.gives@[0].value;
+    let (above, below) = (above_in(e), below_in(e));
+    let (p, w) = (call_in(above).args@[0], call_in(below).args@[0]);
+    letters!["sum" "to_double" "count" "min" "max" "count_distinct"];
+    reveal_with_fuel(has_spine, 4);
+    reveal_with_fuel(spine_ok, 4);
+    reveal_with_fuel(times, 4);
+    reveal_with_fuel(times_upto, 4);
+    reveal_with_fuel(times_fields, 3);
+    reveal_with_fuel(part_of, 4);
+    reveal(step_told);
+    assert(has_spine(e));
+    assert(rows_cols(t, cols, of) == cols);
+    assert(spine_ok(t, cols, of.by@, e));
+    if p == w {
+        lemma_no_self(p);
+    }
+    assert(above != below);
+    assert(each_once(of));
+    assert forall|i: int, one: Field|
+        0 <= i < of.gives@.len() && is_aggregate_call(one.value) && #[trigger] is_from(
+            one,
+            #[trigger] of.gives@[i],
+        ) implies field_ready(t, cols, of, one) by {
+        let v = one.value;
+        if let Says::Chain(first, _) = e.says {
+            assert(part_of(v, *first) || part_of(v, below));
+            assert(part_of(v, *first) ==> part_of(v, above));
+            assert(part_of(v, above) ==> v == above || part_of(v, p));
+            assert(part_of(v, below) ==> v == below || part_of(v, w));
+            assert(!has_aggregate(p) && !has_aggregate(w));
+        }
+        assert(v == above || v == below);
+    }
+    assert(parts_ready(t, cols, of));
+}
+
+/// No expression is a part of itself.
+proof fn lemma_no_self(e: Expr)
+    requires
+        e.says matches Says::Chain(_, rest) && rest@.len() == 1 && rest@[0].1 == e,
+    ensures
+        false,
+    decreases e,
+{
+    if let Says::Chain(_, rest) = e.says {
+        lemma_no_self(rest@[0].1);
+    }
+}
+
+/// Whether what a call reads first is proved, and a `long` that the query says.
+spec fn sums_whole(cols: Columns, call: Expr) -> bool {
+    let x = call_in(call).args@[0];
+    arg_proved(x) && typed(cols, x) && type_of(cols, x) is Long
 }
 
 /// Whichever way the fields are split, the aggregates alone are a `STATS` that is proved.
@@ -597,7 +670,7 @@ pub(super) proof fn lemma_parts_alone(
 }
 
 /// A part of a part is one of the whole.
-proof fn lemma_part_part(a: Expr, b: Expr, e: Expr)
+pub(super) proof fn lemma_part_part(a: Expr, b: Expr, e: Expr)
     requires
         part_of(a, b),
         part_of(b, e),
@@ -2824,6 +2897,7 @@ spec fn groups_said(
 }
 
 /// The groups of a `STATS`.
+#[verifier::spinoff_prover]
 proof fn lemma_command_groups(
     t: Told,
     cols: Columns,

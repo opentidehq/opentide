@@ -1518,7 +1518,7 @@ pub(super) proof fn lemma_window_columns(
         t.text == start.text@,
         stats_ready(t, cols_of(start.env), of),
         single_keys(cols_of(start.env), of.by@),
-        beside.aggs matches Some(a) && a.env == start.env,
+        beside.aggs matches Some(a) && a.env == start.env && a.is_grouped == (of.by@.len() > 0),
         keys_proved(cols_of(start.env), of.by@) ==> cols_of(keys) == key_columns(
             t,
             cols_of(start.env),
@@ -1723,7 +1723,7 @@ pub(super) proof fn lemma_window_terms(
 ) -> (r: (Seq<int>, Seq<Option<spec_fn(Record) -> Value>>, Seq<Option<spec_fn(Record) -> bool>>))
     requires
         keys_made(before, of, keys, lists),
-        l.aggs matches Some(a) && a.env == before.env,
+        l.aggs matches Some(a) && a.env == before.env && a.is_grouped == (of.by@.len() > 0),
         l.text@ == before.text@,
         made_wide(l, made, terms, of.gives@),
         terms.len() == of.gives@.len(),
