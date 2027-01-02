@@ -649,6 +649,21 @@ fn the_last_part_proves_the_modules_no_other_part_names() {
             "a part of its own: {log}"
         );
     }
+    // The part before it has the evaluator's steps, and nothing else.
+    let fake = Fake::new("part-before-last");
+    fake.report(&[(SPLIT, 1.0)]);
+    fake.counts(&[(SPLIT, 1_000_000)]);
+    let output = fake.run(&["-p", SPLIT, "--part", "20"]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+    let log = fake.log("verus.log");
+    assert!(log.contains("--verify-only-module told::many"), "{log}");
+    for (_, named) in log
+        .split_whitespace()
+        .zip(log.split_whitespace().skip(1))
+        .filter(|(flag, _)| *flag == "--verify-only-module")
+    {
+        assert!(named.starts_with("told"), "{named}: {log}");
+    }
 }
 
 #[test]

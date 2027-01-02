@@ -1142,22 +1142,19 @@ proof fn lemma_fork_given(
     let (mid, after) = (parts.mid, parts.after);
     let branches = fork_branches(of.steps@[k as int].does);
     let b = forked_from(parts);
-    assert forall|t: Told, flags: Seq<bool>|
-        #![trigger is_for(t, after, start), (start.may)(t, flags)]
-        is_for(t, after, start) implies {
-        let h = How { t, named: after.s.named() };
-        &&& after.aggs is None
-        &&& after.env.series == start.series
-        &&& (start.cols)(t, flags, cols_of(after.env))
-        &&& gives(
-            parts.made,
-            h,
-            cols_of(after.env),
-            start.series,
-            turned(Seq::empty(), (start.may)(t, flags)),
-        )
-        &&& tidy(parts.made, h, cols_of(after.env))
-    } by {
+    assert forall|t: Told| #[trigger] is_for(t, after, start) implies after.carried@.len() == 0
+        && pipe.turns().len() == 0 by {
+        assert(all_ready(t, 1, of.steps@, parts.been, k));
+        assert(is_for(t, first, source));
+        assert(fork_ready(b, branches, parts.runs, t));
+    }
+    assert forall|t: Told, flags: Seq<bool>| is_for(t, after, start) implies #[trigger] given_at(
+        after,
+        parts.made,
+        start,
+        t,
+        flags,
+    ) by {
         assert(all_ready(t, 1, of.steps@, parts.been, k));
         assert(is_for(t, first, source));
         assert(fork_ready(b, branches, parts.runs, t));
@@ -1919,6 +1916,29 @@ proof fn lemma_leads_first(
     }
 }
 
+/// Whether a plan gives what a walk starts from, where the run is `t` and the commands before it
+/// said `flags`.
+pub(super) open spec fn given_at(
+    first: Lower<'_>,
+    input: Json,
+    start: Start,
+    t: Told,
+    flags: Seq<bool>,
+) -> bool {
+    let h = How { t, named: first.s.named() };
+    &&& first.aggs is None
+    &&& first.env.series == start.series
+    &&& (start.cols)(t, flags, cols_of(first.env))
+    &&& gives(
+        input,
+        h,
+        cols_of(first.env),
+        start.series,
+        turned(Seq::empty(), (start.may)(t, flags)),
+    )
+    &&& tidy(input, h, cols_of(first.env))
+}
+
 // A walk from a table that is given ----------------------------------------------------------
 /// Whether `start` says of a walk that starts from a plan, at a lowering `first`, no more than
 /// there is: the plan gives the start's tables with the lowering's columns, which are tidy,
@@ -1929,21 +1949,7 @@ pub(super) open spec fn is_given(first: Lower<'_>, pipe: Pipe, input: Json, star
     &&& forall|t: Told| #[trigger]
         is_for(t, first, start) ==> first.carried@.len() == 0 && pipe.turns().len() == 0
     &&& forall|t: Told, flags: Seq<bool>|
-        #![trigger is_for(t, first, start), (start.may)(t, flags)]
-        is_for(t, first, start) ==> {
-            let h = How { t, named: first.s.named() };
-            &&& first.aggs is None
-            &&& first.env.series == start.series
-            &&& (start.cols)(t, flags, cols_of(first.env))
-            &&& gives(
-                input,
-                h,
-                cols_of(first.env),
-                start.series,
-                turned(Seq::empty(), (start.may)(t, flags)),
-            )
-            &&& tidy(input, h, cols_of(first.env))
-        }
+        is_for(t, first, start) ==> #[trigger] given_at(first, input, start, t, flags)
 }
 
 /// A walk from a given table, before its first command. What `been` says of the commands
@@ -1986,7 +1992,7 @@ pub(super) proof fn lemma_leads_given<'q>(
         assert(is_for(t, first, start));
         assert(pipe.turns() =~= Seq::empty());
         assert(texts_in(first.carried@) =~= Seq::empty());
-        let _ = (start.may)(t, flags);
+        assert(given_at(first, input, start, t, flags));
     }
 }
 
