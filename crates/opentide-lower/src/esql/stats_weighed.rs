@@ -109,8 +109,7 @@ fn is_weighing(of: &Expr) -> bool {
 fn call_one(name: &str, kind: Kind, of: Expr, at: ByteSpan) -> Expr {
     let has_parameter = of.has_parameter;
     let has_name = of.has_name;
-    let mut args = Vec::new();
-    args.push(of);
+    let args = vec![of];
     let mut written = String::new();
     written.push_str(name);
     proof! {
@@ -139,8 +138,7 @@ fn call_one(name: &str, kind: Kind, of: Expr, at: ByteSpan) -> Expr {
         r.says matches Says::Chain(a, rest) && *a == first && rest@ == seq![(sign, next)],
 )]
 fn chain_two(of: &Expr, first: Expr, sign: Sign, next: Expr) -> Expr {
-    let mut rest = Vec::new();
-    rest.push((sign, next));
+    let rest = vec![(sign, next)];
     proof! { assert(rest@ =~= seq![(sign, rest@[0].1)]); }
     Expr {
         at: of.at,
@@ -297,6 +295,10 @@ fn is_plain(of: &Call) -> bool {
 
 /// An expression with a quotient in the place of each `WEIGHTED_AVG` of two columns; `None`
 /// where one stands in what is not followed. `seen` is where those stand that were found.
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(clippy::too_many_lines, reason = "most of them are its proof")
+)]
 #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
