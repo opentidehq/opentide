@@ -718,7 +718,7 @@ impl Kql<'_> {
                         shown_of(aggs@),
                     )
                 },
-        decreases *of, 5nat,
+        decreases *of, 4nat,
     )]
     #[cfg_attr(
         not(verus_keep_ghost),
@@ -754,7 +754,9 @@ impl Kql<'_> {
             invariant
                 less::are_items_of(keys@, *of),
                 less::are_items_of(aggs@, *of),
-                picks_rows(keys@, aggs@),
+                aggs@.len() == 1,
+                pick_of(aggs@[0]) is Some,
+                forall|k: int| 0 <= k < keys@.len() ==> key_column(#[trigger] keys@[k]) is Some,
                 i <= values@.len(),
                 all == picked_values(keys@, aggs@),
                 all == values@.map_values(|e: &Expr| *e),
