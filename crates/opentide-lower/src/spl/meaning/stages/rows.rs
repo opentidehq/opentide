@@ -1409,6 +1409,17 @@ pub open spec fn some_has(rows: Seq<Record>, place: Text) -> bool {
     exists|i: int| 0 <= i < rows.len() && !(at(#[trigger] rows[i], place) is Missing)
 }
 
+/// The columns that `fillnull` fills: those that it names, and of all those that some row has a
+/// value in.
+pub open spec fn columns_filled(
+    cols: Layout,
+    listed: Seq<Text>,
+    named: bool,
+    rows: Seq<Record>,
+) -> Seq<Text> {
+    listed.filter(|name: Text| named || some_has(rows, place_of(cols, name)))
+}
+
 /// The known columns of a table, which has no other.
 pub open spec fn known_names(cols: Layout) -> Seq<Text> {
     cols.known.dom().to_seq()
@@ -1448,9 +1459,7 @@ pub(in crate::spl) open spec fn fillnull_command(
             };
             // Without names, the columns that some row has a value in (Splunk 10.6.1, cases
             // "fillnull: a column that no row has a value in", "twice, a column that has …").
-            let filled = listed.filter(
-                |name: Text| names@.len() > 0 || some_has(before.rows, place_of(before.cols, name)),
-            );
+            let filled = columns_filled(before.cols, listed, names@.len() > 0, before.rows);
             if (names@.len() > 0 || before.cols.closed) && all_fillable(before.cols, listed) {
                 &&& after.cols == texts_written(before.cols, listed, false)
                 &&& each_row(before, after, |row: Record| filled_all(before.cols, row, filled, v))

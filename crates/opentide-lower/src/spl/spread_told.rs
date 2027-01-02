@@ -42,8 +42,8 @@ use super::spread_read::{
     is_counted_row, left_of, lemma_nodes_give, numbers, opener, spread_from, spread_said_of,
 };
 use super::spread_said::{
-    are_alike, given_by, has_place, have_name, in_line, is_early, lemma_one_way, opens, or_else,
-    place_name, places, row_name, up,
+    are_alike, given_by, has_place, in_line, is_early, lemma_one_way, opens, or_else, place_name,
+    places, row_name, up,
 };
 use super::staged::{given, in_reach, reached, stage_said};
 use super::table::{Column, Running, Table, keys_of, reads};
@@ -154,20 +154,21 @@ pub(in crate::spl) proof fn lemma_counted_test(
     of: Term,
     given: Term,
     k: int,
+    name: Text,
 )
     requires
         asks(test.formal(), of.formal(), Op::Gt, given.formal()),
-        reads(of, have_name()),
+        reads(of, name),
         worth(w, given, here, Value::Int(0)),
         super::cells::is_plain_row(here.row),
-        at(here.row, have_name()) == Value::Int(k),
+        at(here.row, name) == Value::Int(k),
     ensures
         true_when(w, test, here, k > 0),
 {
-    let u = at(here.row, have_name());
+    let u = at(here.row, name);
     let b = Value::Int(0);
-    lemma_reads_itself(here.row, have_name());
-    lemma_one_twice(cell(here.row, have_name()));
+    lemma_reads_itself(here.row, name);
+    lemma_one_twice(cell(here.row, name));
     assert(worth(w, of, here, u));
     lemma_asked(test.formal(), of.formal(), Op::Gt, given.formal());
     lemma_one_test(

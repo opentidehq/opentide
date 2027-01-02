@@ -4,8 +4,8 @@
 //! `texts_written` does.
 //!
 //! Left out of what is said, by name ([`told_fill`]):
-//! - `fillnull` without names. It fills the columns that some row has a value in, which the
-//!   environment says of each, and what is known of the columns after it goes by that answer;
+//! - `fillnull` without names where the table may have a column that is not known, or one of its
+//!   columns is one of those below (`filled_all` proves the rest);
 //! - a pattern, `_time`, and a column of times, of which the meaning says nothing;
 //! - `_indextime` after a stage that left the rows without the event's own.
 #[cfg(verus_keep_ghost)]
@@ -20,7 +20,6 @@ use opentide_semantics::value::{
 };
 use vstd::prelude::*;
 
-#[cfg(verus_keep_ghost)]
 use super::Lowering;
 use super::assigned::has_char;
 #[cfg(verus_keep_ghost)]
@@ -86,8 +85,16 @@ verus! {
 #[verifier::opaque]
 pub(in crate::spl) open spec fn told_fill(cols: Layout, of: Stage, names: Seq<Text>) -> bool {
     &&& options_in(of, seq!["value"@])
-    &&& names.len() > 0
+    &&& names.len() == 0 ==> is_every(cols)
     &&& forall|i: int| 0 <= i < names.len() ==> is_filled(cols, #[trigger] names[i])
+}
+
+/// Whether every column of a table is one that is filled, where none is named: the table has no
+/// column but those that are known, and one of them.
+pub(in crate::spl) open spec fn is_every(cols: Layout) -> bool {
+    &&& cols.closed
+    &&& exists|name: Text| #[trigger] cols.known.contains_key(name)
+    &&& forall|name: Text| #[trigger] cols.known.contains_key(name) ==> is_filled(cols, name)
 }
 
 /// Whether a name is one of a field that is filled.
@@ -367,7 +374,7 @@ pub(super) fn own_all(names: &[String]) -> Vec<String> {
         (forall|i: int| 0 <= i < names@.len() ==> is_filled(cols_of(table), #[trigger] texts_of(names@)[i]))
             ==> cols_of(r) == texts_written(cols_of(table), texts_of(names@), false),
 )]
-fn known(table: Table, names: &[String]) -> Table {
+pub(super) fn known(table: Table, names: &[String]) -> Table {
     proof_decl! { let ghost (from, all) = (table, texts_of(names@)); }
     proof_decl! { let ghost so = forall|i: int| 0 <= i < all.len() ==> is_filled(cols_of(from), #[trigger] all[i]); }
     let mut table = table;
@@ -416,11 +423,20 @@ fn known(table: Table, names: &[String]) -> Table {
             Err(from) => from == table && !told_fill(cols_of(table), *of, texts_of(names@)),
         },
 )]
-pub(super) fn filled(of: &Stage, names: &[String], table: Table) -> Result<Table, Table> {
+pub(super) fn filled(
+    me: &Lowering<'_>,
+    of: &Stage,
+    names: &[String],
+    table: Table,
+) -> Result<Table, Table> {
     let Some(value) = value_said(of) else {
         proof! { reveal(told_fill); }
         return Err(table);
     };
+    if names.is_empty() {
+        proof! { assert(texts_of(names@) =~= Seq::<Text>::empty()); }
+        return super::filled_all::every(me, of, value, table);
+    }
     if !are_filled(names, &table) {
         proof! { reveal(told_fill); }
         return Err(table);
@@ -723,7 +739,7 @@ pub(in crate::spl) proof fn lemma_first_column(names: Seq<Text>, c: Text)
 
 /// What the meaning makes of it.
 #[verifier::spinoff_prover]
-proof fn lemma_filled_cells(cols: Layout, row: Record, names: Seq<Text>, v: Text)
+pub(in crate::spl) proof fn lemma_filled_cells(cols: Layout, row: Record, names: Seq<Text>, v: Text)
     requires
         is_plain_row(row),
         forall|i: int| 0 <= i < names.len() ==> is_filled(cols, #[trigger] names[i]),
@@ -816,6 +832,22 @@ proof fn lemma_made_cells(
     }
 }
 
+/// Each column that is named is filled.
+pub(in crate::spl) proof fn lemma_every_named(cols: Layout, names: Seq<Text>, rows: Seq<Record>)
+    ensures
+        rows::columns_filled(cols, names, true, rows) == names,
+    decreases names.len(),
+{
+    reveal(Seq::filter);
+    if names.len() > 0 {
+        let less = names.drop_last();
+        lemma_every_named(cols, less, rows);
+        assert(less.push(names.last()) =~= names);
+    } else {
+        assert(rows::columns_filled(cols, names, true, rows) =~= names);
+    }
+}
+
 // ---- The table
 /// The stage has done what it promises.
 #[verifier::spinoff_prover]
@@ -833,6 +865,7 @@ proof fn lemma_fill(
 )
     requires
         of.does matches Does::Fill(Some(all)) && texts_of(all@) == names,
+        names.len() > 0,
         v == fill_value(of),
         told_fill(cols_of(from), of, names) ==> filled_from(from, pin, names, v, terms, set, to),
     ensures
@@ -872,6 +905,7 @@ proof fn lemma_refill_command(
     f: Flow,
 )
     requires
+        names.len() > 0,
         told_fill(cols, of, names),
         of.does matches Does::Fill(Some(all)) && texts_of(all@) == names,
         v == fill_value(of),
@@ -1020,7 +1054,7 @@ proof fn lemma_filled_flow(
 
 /// The row that the module makes is the one of the meaning.
 #[verifier::spinoff_prover]
-proof fn lemma_filled_same(
+pub(in crate::spl) proof fn lemma_filled_same(
     cols: Layout,
     after: Layout,
     was: Record,
@@ -1063,6 +1097,7 @@ proof fn lemma_fill_command(
     after: Flow,
 )
     requires
+        names.len() > 0,
         told_fill(before.cols, of, names),
         of.does matches Does::Fill(Some(all)) && texts_of(all@) == names,
         v == fill_value(of),
@@ -1083,6 +1118,8 @@ proof fn lemma_fill_command(
     reveal(told_fill);
     if let Does::Fill(all) = of.does {
         assert(rows::texts_of(all->0@) =~= names);
+        assert(all->0@.len() == names.len());
+        lemma_every_named(before.cols, names, before.rows);
         let each = |row: Record| filled_all(before.cols, row, names, v);
         assert(same_rows(after.cols, after.rows, before.rows.map_values(each)));
         assert forall|i: int| 0 <= i < names.len() implies !starred(#[trigger] names[i]) && names[i]

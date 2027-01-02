@@ -31,9 +31,7 @@ use super::table::{Clock, Column, Kind, Running, Table, own};
 use super::tallied::{spanned_so, tallied_so};
 use super::unioned::union;
 use super::{Lowering, Made, plan};
-use crate::form::{
-    Agg, Aggregate, Argument, Constant, From as Who, Json, Keys, Limit, Plan, Predicate, Term,
-};
+use crate::form::{Argument, From as Who, Json, Keys, Limit, Plan, Predicate, Term};
 use crate::profile::Lowers;
 use crate::words::{BoxRows, Case, Dialect, Truth};
 use vstd::prelude::*;
@@ -92,7 +90,7 @@ impl Lowering<'_> {
                 Ok(made) => return made,
                 Err(table) => Err(table),
             },
-            Does::Fill(Some(names)) => super::filled::filled(of, names.as_slice(), table),
+            Does::Fill(Some(names)) => super::filled::filled(self, of, names.as_slice(), table),
             Does::Rename(Some(pairs)) => super::renamed::renamed(self, pairs.as_slice(), table),
             Does::Regex(Some(what)) => super::regexed::regexed(self, what, table),
             Does::Rex(Some(inside)) => {
@@ -684,50 +682,13 @@ impl Lowering<'_> {
         Ok(put(table, &field, term, column))
     }
 
-    /// `fillnull` without names: every column, where the search says which there are.
-    // unproved(pending #5244): only a `fillnull` that `filled::filled` does not take comes here:
-    // one without names, with an option but one `value`, or of an empty name, a `*`, `_time` or a
-    // column of times
+    /// `fillnull` without names and with an option but one `value`.
+    // unproved(pending #5244): only a `fillnull` that `filled::filled` does not take comes here
     fn fillnull(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
-        let with = option(of, "value").unwrap_or("0").to_owned();
         if !matches!(&of.does, Does::Fill(Some(names)) if names.is_empty()) {
             return Err(table);
         }
-        let mut table = table.all_known();
-        let names = table.columns.names().to_vec();
-        if !table.closed || names.is_empty() || names.iter().any(|n| n.is_empty()) {
-            return Err(table);
-        }
-        // A column that no row has a value in is none to Splunk, and is not filled.
-        let (mut have, mut set) = (Vec::new(), Vec::new());
-        for (i, name) in names.iter().enumerate() {
-            let of = self.field(name, &table).plain();
-            let count = format!("$have{i}");
-            let some = super::expression::is(
-                Term::field(&count, None),
-                crate::form::Op::Gt,
-                Term::constant(Constant::Int(0)),
-            );
-            have.push(Aggregate::new(&count, Agg::Count(of.again())));
-            let filled = Term::choose(vec![(some, Term::text(&with))], None);
-            set.push((own(name), Term::call("coalesce", vec![of, filled])));
-        }
-        for name in &names {
-            let column = Column {
-                kind: Kind::Text,
-                ..table.column(name)
-            };
-            table.set(name, column);
-        }
-        let table = table.with(|plan| {
-            plan.window(
-                Keys::None,
-                super::search::any_order(),
-                crate::form::Frame::All,
-                have,
-            )
-        });
-        Ok(table.with(|plan| plan.map(set)))
+        super::filled_all::every(self, of, option(of, "value").unwrap_or("0"), table)
     }
 
     /// `head` and `tail` of a number that the meaning leaves open: 0, and `+5`.

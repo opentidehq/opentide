@@ -54,6 +54,7 @@ use super::expression::{cut_free, test_said, told_covered, told_truth};
 use super::extracted::{rex_in_reach, told_rex};
 use super::filed::{file_reached, told_file};
 use super::filled::told_fill;
+use super::filled_all::every_in_reach;
 use super::flows::{
     asks_of, cols_of, flows, goes_on, is_among, is_row, lemma_aside_goes_on, lemma_asked,
     lemma_filtered_flow, lemma_flows_on, lemma_placed_flow, names,
@@ -152,6 +153,7 @@ pub(in crate::spl) open spec fn in_reach(
         Does::Bin(words) => bin_in_reach(s, cols, of, words@, row),
         Does::Lookup(Some(asks)) => lookup_in_reach(s, cols, asks, row),
         Does::Mvexpand(Some(name)) => spread_in_reach(name@, row),
+        Does::Fill(Some(names)) => names@.len() == 0 ==> every_in_reach(cols, row),
         _ => true,
     }
 }

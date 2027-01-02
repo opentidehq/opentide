@@ -151,24 +151,29 @@ spec fn plan_order(p: means::Plan, keys: Seq<(Term, bool)>) -> bool {
         directions(e, all) == ways(keys))
 }
 
-/// The count that the node makes is read as one.
+/// A count that a node makes is read as one.
 #[verifier::spinoff_prover]
-proof fn lemma_reads_count(j: formal::Json, field: Term, a: means::Aggregate)
+pub(in crate::spl) proof fn lemma_reads_count(
+    j: formal::Json,
+    name: Text,
+    field: Term,
+    a: means::Aggregate,
+)
     requires
-        j == aggregate_json("$have"@, Agg::Count(field)),
+        j == aggregate_json(name, Agg::Count(field)),
         says_aggregate(j, a),
     ensures
-        is_bare(a) && a.agg is Count && a.name == have_name(),
+        is_bare(a) && a.agg is Count && a.name == name,
         a.of matches Some(x) && says_term(field.formal(), x),
 {
     letters!["name" "agg" "of" "where" "elements" "skip_missing" "empty" "order" "max" "estimate"];
     lemma_aggregate_says(j, a);
-    lemma_agg("$have"@, Agg::Count(field), j, a.agg);
+    lemma_agg(name, Agg::Count(field), j, a.agg);
     let own = j->Object_0;
     lemma_there(own, 0);
     lemma_there(own, 2);
     lemma_absent(own);
-    assert(own[0] == ("name"@, formal::Json::Str("$have"@)));
+    assert(own[0] == ("name"@, formal::Json::Str(name)));
     assert(own[2] == ("of"@, field.formal()));
 }
 
@@ -241,7 +246,7 @@ proof fn lemma_reads_numbers(
     lemma_frame(Frame::All, p->Window_frame);
     assert(seq![have, row][0] == have && seq![have, row][1] == row);
     let (a, b) = (p->Window_aggs[0], p->Window_aggs[1]);
-    lemma_reads_count(have, field, a);
+    lemma_reads_count(have, have_name(), field, a);
     lemma_reads_row(row, b);
     lemma_reads_order(order, keys, p->Window_order);
     assert(reads(field, c) && says_term(field.formal(), a.of->0));
@@ -351,7 +356,7 @@ pub(in crate::spl) open spec fn spread_said_of(rows: Seq<Record>, c: Text, most:
 }
 
 /// A count that the node made of the rows is more than none where one of them has the field.
-proof fn lemma_some_counted(
+pub(in crate::spl) proof fn lemma_some_counted(
     e: opentide_semantics::env::Env,
     a: means::Aggregate,
     rows: Tuples,
@@ -406,7 +411,7 @@ proof fn lemma_some_counted(
 }
 
 /// An order of some numbers has each.
-proof fn lemma_order_has(order: Seq<int>, n: nat, i: int)
+pub(in crate::spl) proof fn lemma_order_has(order: Seq<int>, n: nat, i: int)
     requires
         is_order(order, n),
         0 <= i < n,
@@ -433,7 +438,7 @@ spec fn column_of_row(row: Record, c: Text) -> Value {
 }
 
 /// The rows of a table in an order.
-spec fn flow_rows(rows: Tuples, turn: Seq<int>) -> Seq<Record> {
+pub(in crate::spl) open spec fn flow_rows(rows: Tuples, turn: Seq<int>) -> Seq<Record> {
     Seq::new(rows.len(), |i: int| rows[turn[i]].row)
 }
 

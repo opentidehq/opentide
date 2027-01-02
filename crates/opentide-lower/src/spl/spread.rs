@@ -273,7 +273,7 @@ fn left(place: &str) -> Term {
             worth(w, r, here, left_of(here.row, place@)) by {
             let k = at(here.row, have_name())->Int_0;
             lemma_constant_worth(w, Constant::Int(0), none_of, here);
-            lemma_counted_test(w, here, test, count_of, none_of, k);
+            lemma_counted_test(w, here, test, count_of, none_of, k, have_name());
             lemma_text_worth(w, empty, here, Seq::empty());
             assert(one_case(w, test, empty, here, k > 0, Value::Str(Seq::empty())));
         }

@@ -40,8 +40,8 @@ use super::looked_said::{looks_of, texts_after};
 use super::meaning::stages::joined::file_cols;
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::rows::{
-    conversions, converted_layout, eval_layout, group_names, rename_items, rename_layout,
-    texts_written,
+    conversions, converted_layout, eval_layout, group_names, known_names, rename_items,
+    rename_layout, texts_written,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::shown_only;
@@ -133,7 +133,15 @@ pub(in crate::spl) open spec fn cols_next(cols: Layout, of: Stage) -> Layout {
             minus,
             texts_of(names@),
         ),
-        Does::Fill(Some(names)) => texts_written(cols, texts_of(names@), false),
+        Does::Fill(Some(names)) => texts_written(
+            cols,
+            if names@.len() > 0 {
+                texts_of(names@)
+            } else {
+                known_names(cols)
+            },
+            false,
+        ),
         Does::Rename(Some(pairs)) => rename_layout(
             cols,
             rename_items(pairs@),
